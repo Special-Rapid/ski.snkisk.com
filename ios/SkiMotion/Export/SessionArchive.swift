@@ -21,32 +21,72 @@ public enum SessionArchive {
         let frames, samples, timing_warnings: Int
     }
 
-    private struct AccelerationChoice: Decodable {
-        let record_acceleration: Bool
+    public enum Sensor: String, Sendable {
+        case accelerometer, gyroscope, magnetometer
+
+        fileprivate var summary: String { self == .accelerometer ? "acceleration" : rawValue }
+        fileprivate var unit: String {
+            switch self {
+            case .accelerometer: "g"
+            case .gyroscope: "rad/s"
+            case .magnetometer: "uT"
+            }
+        }
     }
 
-    private struct AccelerationEnd: Decodable {
+    /// Decode each flag independently. A malformed choice cannot opt in or hide a different sensor.
+    public struct SensorChoice: Decodable, Sendable {
+        private enum Flag: String, CodingKey {
+            case acceleration = "record_acceleration", gyroscope = "record_gyroscope", magnetometer = "record_magnetometer"
+        }
+        private let selected: Set<Sensor>
+
+        public init(from decoder: Decoder) throws {
+            let flags = try decoder.container(keyedBy: Flag.self)
+            var sensors = Set<Sensor>()
+            if (try? flags.decode(Bool.self, forKey: .acceleration)) == true { sensors.insert(.accelerometer) }
+            if (try? flags.decode(Bool.self, forKey: .gyroscope)) == true { sensors.insert(.gyroscope) }
+            if (try? flags.decode(Bool.self, forKey: .magnetometer)) == true { sensors.insert(.magnetometer) }
+            selected = sensors
+        }
+
+        public func includes(_ sensor: Sensor) -> Bool { selected.contains(sensor) }
+    }
+
+    private struct SensorEnd: Decodable {
         let schema, requestedHz: Int
         let sessionID, status: String
         let timing: Counts
+        let sensor, unit: String?
 
         struct Counts: Decodable {
             let frames, warnings: Int
+        }
+
+        func matches(_ channel: Sensor) -> Bool {
+            if channel == .accelerometer { return sensor == nil && unit == nil }
+            return sensor == channel.rawValue && unit == channel.unit
         }
     }
 
     public static func write(session: URL, in parent: URL,
                              cancelled: () -> Bool = { Task.isCancelled }) throws -> URL {
-        try project(session: session, in: parent, acceleration: false, cancelled: cancelled)
+        try project(session: session, in: parent, sensor: nil, cancelled: cancelled)
     }
 
     /// An explicit, separate export. It never joins independent streams by row number.
     public static func writeAcceleration(session: URL, in parent: URL,
                                          cancelled: () -> Bool = { Task.isCancelled }) throws -> URL {
-        try project(session: session, in: parent, acceleration: true, cancelled: cancelled)
+        try writeSensor(.accelerometer, session: session, in: parent, cancelled: cancelled)
     }
 
-    private static func project(session: URL, in parent: URL, acceleration: Bool,
+    /// Export just the chosen channel with its own sample clock and native units.
+    public static func writeSensor(_ sensor: Sensor, session: URL, in parent: URL,
+                                   cancelled: () -> Bool = { Task.isCancelled }) throws -> URL {
+        try project(session: session, in: parent, sensor: sensor, cancelled: cancelled)
+    }
+
+    private static func project(session: URL, in parent: URL, sensor: Sensor?,
                                 cancelled: () -> Bool) throws -> URL {
         let fm = FileManager.default
         let root = parent.resolvingSymlinksInPath().standardizedFileURL
@@ -84,10 +124,12 @@ public enum SessionArchive {
             "source": fields.source, "clock": "sessionElapsed", "start_ns": "0",
             "requested_hz": fields.requested_hz
         ]
-        if acceleration {
-            let choice = try load(AccelerationChoice.self, "metadata", from: original)
-            let extra = try load(AccelerationEnd.self, "acceleration", from: original)
-            guard choice.record_acceleration, ["stopped", "time_limit"].contains(end.reason),
+        if let sensor {
+            let choice = try load(SensorChoice.self, "metadata", from: original)
+            let extra = try load(SensorEnd.self, sensor.summary, from: original)
+            guard choice.includes(sensor), extra.matches(sensor),
+                  sensor == .accelerometer || duration <= 10_800_000_000_000,
+                  ["stopped", "time_limit"].contains(end.reason),
                   extra.schema == 1, extra.status == "finished", extra.sessionID == fields.session_id,
                   extra.requestedHz == fields.requested_hz, (1...2_000_000).contains(extra.timing.frames),
                   (0...extra.timing.frames).contains(extra.timing.warnings) else {
@@ -95,11 +137,11 @@ public enum SessionArchive {
             }
             frames = extra.timing.frames
             warnings = extra.timing.warnings
-            prefix = "SkiMotion-Acceleration-"
-            selected = ["accelerometer"]
-            metadata["schema"] = 3
-            metadata["stream"] = "accelerometer"
-            metadata["unit"] = "g"
+            prefix = "SkiMotion-" + sensor.summary.capitalized + "-"
+            selected = [sensor.rawValue]
+            metadata["schema"] = sensor == .accelerometer ? 3 : 5
+            metadata["stream"] = sensor.rawValue
+            metadata["unit"] = sensor.unit
         } else {
             frames = end.frames
             warnings = end.timing_warnings
@@ -120,7 +162,7 @@ public enum SessionArchive {
                                               start: start, duration: duration, frames: frames,
                                               channels: selected, check: check)
         guard output.frames > 0 else { throw ArchiveFailure.incompleteSession }
-        if acceleration && warnings != output.warnings { throw ArchiveFailure.inconsistentData }
+        if sensor != nil && warnings != output.warnings { throw ArchiveFailure.inconsistentData }
         metadata["session_id"] = output.id
         try writeJSON("metadata", in: work, fields: metadata)
         var terminal: [String: Any] = [
@@ -128,7 +170,7 @@ public enum SessionArchive {
             "samples": output.frames * selected.count, "excluded_before_start": frames - output.frames,
             "timing_warnings": warnings
         ]
-        if acceleration { terminal["stream_status"] = "finished" }
+        if sensor != nil { terminal["stream_status"] = "finished" }
         try writeJSON("end", in: work, fields: terminal)
         try writeJSON("sensor-capabilities", in: work,
                       fields: Dictionary(uniqueKeysWithValues: selected.map { ($0, "active") }))

@@ -15,7 +15,7 @@ COLUMNS = ["session_id", "stream_id", "sequence", "session_elapsed_ns",
            "received_elapsed_ns", "status", "values_native"]
 
 
-def run(exporter, session, output, *, cancel=None, status=0, acceleration=False):
+def run(exporter, session, output, *, cancel=None, status=0, acceleration=False, sensor=None):
     before = set(output.iterdir())
     original = {p.name: p.read_bytes() for p in session.iterdir()}
     args = [str(exporter), str(session), str(output)]
@@ -23,6 +23,8 @@ def run(exporter, session, output, *, cancel=None, status=0, acceleration=False)
         args.append(str(cancel))
     if acceleration:
         args.append("--acceleration")
+    if sensor is not None:
+        args.append("--" + sensor)
     result = subprocess.run(args, capture_output=True, text=True, timeout=30)
     assert result.returncode == status, (result.returncode, result.stderr[:150])
     assert original == {p.name: p.read_bytes() for p in session.iterdir()}
@@ -259,3 +261,94 @@ def verify_acceleration_export(exporter, recording):
         run(exporter, session, out, acceleration=True, status=1)
         read_export(run(exporter, session, out), session, 2)
     print("Verified independent accelerometer export, alignment, private projection and backup checks.")
+
+
+def verify_sensor_exports(exporter, recording):
+    """Run both independent phone streams through the offline tools."""
+    tools = Path(__file__).resolve().parents[2] / "analysis"
+    with TemporaryDirectory(prefix="ski-channel-") as folder:
+        root = Path(folder)
+        session = root / recording.name
+        shutil.copytree(recording, session)
+        out = root / "output"
+        out.mkdir()
+        meta = json.loads((session / "metadata.json").read_text())
+        (session / "notes.json").write_text("PRIVATE_FIXTURE")
+        main, main_id = read_export(run(exporter, session, out), session, 2)
+        assert "record_gyroscope" not in main["metadata.json"]
+        assert "record_magnetometer" not in main["metadata.json"]
+        ids = {meta["session_id"], main_id}
+        with ZipFile(run(exporter, session, out, acceleration=True)) as archive:
+            assert set(archive.namelist()) == {"accelerometer.csv", "metadata.json",
+                                               "sensor-capabilities.json", "end.json"}
+            legacy = json.loads(archive.read("metadata.json"))
+            assert legacy["schema"] == 3 and legacy["stream"] == "accelerometer"
+            ids.add(legacy["session_id"])
+        for name, unit, count, value in [("gyroscope", "rad/s", 4, 2), ("magnetometer", "uT", 5, 3)]:
+            other = "magnetometer" if name == "gyroscope" else "gyroscope"
+            raw_path = session / (name + ".csv")
+            with raw_path.open(newline="") as f:
+                rows = list(csv.DictReader(f))
+            assert len(rows) == count
+            first = run(exporter, session, out, sensor=name)
+            assert first.name.startswith("SkiMotion-" + name.capitalize() + "-")
+            for path in (first, run(exporter, session, out, sensor=name)):
+                with ZipFile(path) as archive:
+                    assert archive.testzip() is None and len(archive.namelist()) == 4
+                    assert set(archive.namelist()) == {name + ".csv", "metadata.json",
+                                                       "sensor-capabilities.json", "end.json"}
+                    exported = json.loads(archive.read("metadata.json"))
+                    identity = exported["session_id"]
+                    assert UUID(identity).version == 4 and identity not in ids
+                    ids.add(identity)
+                    assert exported["schema"] == 5 and exported["unit"] == unit and exported["stream"] == name
+                    assert json.loads(archive.read("sensor-capabilities.json")) == {name: "active"}
+                    assert json.loads(archive.read("end.json"))["samples"] == count
+                    for member in archive.infolist():
+                        assert member.date_time == (2000, 1, 1, 12, 0, 0)
+                        content = archive.read(member).decode()
+                        assert meta["session_id"] not in content and "PRIVATE_FIXTURE" not in content
+                        assert "2023-" not in content and other not in content
+                    csv_rows = csv.DictReader(archive.read(name + ".csv").decode().splitlines())
+                    assert csv_rows.fieldnames == COLUMNS
+                    assert list(csv_rows) == [{k: identity if k == "session_id" else row[k] for k in COLUMNS}
+                                              for row in rows]
+            samples = replay(first)
+            assert len(samples) == count and all(s["unit"] == unit for s in samples)
+            assert samples[0]["values"] == [value, -0.5, -1]
+            assert samples[-1]["received_ns"] == 61_000_000
+            for script, options in [("verify_backup", []), ("waveform", ["--output", root / name])]:
+                result = subprocess.run([sys.executable, "-B", tools / (script + ".py"), first, *options],
+                                        check=True, capture_output=True, text=True, timeout=30)
+                if script == "verify_backup":
+                    report = json.loads(result.stdout)["recording"]
+                    assert report["status"] == "counts_match" and report["motion_rows"] == count
+                else:
+                    assert (root / name / "waveform.svg").is_file()
+            for step in [1, 3, 5]:
+                run(exporter, session, out, sensor=name, cancel=step, status=3)
+            for stem, changes in [
+                    ("metadata", [{"record_" + name: False}, {"record_" + name: 1}, {"record_" + name: "true"}]),
+                    ("end", [{"reason": "interrupted"}, {"elapsed_ns": "10800000000001"}]),
+                    (name, [{"sensor": other}, {"unit": "g"}, {"status": "silent"},
+                            {"sessionID": main_id}, {"requestedHz": 100},
+                            {"timing": {"frames": count, "warnings": 1}}])]:
+                marker = session / (stem + ".json")
+                original = marker.read_bytes()
+                for change in changes:
+                    marker.write_text(json.dumps({**json.loads(original), **change}))
+                    run(exporter, session, out, sensor=name, status=1)
+                    if stem == "metadata":
+                        run(exporter, session, out, sensor=other)
+                marker.write_bytes(original)
+            raw = raw_path.read_text()
+            for bad in [raw.replace("," + name + ",", "," + other + ",", 1),
+                        raw.replace(",ok,", ",reversed,", 1), raw + raw.splitlines()[-1] + "\n"]:
+                assert bad != raw
+                raw_path.write_text(bad)
+                run(exporter, session, out, sensor=name, status=1)
+            # A failed channel must not prevent access to other intact recordings.
+            run(exporter, session, out, sensor=other)
+            read_export(run(exporter, session, out), session, 2)
+            raw_path.write_text(raw)
+    print("Verified separate Swift gyroscope and magnetometer exports, replay, waveforms and transfer counts.")

@@ -110,6 +110,12 @@ Use `SessionArchive.writeAcceleration(session:in:)` only when the user chooses t
 
 The [schema 3 ZIP](../analysis/README.md#separate-iphone-accelerometer-export) contains only `accelerometer.csv`, `metadata.json`, `sensor-capabilities.json` and `end.json`. It receives a new ID each time. The only shared time base is elapsed time. Keep track of matching files locally. Standalone exports cannot establish that two files belong to one recording. Failed auxiliary writes and unavailable sensors leave the normal export path unchanged.
 
+### Independent gyroscope and magnetometer exports
+
+Call `SessionArchive.writeSensor` with exactly one of `.gyroscope` or `.magnetometer` to build a [schema 5 ZIP](../analysis/README.md#independent-iphone-gyroscope-or-magnetic-field). This library entry point is exercised by the synthetic harness. It checks that the session opted into the chosen channel, the main recording ended normally or at its time limit, and the named summary and CSV agree. The export uses a fresh ID, fixed ZIP timestamps, relative nanoseconds and the original three-axis values in rad/s or µT. A selection or failure in another channel does not add its rows to the chosen export.
+
+The four ZIP entries include one CSV, metadata, the active capability and a terminal count. Pre-start samples are excluded from the CSV and counted in the end marker. The writer checks timing flags against the original measurements before projecting. The standard ZIP still contains the four processed channels. The accelerometer uses its existing schema 3. Keep magnetic readings and derived files on trusted storage.
+
 ## Verify
 
 With a Swift 6 compiler and Python 3.9 or later, run from the repository root.

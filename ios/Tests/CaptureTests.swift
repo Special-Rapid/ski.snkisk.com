@@ -472,7 +472,7 @@ struct CaptureTests {
         let extra = parent.appendingPathComponent("acceleration-tests", isDirectory: true)
         try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: false)
         let acceleration = try verifyAcceleration(extra)
-        try verifySensors(parent)
+        let sensors = try verifySensors(parent)
         try verifyDeliveryClocks(parent)
         try verifyStorage(parent)
         let clean = try Fixture(parent)
@@ -541,5 +541,6 @@ struct CaptureTests {
         try deadline.expect(.timeLimit, 4799)
         print(playable.lastPathComponent)
         print(extra.lastPathComponent + "/" + acceleration.lastPathComponent)
+        print(sensors.lastPathComponent)
     }
 }
