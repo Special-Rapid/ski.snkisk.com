@@ -296,7 +296,7 @@ public final class MainActivity extends Activity {
         if (!active) refresh();
     }
 
-    private static String resultLabel(String reason) {
+    static String resultLabel(String reason) {
         return switch (reason) {
             case "stopped" -> "記録終了";
             case "interrupted" -> "記録中断";
@@ -339,6 +339,13 @@ public final class MainActivity extends Activity {
         summary.setTextSize(16);
         summary.setPadding(0, dp(18), 0, 0);
         history.addView(summary);
+        Button quality = button(history, "記録品質を見る", v -> {
+            if (!control.getState().getActive())
+                startActivity(new Intent(this, QualityActivity.class).putExtra("session", name));
+        });
+        quality.setContentDescription(stamp + "　記録品質を見る");
+        quality.setTextColor(TEAL);
+        quality.setBackgroundColor(0xffd9eeec);
 
         LinearLayout actions = new LinearLayout(this);
         boolean stack = getResources().getConfiguration().fontScale > 1.3f ||

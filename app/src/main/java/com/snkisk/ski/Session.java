@@ -21,6 +21,7 @@ final class Session {
     private static final class Stream {
         BufferedWriter writer;
         long count, first, previous, received, anomalies, gaps, earlyReceipts;
+        long reversals, duplicates, maxEarlyNs;
         boolean strictlyIncreasing = true;
         long maxInterval = Long.MIN_VALUE, maxDelay = Long.MIN_VALUE;
         Stream(BufferedWriter writer) { this.writer = writer; }
@@ -117,11 +118,16 @@ final class Session {
         if (status.equals("gap")) s.gaps++;
         if (s.count == 0) s.first = time;
         else {
+            if (time < s.previous) s.reversals++;
+            if (time == s.previous) s.duplicates++;
             if (time <= s.previous) s.strictlyIncreasing = false;
             s.maxInterval = Math.max(s.maxInterval, time - s.previous);
         }
         s.maxDelay = Math.max(s.maxDelay, now - time);
-        if (now < time) s.earlyReceipts++;
+        if (now < time) {
+            s.earlyReceipts++;
+            s.maxEarlyNs = Math.max(s.maxEarlyNs, time - now);
+        }
         s.count++;
         samples++;
         s.previous = time;
@@ -162,6 +168,8 @@ final class Session {
             quality.add("\"" + entry.getKey() + "\":{\"count\":" + s.count
                     + ",\"measured_hz\":" + hz + ",\"anomalies\":" + s.anomalies
                     + ",\"gaps\":" + s.gaps + ",\"early_receipts\":" + s.earlyReceipts
+                    + ",\"reversals\":" + s.reversals + ",\"duplicates\":" + s.duplicates
+                    + ",\"max_early_ns\":" + (s.earlyReceipts > 0 ? s.maxEarlyNs : "null")
                     + ",\"max_interval_ns\":" + (s.count > 1 ? s.maxInterval : "null")
                     + ",\"max_delay_ns\":" + (s.count > 0 ? s.maxDelay : "null") + "}");
         }

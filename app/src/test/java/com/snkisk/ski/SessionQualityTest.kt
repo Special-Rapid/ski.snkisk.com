@@ -1,0 +1,118 @@
+package com.snkisk.ski
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.time.Instant
+
+class SessionQualityTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val base = 1_000_000_000L
+
+    private fun record(vararg frames: Pair<Long, Long>, reason: String = "stopped"): File {
+        val session = Session(folder.root.toPath(), base, Instant.EPOCH, false, CaptureProfile(Rate.HIGH))
+        session.configure(mapOf("gravity" to "active", "pressure" to "unsupported",
+            "accelerometer" to "failed", "gyroscope" to "active"))
+        for ((measured, received) in frames) {
+            session.sample("gravity", base + measured, base + received, Instant.EPOCH.plusNanos(received),
+                3, floatArrayOf(0f, 0f, 9.8f))
+        }
+        session.finish(reason, base + 2_000_000_000L, Instant.EPOCH.plusSeconds(2))
+        return session.dir.toFile()
+    }
+
+    private fun SessionQuality.row(sensor: MotionSensors = MotionSensors.GRAVITY) =
+        streams.single { it.sensor == sensor }
+
+    @Test fun distinguishesUnsupportedFailedSilentAndMeasuredStreams() {
+        val report = SessionQuality.read(record(0L to 9L, 10_000_000L to 11_000_000L))
+        assertTrue(report.consistent)
+        assertEquals(100, report.requestedHz)
+        assertEquals("unsupported", report.row(MotionSensors.PRESSURE).registration)
+        assertEquals("failed", report.row(MotionSensors.ACCELERATION).registration)
+        assertTrue(report.row(MotionSensors.ACCELERATION).needsReview)
+        val silent = report.row(MotionSensors.GYROSCOPE)
+        assertEquals(0L, silent.count)
+        assertNull(silent.measuredHz)
+        assertTrue(silent.needsReview)
+        assertEquals(100.0, report.row().measuredHz)
+        assertFalse(report.row().needsReview)
+        assertFalse(report.needsClockReview)
+        assertNull(report.row().maxEarlyNs)
+    }
+
+    @Test fun separatesReversalsDuplicatesAndGapsFromDelivery() {
+        val dir = record(0L to 1L, 250_000_000L to 260_000_000L, 250_000_000L to 270_000_000L,
+            240_000_000L to 281_000_000L, 510_000_000L to 510_000_000L)
+        val row = SessionQuality.read(dir).row()
+        assertEquals(1L, row.reversals)
+        assertEquals(1L, row.duplicates)
+        assertEquals(1L, row.gaps)
+        assertEquals(270_000_000L, row.maxIntervalNs)
+        assertEquals(41_000_000L, row.maxDelayNs)
+        assertEquals(3L, row.anomalies)
+        assertNull(row.measuredHz)
+        assertTrue(row.needsReview)
+    }
+
+    @Test fun onlyEarlyReceiptsHaveNoPositiveDelay() {
+        val dir = record(12_040_000L to 0L, 22_040_000L to 11_000_000L)
+        val report = SessionQuality.read(dir)
+        assertTrue(report.consistent && report.needsClockReview)
+        assertEquals(2L, report.row().earlyReceipts)
+        assertEquals(12_040_000L, report.row().maxEarlyNs)
+        assertNull(report.row().maxDelayNs)
+        assertTrue(report.row().needsReview)
+        val raw = JSONObject(File(dir, "recording-quality.json").readText()).getJSONObject("gravity")
+        assertEquals(-11_040_000L, raw.getLong("max_delay_ns"))
+    }
+
+    @Test fun mixedReceiptsRetainBothExtremesAndInterruptions() {
+        val dir = record(500L to 400L, 800L to 900L, reason = "interrupted")
+        val report = SessionQuality.read(dir)
+        assertTrue(report.consistent && report.hasEarlyReceipts)
+        assertEquals("interrupted", report.session.reason)
+        assertEquals(100L, report.row().maxDelayNs)
+        assertEquals(100L, report.row().maxEarlyNs)
+        assertEquals(1L, report.row().earlyReceipts)
+    }
+
+    @Test fun legacyFieldsStayUnknownAndReadingDoesNotTouchCsv() {
+        val dir = record(100L to 0L, 20_000_100L to 20_000_000L)
+        val file = File(dir, "recording-quality.json")
+        val old = JSONObject(file.readText())
+        val row = old.getJSONObject("gravity")
+        listOf("max_early_ns", "reversals", "duplicates").forEach { row.remove(it) }
+        file.writeText(old.toString())
+        val csv = File(dir, "gravity.csv")
+        val original = csv.readBytes()
+        val report = SessionQuality.read(dir)
+        assertTrue(report.consistent && report.needsClockReview)
+        assertEquals(50.0, report.row().measuredHz)
+        assertNull(report.row().reversals)
+        assertNull(report.row().duplicates)
+        assertNull(report.row().maxEarlyNs)
+        assertArrayEquals(original, csv.readBytes())
+    }
+
+    @Test fun inconsistentCountsOrMissingEndCannotConfirmSummary() {
+        val dir = record(100L to 400L)
+        val end = File(dir, "end.json")
+        val original = end.readText()
+        end.writeText(JSONObject(original).put("samples", 2).toString())
+        assertFalse(SessionQuality.read(dir).consistent)
+        assertTrue(end.delete())
+        assertFalse(SessionQuality.read(dir).consistent)
+        end.writeText(original)
+        val file = File(dir, "recording-quality.json")
+        file.writeText("{")
+        val damaged = SessionQuality.read(dir)
+        assertFalse(damaged.consistent)
+        assertNull(damaged.row().count)
+        assertTrue(file.delete())
+        assertFalse(SessionQuality.read(dir).consistent)
+    }
+}
