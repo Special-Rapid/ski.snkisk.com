@@ -11,7 +11,7 @@ import time
 from zipfile import BadZipFile
 import zlib
 
-from replay import ATTITUDES, TimelineError, attitude_samples, inverse, multiply
+from replay import ANDROID, ATTITUDES, G, IOS, TimelineError, attitude_samples, inverse, multiply, replay
 from session_quality import GAP, SECOND, require
 from waveform import (MAX_ROWS, MAX_RUNTIME, MAX_SPAN, LimitError, check_directory,
                       limit, save_report, select)
@@ -26,6 +26,67 @@ RESET_AFTER = 500_000_000
 MAX_RATE = 8.0
 MAX_STEP = 1.2
 MAX_EVENTS = 50_000
+GYRO_VERSION = "gravity-rate-v1"
+GYRO_STREAMS = {ANDROID: "gyroscope", IOS: "rotation-rate"}
+MAX_GRAVITY_AGE = 50_000_000
+MIN_GRAVITY = 0.8 * G
+MAX_GRAVITY = 1.2 * G
+
+
+class GravityProjection:
+    """Keep one measured up vector and one integration endpoint, never a future sample."""
+
+    def __init__(self, platform):
+        self.max_age = MAX_GRAVITY_AGE if platform == ANDROID else 0
+        self.gravity = self.up = self.previous = None
+        self.readings = self.invalid = self.unpaired = self.jumps = 0
+        self.oldest_pair = None
+
+    def update(self, sample):
+        self.readings += 1
+        # Cadence and pair age differ. Synchronized readings can both be fresh
+        # even when the previous pair was more than 50 ms ago.
+        if sample.missing or sample.gap:
+            self.previous = None
+        self.gravity = sample
+        norm = math.hypot(*sample.values)
+        if MIN_GRAVITY <= norm <= MAX_GRAVITY:
+            self.up = tuple(v / norm for v in sample.values)
+        else:
+            self.invalid += 1
+            self.up = self.previous = None
+
+    def integrate(self, sample, seconds):
+        """Integrate consecutive projected rates, resetting on either invalid endpoint."""
+        left = self.previous
+        self.previous = None
+        if (self.up is None or self.gravity.segment != sample.segment or
+                not 0 <= sample.measured_ns - self.gravity.measured_ns <= self.max_age):
+            self.unpaired += 1
+            return None
+        age = sample.measured_ns - self.gravity.measured_ns
+        self.oldest_pair = max(self.oldest_pair or 0, age)
+        speed = math.hypot(*sample.values)
+        if speed > MAX_RATE:
+            self.jumps += 1
+            return None
+        rate = sum(v * axis for v, axis in zip(sample.values, self.up))
+        self.previous = (rate, speed)
+        if left is None or seconds is None:
+            return None
+        if (left[1] + speed) * seconds / 2 > MAX_STEP:
+            self.jumps += 1
+            return None
+        return (left[0] + rate) * seconds / 2
+
+    def describe(self, report):
+        report.update(gravity_samples=self.readings, invalid_gravity=self.invalid,
+                      unpaired_rates=self.unpaired,
+                      oldest_gravity_ns=self.oldest_pair)
+        report["parameters"].update(max_gravity_age_ns=self.max_age,
+                                    min_gravity_m_s2=MIN_GRAVITY, max_gravity_m_s2=MAX_GRAVITY)
+        report["review"] |= bool(self.unpaired or self.invalid)
+
 
 
 def vertical_step(before, after, seconds):
@@ -94,14 +155,17 @@ def edge_gap(start, end, pauses):
 
 
 def detect(source, stream):
-    require(stream in ATTITUDES)
+    use_rate = stream in GYRO_STREAMS.values()
+    require(use_rate or stream in ATTITUDES)
     deadline = time.monotonic() + MAX_RUNTIME
-    platform, _, duration, pauses = select(source, [stream], deadline)
+    names = ["gravity", stream] if use_rate else [stream]
+    platform, _, duration, pauses = select(source, names, deadline)
+    require(not use_rate or stream == GYRO_STREAMS[platform])
     require(duration is not None and 0 < duration <= MAX_SPAN)
     check_directory(source, deadline)
     detector = Detector()
     transitions, unavailable = [], []
-    early = missing = gaps = jumps = 0
+    early = missing = gaps = jumps = count = 0
     previous = None
 
     def skip(start, end):
@@ -111,23 +175,39 @@ def detect(source, stream):
             unavailable.append((start, end))
             limit(len(unavailable) <= MAX_EVENTS)
 
-    for count, sample in enumerate(attitude_samples(source, stream), 1):
-        limit(count <= MAX_ROWS)
-        if count % 1024 == 0:
+    projection = GravityProjection(platform) if use_rate else None
+    # Measured replay yields gravity first on ties for both supported rate streams.
+    samples = replay(source, names) if use_rate else attitude_samples(source, stream)
+    for rows, sample in enumerate(samples, 1):
+        limit(rows <= MAX_ROWS)
+        if rows % 1024 == 0:
             limit(time.monotonic() <= deadline)
         now = sample.measured_ns
         early += int(sample.received_ns < now)
         missing += sample.missing
+        if sample.stream == "gravity":
+            gaps += int(sample.gap)
+            projection.update(sample)
+            continue
+
+        count += 1
+        seconds = None
         if previous is None:
             skip(0, now)
             gaps += int(edge_gap(0, now, pauses))
         else:
             before = previous.measured_ns
-            step = None
             gaps += int(sample.gap)
             if not sample.missing and not sample.gap and previous.segment == sample.segment:
-                step = vertical_step(previous.values, sample.values, (now - before) / SECOND)
-                jumps += int(step is None)
+                seconds = (now - before) / SECOND
+        step = None
+        if projection is not None:
+            step = projection.integrate(sample, seconds)
+            jumps = projection.jumps
+        elif seconds is not None:
+            step = vertical_step(previous.values, sample.values, seconds)
+            jumps += int(step is None)
+        if previous is not None:
             if step is None:
                 detector = Detector()
                 skip(before, now)
@@ -143,7 +223,8 @@ def detect(source, stream):
     gaps += int(edge_gap(previous.measured_ns, duration, pauses))
     limit(time.monotonic() <= deadline)
     report = {
-        "algorithm": VERSION, "stream": stream, "platform": platform, "duration_ns": duration,
+        "algorithm": GYRO_VERSION if use_rate else VERSION, "stream": stream,
+        "platform": platform, "duration_ns": duration,
         "samples": count, "candidates": len(transitions), "pauses": len(pauses),
         "abstained_ns": sum(b - a for a, b in unavailable),
         "early_receipts": early, "missing_sequences": missing, "gaps": gaps, "jumps": jumps,
@@ -154,6 +235,8 @@ def detect(source, stream):
             "max_rate_rad_s": MAX_RATE, "max_step_rad": MAX_STEP, "max_gap_ns": GAP,
         },
     }
+    if projection is not None:
+        projection.describe(report)
     return report, transitions, unavailable
 
 
@@ -179,7 +262,8 @@ def save(directory, report, transitions, unavailable):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    parser.add_argument("--stream", required=True, choices=sorted(ATTITUDES))
+    parser.add_argument("--stream", required=True, choices=sorted(ATTITUDES | set(GYRO_STREAMS.values())),
+                        help="An attitude stream, or gyroscope / rotation-rate paired with gravity")
     parser.add_argument("--output", type=Path, required=True, help="New private directory")
     args = parser.parse_args(argv)
     try:
@@ -195,7 +279,7 @@ def main(argv=None):
         print("Choose a new output directory.", file=sys.stderr)
     except (BadZipFile, OSError, ValueError, TypeError, KeyError, csv.Error, RuntimeError,
             EOFError, OverflowError, zlib.error):
-        print("Check the recording, selected attitude stream and output location.", file=sys.stderr)
+        print("Check the recording, selected motion streams and output location.", file=sys.stderr)
     return 2
 
 
