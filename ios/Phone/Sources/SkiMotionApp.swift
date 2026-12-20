@@ -15,7 +15,7 @@ struct SkiMotionApp: App {
                 RecorderPanel(model: model) { history = true }
             }
             .background(PhonePalette(scheme).background.ignoresSafeArea())
-            .sheet(isPresented: $history) { HistoryView(store: model.store) }
+            .sheet(isPresented: $history) { HistoryView(store: model.store, didRemove: model.didRemove) }
             .onAppear { model.setActive(phase == .active) }
             .onChange(of: phase) { model.setActive($0 == .active) }
         }

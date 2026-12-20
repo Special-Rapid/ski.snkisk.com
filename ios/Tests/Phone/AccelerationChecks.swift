@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-private final class PairedSource: MotionSource, AccelerationSource, @unchecked Sendable {
+final class PairedSource: MotionSource, AccelerationSource, @unchecked Sendable {
     let available = true
     let accelerationAvailable = true
     private let lock = NSLock()

@@ -6,6 +6,6 @@ swift build --package-path ios --scratch-path "$scratch" -c release --product Ar
 release="$scratch/release"
 swiftc -target "$(uname -m)-apple-macosx13.0" -parse-as-library -swift-version 6 \
     -I "$release/Modules" ios/SkiMotion/Recording/{SessionWriter,MotionCapture,AccelerationCapture}.swift \
-    ios/Phone/Sources/*.swift ios/Tests/Phone/{PhoneTests,NoteChecks,TrialChecks,AccelerationChecks}.swift \
+    ios/Phone/Sources/*.swift ios/Tests/Phone/{PhoneTests,NoteChecks,TrialChecks,AccelerationChecks,RemovalChecks}.swift \
     "$release"/{SkiMotionArchive,ZIPFoundation}.build/*.o -o "$scratch/check"
 "$scratch/check" "$@"

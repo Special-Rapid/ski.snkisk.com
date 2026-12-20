@@ -98,3 +98,22 @@ actor SessionNotes {
         return written
     }
 }
+
+extension SessionNotes {
+    func list(_ store: SessionStore) throws -> ([SavedSession], [URL: SessionNote], Bool) {
+        try store.prepare()
+        let cleaned = try SessionRemoval(store: store).retry()
+        let sessions = try store.history()
+        return (sessions, load(sessions, in: store), cleaned)
+    }
+
+    func previewRemoval(_ session: SavedSession, in store: SessionStore) throws -> RemovalPlan {
+        guard let use = SessionUse(store, exclusive: true) else { throw Failure.unavailable }
+        defer { use.end() }
+        return try SessionRemoval(store: store).preview(session, note: try? read(session, in: store))
+    }
+
+    func remove(_ plan: RemovalPlan, in store: SessionStore) -> SessionRemoval.Outcome {
+        SessionRemoval(store: store).remove(plan, note: try? read(plan.session, in: store))
+    }
+}
