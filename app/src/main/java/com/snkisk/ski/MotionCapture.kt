@@ -5,7 +5,6 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.os.BatteryManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.PowerManager
@@ -15,7 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** One run. The input thread timestamps callbacks, the writer serializes all file access. */
 internal class MotionCapture(
-    context: Context,
+    private val context: Context,
     private val screenOff: Boolean,
     private val profile: CaptureProfile,
     private val onProgress: (Progress) -> Unit,
@@ -25,7 +24,6 @@ internal class MotionCapture(
     private val startedAt = Instant.now()
     private val root = context.filesDir.toPath()
     private val sensors = context.getSystemService(SensorManager::class.java)
-    private val battery = context.getSystemService(BatteryManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
     private val inputThread = HandlerThread("motion-input").apply { start() }
     private val input = Handler(inputThread.looper)
@@ -101,15 +99,15 @@ internal class MotionCapture(
     }
 
     private fun recordDeviceState(log: Session, now: Long, force: Boolean = false) {
-        val interactive = power.isInteractive
-        if (lastScreen != interactive) {
-            log.event(now, if (interactive) "screen_on" else "screen_off")
-        } else if (!force && now - (lastStatus ?: 0) < 60_000_000_000L) {
+        val interactive = try { power.isInteractive } catch (_: RuntimeException) { null }
+        val event = DeviceStatus.screenEvent(lastStatus == null, lastScreen, interactive)
+        if (event != null) {
+            log.event(now, event)
+            lastScreen = interactive
+        } else if (!force && lastStatus?.let { now - it < 60_000_000_000L } == true) {
             return
         }
-        val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        log.deviceStatus(now, interactive, level, power.isPowerSaveMode)
-        lastScreen = interactive
+        log.deviceStatus(now, interactive, DeviceStatus.read(context))
         lastStatus = now
     }
 

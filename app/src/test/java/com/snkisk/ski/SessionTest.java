@@ -75,9 +75,9 @@ public class SessionTest {
     @Test public void measuresIntervalsSeparatelyFromBatchedDelivery() throws IOException {
         start();
         session.event(base, "screen_on");
-        session.deviceStatus(base, true, 75, false);
+        session.deviceStatus(base, true, new DeviceStatus(75, false, 512L, ThermalState.NONE));
         session.event(base + 1, "screen_off");
-        session.deviceStatus(base + 1, false, Integer.MIN_VALUE, true);
+        session.deviceStatus(base + 1, false, new DeviceStatus(null, true, null, null));
         for (int i = 0; i < 51; i++) {
             session.sample("gravity", base + i * 20_000_000L, base + 1_000_000_000L,
                     Instant.EPOCH, 3, new float[]{0, 0, 9.8f});
@@ -94,7 +94,8 @@ public class SessionTest {
         assertTrue(files.get("end.json").contains("\"samples\":51"));
         assertTrue(files.get("end.json").contains("time_limit"));
         assertTrue(files.get("events.csv").contains("1,screen_off"));
-        assertTrue(files.get("device-status.csv").contains("1,false,,true"));
+        assertEquals("session_elapsed_ns,interactive,battery_percent,power_save,available_mib,thermal_status\n"
+                + "0,true,75,false,512,none\n1,false,,true,,\n", files.get("device-status.csv"));
     }
 
     @Test public void noSamplesHaveNoMeasuredRateOrDelay() throws IOException {
