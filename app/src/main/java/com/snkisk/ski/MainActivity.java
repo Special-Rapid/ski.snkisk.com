@@ -339,6 +339,7 @@ public final class MainActivity extends Activity {
                 message.setText("この端末内に保存します");
                 break;
             case STARTING:
+                monitor.start();
                 title.setText("準備中");
                 message.setText("センサーを確認しています");
                 break;
@@ -354,6 +355,7 @@ public final class MainActivity extends Activity {
                 if (!note.contentEquals(message.getText())) message.setText(note);
                 break;
             case RESUMING:
+                monitor.start();
                 title.setText("再開中");
                 message.setText("センサーを確認しています");
                 break;
@@ -372,7 +374,15 @@ public final class MainActivity extends Activity {
                 String reason = state.getReason();
                 String result = resultLabel(reason);
                 title.setText(result);
-                if ("start_failed".equals(reason)) {
+                if ("storage_start".equals(reason)) {
+                    monitor.start();
+                    message.setText(getString(R.string.storage_start, RecordingSpace.START_MIB));
+                    message.setTextColor(RED);
+                } else if ("low_storage".equals(reason)) {
+                    monitor.start();
+                    message.setText(getString(R.string.storage_stop, RecordingSpace.STOP_MIB));
+                    message.setTextColor(RED);
+                } else if ("start_failed".equals(reason)) {
                     message.setText("記録を開始できませんでした。通知設定を確認してください。");
                     message.setTextColor(RED);
                 } else if ("error".equals(reason) || "overloaded".equals(reason)) {
@@ -394,6 +404,8 @@ public final class MainActivity extends Activity {
         return switch (reason) {
             case "stopped" -> "記録終了";
             case "interrupted" -> "記録中断";
+            case "storage_start" -> "空き容量不足";
+            case "low_storage" -> "容量不足で中断";
             case "time_limit" -> "2時間で終了";
             case "notifications_disabled" -> "通知オフで終了";
             case "overloaded" -> "書き込み遅延";
@@ -433,7 +445,7 @@ public final class MainActivity extends Activity {
     private void historyRow(SessionHistory.Entry entry) {
         SavedSession session = entry.getSession();
         String name = session.getDir().getName();
-        String reason = session.getReason();
+        String reason = session.getDisplayReason();
         String stamp = android.text.format.DateFormat.format("MM/dd HH:mm:ss", session.getStartMs()).toString();
         String state = reason.isEmpty() ? "未完了" : resultLabel(reason);
         String duration = session.getDurationNs() > 0

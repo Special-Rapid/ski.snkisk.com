@@ -25,6 +25,7 @@ internal class MotionCapture(
     val window = RecordingWindow(elapsedRealtimeNanos())
     private val startedAt = Instant.now()
     private val root = context.filesDir.toPath()
+    private val space = RecordingSpace { DeviceStatus.availableBytes(context) }
     private val sensors = context.getSystemService(SensorManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
     private val inputThread = HandlerThread("motion-input").apply { start() }
@@ -44,6 +45,10 @@ internal class MotionCapture(
     fun start() {
         writer.post {
             guard {
+                if (space.deferStart(elapsedRealtimeNanos())) {
+                    finish("storage_start")
+                    return@guard
+                }
                 val log = Session(root, window.startNs, startedAt, screenOff, profile)
                 session = log
                 val current = Subscription().also { listener = it }
@@ -108,6 +113,7 @@ internal class MotionCapture(
                     finish("time_limit")
                     return@guard
                 }
+                if (stopForStorage(now, force = true)) return@guard
                 listener?.let { sensors.unregisterListener(it) }
                 listener = null
                 travel?.pause(now)
@@ -128,6 +134,7 @@ internal class MotionCapture(
                     finish("time_limit")
                     return@guard
                 }
+                if (stopForStorage(now, force = true)) return@guard
                 // Observe a wake before resume so it cannot create a zero-length screen-off run.
                 recordDeviceState(log, now, force = true)
                 val current = Subscription().also { listener = it }
@@ -147,6 +154,7 @@ internal class MotionCapture(
             guard {
                 val log = checkNotNull(session)
                 val now = elapsedRealtimeNanos()
+                if (stopping || stopForStorage(now)) return@guard
                 log.checkpoint(now)
                 recordDeviceState(log, now)
                 travel?.tick(now)
@@ -184,8 +192,15 @@ internal class MotionCapture(
             log.earlyReceipt(), log.outsideSession())
     }
 
+    private fun stopForStorage(now: Long, force: Boolean = false): Boolean {
+        if (!space.shouldStop(now, force)) return false
+        stop("low_storage")
+        return true
+    }
+
     /** Registration completes on the writer before input is drained, even on an immediate stop. */
-    fun stop(reason: String) {
+    @Synchronized fun stop(reason: String) {
+        if (stopping) return
         stopping = true
         travel?.cancel()
         writer.post {
@@ -219,7 +234,7 @@ internal class MotionCapture(
             if (log != null) {
                 try {
                     recordDeviceState(log, now, force = true)
-                    log.event(now, reason)
+                    log.event(now, if (reason == "low_storage") "interrupted" else reason)
                 } catch (_: Exception) {
                     result = "error"
                 }

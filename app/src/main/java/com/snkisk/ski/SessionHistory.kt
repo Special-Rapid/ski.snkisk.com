@@ -29,8 +29,10 @@ data class SavedSession(
     val durationNs: Long,
     val samples: Long,
     val sessionId: String?,
-    val hasTravel: Boolean = false
+    val hasTravel: Boolean = false,
+    val lowStorage: Boolean = false
 ) {
+    val displayReason: String get() = if (reason == "interrupted" && lowStorage) "low_storage" else reason
     val editable: Boolean get() = sessionId != null && samples > 0 && durationNs > 0 &&
         (reason == "stopped" || reason == "time_limit")
 
@@ -48,7 +50,7 @@ data class SavedSession(
             val duration = end?.optString("elapsed_ns")?.toLongOrNull() ?: 0L
             val samples = end?.optString("samples")?.toLongOrNull() ?: 0L
             return SavedSession(dir, start, end?.optString("reason") ?: "", duration, samples, id,
-                MotionArchive.hasTravel(dir.toPath()))
+                MotionArchive.hasTravel(dir.toPath()), end?.optString("stop_detail") == "low_storage")
         }
     }
 }

@@ -262,7 +262,10 @@ final class Session {
         if (error != null) throw error;
         observeClock(now, utc);
         write("recording-quality.json", quality.toString());
-        write("end.json", "{\"reason\":\"" + reason + "\",\"elapsed_ns\":\"" + (now-start)
+        String terminal = "low_storage".equals(reason)
+                ? "\"reason\":\"interrupted\",\"stop_detail\":\"low_storage\""
+                : "\"reason\":\"" + reason + "\"";
+        write("end.json", "{" + terminal + ",\"elapsed_ns\":\"" + (now-start)
                 + "\",\"end_utc\":\"" + utc + "\",\"samples\":" + samples
                 + ",\"rate_changes\":" + rateChanges + ",\"final_requested_hz\":" + currentRate.getHz()
                 + ",\"pause_count\":" + pauseCount + ",\"paused_ns\":\""

@@ -243,6 +243,19 @@ public class SessionTest {
         assertFalse(quality.contains("pressure"));
     }
 
+    @Test public void lowSpaceCannotClaimFinalizationWhenEndMarkerFails() throws IOException {
+        start();
+        measured(0);
+        measured(20);
+        Files.createDirectory(session.dir.resolve("end.json.tmp"));
+        assertThrows(IOException.class, () ->
+                session.finish("low_storage", base + 40_000_000L, Instant.EPOCH.plusMillis(40)));
+        assertFalse(Files.exists(session.dir.resolve("end.json")));
+        Map<String,String> files = archive();
+        assertTrue(files.get("end.json").contains("unclean"));
+        assertEquals(3, files.get("gravity.csv").lines().count());
+    }
+
     @Test public void summaryFailureCannotPublishCleanEnd() throws IOException {
         start();
         Files.createDirectory(session.dir.resolve("recording-quality.json.tmp"));
