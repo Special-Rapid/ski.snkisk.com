@@ -74,6 +74,12 @@ Screen-off capture adds the [location service type](https://developer.android.co
 
 Each export of a session with optional data requires a fresh choice. The standard archive excludes both files. Choosing GPSも追加 includes the available pair at the archive root and suggests a `-gps.zip` suffix. Canceling does not carry consent forward. Both modes leave the source intact. Even without coordinates, movement patterns and original motion timestamps can be sensitive. Keep all copies private.
 
+### Space planning
+
+Before recording, compare the displayed free space with the estimated size of the motion CSVs for 30 minutes and two hours. Only selected sensors available on this device count. This assumes the same requested frequency throughout, without pauses. A row budgets 128 bytes for the ID, counters, clocks, UTC, accuracy, status and separators, plus the ASCII stream name and 12 bytes per component. Pressure uses one component, the relative rotation vector four, the other rotation vectors five, uncalibrated sensors six and the remaining sensors three. Each estimate rounds the total up to whole MiB.
+
+This is a planning estimate. Actual frequency, number formats and available storage can change. Allow extra space for GPS, metadata and ZIPs. A warning compares each estimate plus the 64 MiB stop reserve to the last available space reading. Below 128 MiB the start warning takes precedence. Unknown capacity remains unknown. The estimate is hidden while active and never starts or stops a recording.
+
 ## Device diagnostics
 
 The visible activity checks the [battery percentage](https://developer.android.com/training/monitoring-device-state/battery-monitoring), [available space at the recording directory](https://developer.android.com/reference/android/os/StatFs#getAvailableBytes()), power saver and [thermal status](https://developer.android.com/reference/android/os/PowerManager#getCurrentThermalStatus()) when opened and about every 15 seconds while visible. These checks run off the UI thread. Battery level uses the last system battery report, with the capacity property as a fallback. Free space is rounded down to whole MiB. Android 10 and later report thermal throttling levels. A value of `none` means there is no throttling report. It does not measure temperature.
