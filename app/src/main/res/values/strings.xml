@@ -1,0 +1,9 @@
+<resources>
+    <string name="export_action">%1$s %2$s　ZIPを保存</string>
+    <string name="export_available">履歴からZIPを保存できます</string>
+    <string name="export_writing">ZIPを書き出しています</string>
+    <string name="export_saved">ZIPを保存しました</string>
+    <string name="export_failed">ZIP保存失敗。元の記録は端末に残っています</string>
+    <string name="clock_warning">時刻のずれを検出しました。記録は続いています。</string>
+    <string name="clock_warning_finished">時刻にずれがあります。履歴からZIPを保存して確認してください。</string>
+</resources>

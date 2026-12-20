@@ -1,4 +1,7 @@
-plugins { id 'com.android.application' version '8.13.1' }
+plugins {
+    id 'com.android.application' version '8.13.1'
+    id 'org.jetbrains.kotlin.android' version '2.1.20'
+}
 
 android {
     namespace 'com.snkisk.ski'
@@ -7,6 +10,7 @@ android {
         minSdk 26
         targetSdk 35
     }
+    kotlinOptions { jvmTarget = "17" }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

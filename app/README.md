@@ -1,9 +1,32 @@
 # Android collection contract
 
-MainActivity registers eight optional sensors on a dedicated handler thread at a requested 20 ms interval. Each sensor can be active, unsupported or failed. No events for two seconds triggers a per-stream warning. A foreground exit stops the session. Actual rates and availability vary by device.
+## Session lifetime
 
-Session writes app-private directories with a random ID, metadata.json (monotonic ns and UTC anchor), sensor-capabilities.json and CSV files. Treat ns as integers, including when importing into JavaScript. Measurement and receipt offsets share the start anchor. Native values are space-separated in SensorEvent order, in the device frame. Acceleration, linear acceleration and gravity use m/s², gyroscope rad/s, magnetic field µT and pressure hPa. Rotation vectors preserve native components and any supplied heading accuracy. Game rotation uses a relative reference. No body alignment is assumed.
+A user starts a recording from the visible activity. One start owns one app-private directory. The main thread serializes requests, tags each with an opaque run ID and accepts the first matching stop. An old notification cannot stop a new run. The activity observes progress only while visible. Recording never auto-restarts after process death.
 
-The writer flushes every second while scheduled. A gap over 250 ms is a diagnostic hint, not proof of loss. Duplicate and reversed timestamps are retained. The terminal end.json records stopped, interrupted or error. Without a terminal file the exporter marks the session unclean. Treat its last row as potentially incomplete. A flush does not guarantee persistence across power loss. Export streams a ZIP to the chosen document provider and keeps the original even on failure.
+- **Screen off enabled.** An unexported exercise service runs in the foreground with a low-importance notification. The user can stop from the app or notification. Android 14+ requires a foreground service type. The [health service prerequisites](https://developer.android.com/develop/background-work/services/fgs/service-types#health) include the high sampling rate sensor declaration used here. The requested rate stays at 50 Hz. No location or body-sensor access is requested.
+- **Screen only.** The app offers this mode after notification denial. The user must start it explicitly. Leaving the activity stops recording except during configuration changes. Android does not require notification permission to launch the service, but this app requires visible notification support for screen-off mode.
+- **Bounded run.** Both modes request a stop at two hours. Screen-off mode holds a partial wake lock with a 30-second cleanup margin and releases it on exit. Revoking permission can terminate the process. If the service observes a disabled channel it stops. Device power policy can interrupt collection even with a wake lock.
 
-Run the root verification command before changes. Exercise start, stop, Home interruption, process termination and ZIP integrity on an emulator. Use synthetic samples in CI. Real device timing and screen-off collection require separate validation.
+MotionCapture registers eight optional sensors with a requested 20 ms interval. Sensor callbacks timestamp and copy data before handing it to a serial writer. A backlog over 4096 samples ends the session as overloaded. No events for two seconds triggers a per-stream warning. Stop drains accepted samples, closes streams and writes the summary before atomically publishing end.json. The activity only offers export after recording has ended.
+
+## Files
+
+Schema 1 remains readable with or without the additional status and quality files. Files are stored locally. The app uses the system document picker and only writes a ZIP to a writable content document. An export failure keeps the original. The user's chosen document provider may sync files off-device.
+
+- `metadata.json` stores a random session ID, monotonic start in ns, UTC anchor, requested frequency and screen-off mode. `sensor-capabilities.json` marks each stream active, unsupported or failed.
+- Sensor CSVs retain measurement and receipt offsets from the same monotonic start. Treat ns as integers, including in JavaScript. Values use SensorEvent order in the device frame. Acceleration, linear acceleration and gravity use m/s², gyroscope rad/s, magnetic field µT and pressure hPa. Rotation vectors preserve native components and any supplied heading accuracy. Game rotation uses a relative reference. No body alignment is assumed.
+- `events.csv` records start, observed screen state changes and stop reason. Screen state is sampled at roughly 500 ms intervals and can miss a short transition. `device-status.csv` records interactive state, available battery percentage and power-save status at transitions, at roughly one-minute intervals and at stop.
+- `time-anchors.csv` records a new UTC mapping when a receipt differs from the last anchor's projection by over one second. Native times stay unchanged. A shift can reflect suspension or a clock correction.
+- The app and notification warn on a UTC shift or a measurement more than one second ahead of receipt. The latter sets `sensor_clock_mismatch` in `end.json`. Smaller early receipts are still counted. Neither warning changes the timestamps or stops collection.
+- `recording-quality.json` summarizes counts, mean rate from first to last sample, timing anomalies, gaps, maximum signed receipt delay and early receipts per active stream. A measurement gap over 250 ms is a diagnostic hint. The mean rate is null when timestamps repeat, go backwards or there are fewer than two samples.
+- `end.json` records the terminal reason, elapsed time, UTC end, clock shift count and sample total. Reasons include stopped, interrupted, time_limit, notifications_disabled, overloaded and error. A missing end marker means an unclean exit. Export labels it unclean. Treat the final CSV row as potentially incomplete. The writer flushes every second while scheduled. A flush does not guarantee persistence across power loss.
+
+## Verification
+
+Run the root verification command. Regenerate the monochrome notification vector from [recording.svg](artwork/recording.svg) with `python3 app/artwork/generate.py` and check it with `python3 app/artwork/generate.py --check`. The 24 dp vector maps the SVG view box directly to the Android viewport.
+
+1. Start in a safe stationary setting, check counts, turn the screen off and verify a recording notification after wake. End from that notification, reopen the app and compare the displayed counts with the archived CSV files.
+2. Start again. Return from Home, check that elapsed time advances and stop from the app. Confirm the notification and wake lock are gone.
+3. Deny notification permission and explicitly start in screen-only mode. Verify interruption on leaving the screen. Force-stop a test run, relaunch and export the unfinished session.
+4. On a physical phone repeat for 30–60 minutes offline. Compare screen transitions, per-stream coverage, time anchors and battery use, including in power-saving mode. Keep logs and device details out of public issues and CI. Emulator results cannot establish real-device continuity, thermal behavior or on-slope readiness.
