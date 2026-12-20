@@ -116,7 +116,12 @@ class QualityActivity : Activity() {
             label("終了情報と記録内容を照合できないため、集計は未確定です。", color = red)
         }
         if (report.needsClockReview) {
-            if (report.hasEarlyReceipts || report.clockMismatch == true) {
+            if (report.hasOutsideTimes) {
+                label("記録時間の範囲外に測定・受信時刻があります。該当するセンサーの頻度は表示しません。", color = red)
+            }
+            if (report.clockMismatch == true) {
+                label("測定時刻が受信より1秒を超えて先のデータがあります。", color = red)
+            } else if (report.hasEarlyReceipts) {
                 label("受信が測定時刻より早いデータがあります。時刻の整合性は判定保留です。", color = red)
             }
             if ((report.clockShifts ?: 0) > 0) {
@@ -146,7 +151,12 @@ class QualityActivity : Activity() {
             }
             if (row.count == null || row.count == 0L) continue
             val hz = row.measuredHz?.let { String.format(Locale.ROOT, "%.1f Hz", it) } ?: "算出不可"
-            label("実測 $hz${separator}最大間隔 ${milliseconds(row.maxIntervalNs)}")
+            val frequency = when {
+                row.outsideSession == true -> "記録範囲外の時刻あり"
+                (row.earlyReceipts ?: 0) > 0 && row.measuredHz != null -> "参考値 $hz"
+                else -> "実測 $hz"
+            }
+            label("$frequency${separator}最大間隔 ${milliseconds(row.maxIntervalNs)}")
             label("250 ms超 ${times(row.gaps)}${separator}逆転 ${times(row.reversals)}${separator}重複 ${times(row.duplicates)}")
             val delay = if (row.earlyReceipts == row.count) "該当なし" else milliseconds(row.maxDelayNs)
             label("最大受信遅延 $delay${separator}受信先行 ${times(row.earlyReceipts)}")

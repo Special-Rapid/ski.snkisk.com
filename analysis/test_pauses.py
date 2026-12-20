@@ -2,7 +2,7 @@
 import unittest
 
 from replay import ANDROID, TimelineError, replay
-from session_quality import inspect
+from session_quality import Pauses, inspect
 from test_session_quality import NAME, session
 from test_waveform import paths
 from waveform import analyze
@@ -23,6 +23,25 @@ def fixture(times=(0, 100, 900, 1000), events=(OFF, REST, BACK), duration=1100, 
 
 
 class PauseTests(unittest.TestCase):
+    def test_interval_maxima_include_both_partial_edges_and_complete_periods(self):
+        lengths = (19, 3, 51, 47, 22, 5, 11, 29, 34, 17, 92, 2, 4, 37, 80, 10, 12, 14, 31, 25)
+        starts, resumes = [], []
+        now = 0
+        for length in lengths:
+            now += length
+            starts.append(now)
+            now += 7
+            resumes.append(now)
+        timeline = Pauses(tuple(starts), tuple(resumes))
+        for left in range(len(lengths)):
+            for right in range(left + 1, len(lengths) + 1):
+                before = starts[left] - 1
+                after = resumes[right - 1] + 2
+                actual = timeline.span(before, left, after, right)
+                self.assertEqual(actual, max((1, 2) + lengths[left + 1:right]))
+                self.assertEqual(timeline.active_gap(before, after), actual)
+        self.assertIs(timeline._maxima, timeline._maxima)
+
     def test_pause_is_not_a_gap_and_does_not_count_towards_screen_off_duration(self):
         def summary(rows, files):
             files["end.json"].update(pause_count=1, paused_ns=str(700 * MS))
@@ -129,6 +148,33 @@ class PauseTests(unittest.TestCase):
             self.assertIsNone(result["streams"][NAME]["measured_hz"])
             with self.assertRaises(TimelineError):
                 list(replay(archive))
+
+    def test_early_measurement_over_pause_edge_does_not_create_a_long_dropout(self):
+        archive = fixture((0, 190, 210, 230, 960, 1000), receive=(0, 150, 170, 190, 920, 965))
+        result = inspect(archive)
+        stream = result["streams"][NAME]
+        self.assertIn("sample_during_pause", stream["issues"])
+        self.assertIn("negative_receipt_delay", stream["issues"])
+        self.assertIsNone(stream["measured_hz"])
+        self.assertEqual([s["count"] for s in stream["segments"]], [2, 2])
+        self.assertEqual((stream["gaps"], stream["max_interval_ns"]), (0, 190 * MS))
+        self.assertNotIn("measurement_gap", result["issues"])
+        self.assertEqual(result["screen_off_status"], "unknown")
+        with self.assertRaises(TimelineError):
+            list(replay(archive))
+
+    def test_pause_clips_the_leading_measurement_in_an_invalid_pair(self):
+        archive = fixture((100, 450, 960), receive=(100, 180, 960))
+        stream = inspect(archive)["streams"][NAME]
+        self.assertIn("sample_during_pause", stream["issues"])
+        self.assertIsNone(stream["measured_hz"])
+        self.assertEqual((stream["gaps"], stream["max_interval_ns"]), (0, 100 * MS))
+
+    def test_real_gap_after_a_pause_with_a_conflicting_sample_stays_visible(self):
+        archive = fixture((100, 220, 1200), duration=1300, receive=(100, 180, 1201))
+        stream = inspect(archive)["streams"][NAME]
+        self.assertIn("sample_during_pause", stream["issues"])
+        self.assertEqual((stream["gaps"], stream["max_interval_ns"]), (1, 300 * MS))
 
     def test_invalid_timeline_cannot_hide_a_gap(self):
         def wrong_count(rows, files):

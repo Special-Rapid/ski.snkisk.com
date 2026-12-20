@@ -180,7 +180,7 @@ class RecordingService : Service() {
             val status = when {
                 progress.paused -> "アプリを開いて再開できます。休止中も2時間の上限に含まれます。"
                 !progress.receiving -> "センサーのデータが届いていません"
-                progress.clockWarning -> getString(R.string.clock_warning)
+                progress.needsTimingReview -> getString(progress.timingMessage(finished = false))
                 else -> "センサーのデータを端末に保存しています"
             }
             val text = if (progress.usingGps) "GPS使用中　$status" else status

@@ -18,7 +18,8 @@ internal data class StreamQuality(
     val earlyReceipts: Long?,
     val maxEarlyNs: Long?,
     val pauseWarning: Boolean,
-    val resumeFailures: Long?
+    val resumeFailures: Long?,
+    val outsideSession: Boolean?
 ) {
     val needsReview: Boolean get() = registration == "failed" ||
         (registration == "active" && (count == null || count < 2 || measuredHz == null ||
@@ -35,14 +36,16 @@ internal data class StreamQuality(
             val duplicates = events("duplicates")
             val multiple = count != null && count >= 2
             val pauseWarning = row?.opt("pause_coverage_warning") == true
+            val outside = row?.opt("outside_session") as? Boolean
+            val boundsAllowRate = row?.has("outside_session") != true || outside == false
             val hz = (row?.opt("measured_hz") as? Number)?.toDouble()?.takeIf {
-                multiple && it.isFinite() && it > 0 && (reversals ?: 0) == 0L && (duplicates ?: 0) == 0L
+                boundsAllowRate && multiple && it.isFinite() && it > 0 && (reversals ?: 0) == 0L && (duplicates ?: 0) == 0L
             }
             return StreamQuality(sensor, registration, count, hz, events("anomalies"), events("gaps"),
                 reversals, duplicates, row?.nonnegative("max_interval_ns")?.takeIf { multiple || (count == 1L && pauseWarning) },
                 row?.nonnegative("max_delay_ns")?.takeIf { count != null && count > 0 && early != count },
                 early, row?.nonnegative("max_early_ns")?.takeIf { (early ?: 0) > 0 && it > 0 },
-                pauseWarning, row?.nonnegative("resume_failures")?.takeIf { it <= 2048 })
+                pauseWarning, row?.nonnegative("resume_failures")?.takeIf { it <= 2048 }, outside)
         }
     }
 }
@@ -60,7 +63,8 @@ internal data class SessionQuality(
     val finalRequestedHz: Int?
 ) {
     val hasEarlyReceipts get() = streams.any { (it.earlyReceipts ?: 0) > 0 }
-    val needsClockReview get() = hasEarlyReceipts || clockMismatch == true || (clockShifts ?: 0) > 0
+    val hasOutsideTimes get() = streams.any { it.outsideSession == true }
+    val needsClockReview get() = hasOutsideTimes || hasEarlyReceipts || clockMismatch == true || (clockShifts ?: 0) > 0
 
     companion object {
         fun read(dir: File): SessionQuality {
@@ -105,7 +109,10 @@ internal data class SessionQuality(
             val consistent = pauseSummary && (unchangedFormat || validRates) && selectionMatches && session.sessionId != null && session.durationNs > 0 &&
                 session.reason in setOf("stopped", "time_limit", "interrupted", "notifications_disabled",
                     "overloaded", "error") &&
-                active.isNotEmpty() && active.all { it.count != null } && quality?.length() == active.size &&
+                active.isNotEmpty() && active.all {
+                    it.count != null && (it.outsideSession != null ||
+                        quality?.optJSONObject(it.sensor.stream)?.has("outside_session") != true)
+                } && quality?.length() == active.size &&
                 end?.nonnegative("samples") == active.sumOf { it.count!! }
             return SessionQuality(session, hz, streams, consistent,
                 end?.nonnegative("clock_shifts"), end?.opt("sensor_clock_mismatch") as? Boolean,

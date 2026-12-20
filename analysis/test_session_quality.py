@@ -172,6 +172,23 @@ class QualityTests(unittest.TestCase):
             self.assertEqual(report["screen_off_status"], "unknown")
             self.assertTrue(report["issues"])
 
+    def test_history_and_csv_agree_on_measurements_outside_the_recording(self):
+        for times, receipts, outside in [
+            ((0, 150), (0, 150), False), ((-1, 120), (5, 125), True),
+            ((0, 155), (0, 140), True), ((0, 110), (0, 151), True),
+            ((0, 125), (-1, 130), True)
+        ]:
+            for flag in (outside, not outside, "unknown"):
+                with self.subTest(times=times, receipts=receipts, flag=flag):
+                    def update(rows, files):
+                        files["recording-quality.json"][NAME]["outside_session"] = flag
+                    result = quality.inspect(session(times, events=None, duration=150, receive=receipts, change=update))
+                    stream = result["streams"][NAME]
+                    self.assertEqual("outside_session" in stream["issues"], outside)
+                    self.assertEqual("summary_mismatch" in result["issues"], flag is not outside)
+                    self.assertEqual(stream["measured_hz"] is None, outside)
+                    self.assertEqual(stream["count"], 2)
+
     def test_clock_shifts_and_early_delivery_preserve_frequency(self):
         def adjust(rows, files):
             rows[1]["received_utc"] = utc(90_000_000_000)

@@ -15,7 +15,7 @@ final class Session {
     private long flushed;
     private long samples;
     private long anchorNs, anchorUtcMs, clockShifts;
-    private boolean sensorClockMismatch, finished;
+    private boolean sensorClockMismatch, finished, earlyReceipt, outsideSession;
     private long pauseStart = -1, pausedNs, resumedAt;
     private int pauseCount, rateChanges;
     private Rate currentRate;
@@ -25,7 +25,8 @@ final class Session {
         BufferedWriter writer;
         long count, previous, received, anomalies, gaps, earlyReceipts;
         long pairs, pairedNs, beforePause;
-        boolean hasCurrent, pauseWarning, resumeFailed;
+        boolean hasCurrent, pauseWarning, resumeFailed, outsideSession, pauseConflict;
+        long latestEvent = Long.MIN_VALUE;
         int resumeFailures;
         long reversals, duplicates, maxEarlyNs;
         boolean strictlyIncreasing = true;
@@ -33,7 +34,7 @@ final class Session {
         Stream(BufferedWriter writer) { this.writer = writer; }
 
         Double measuredHz() {
-            if (pairs == 0 || !strictlyIncreasing) return null;
+            if (outsideSession || pauseConflict || pairs == 0 || !strictlyIncreasing) return null;
             return pairs * 1e9 / pairedNs;
         }
     }
@@ -114,7 +115,10 @@ final class Session {
             if (!s.hasCurrent) s.pauseWarning = true;
             long edge = now - (s.hasCurrent ? s.previous : resumedAt);
             if (s.count > 0) s.beforePause = Math.max(s.beforePause, edge);
-            if (edge < 0) s.pauseWarning = true;
+            if (s.latestEvent >= now) {
+                s.pauseWarning = true;
+                s.pauseConflict = true;
+            }
             s.hasCurrent = false;
         }
         event(now, "pause");
@@ -153,6 +157,11 @@ final class Session {
         Stream s = streams.get(name);
         if (s.resumeFailed) return;
         observeClock(now, utc);
+        s.latestEvent = Math.max(s.latestEvent, Math.max(time, now));
+        if (time < start || now < start) {
+            s.outsideSession = true;
+            outsideSession = true;
+        }
         long delta = s.hasCurrent ? time - s.previous :
                 pauseCount > 0 ? Math.max(s.beforePause, time - resumedAt) : 0;
         String status = time < start ? "before_start"
@@ -184,6 +193,7 @@ final class Session {
         s.beforePause = 0;
         s.maxDelay = Math.max(s.maxDelay, now - time);
         if (now < time) {
+            earlyReceipt = true;
             s.earlyReceipts++;
             s.maxEarlyNs = Math.max(s.maxEarlyNs, time - now);
         }
@@ -195,6 +205,8 @@ final class Session {
 
     long sampleCount() { return samples; }
     boolean clockWarning() { return sensorClockMismatch || clockShifts != 0; }
+    boolean earlyReceipt() { return earlyReceipt; }
+    boolean outsideSession() { return outsideSession; }
 
     boolean receiving(String name, long now) {
         Stream s = streams.get(name);
@@ -214,7 +226,9 @@ final class Session {
         if (!finished && paused()) return "一時停止中 ・ " + s.count + " 件";
         if (s.resumeFailed) return "再開失敗 ・ " + s.count + " 件";
         if (s.count == 0 || (!finished && !receiving(name, now))) return "受信なし · " + s.count;
+        if (s.outsideSession || s.pauseConflict) return s.count + " 件 ・ 時刻要確認";
         if (s.anomalies > 0) return s.count + " 件 ・要確認 " + s.anomalies;
+        if (s.earlyReceipts > 0) return s.count + " 件 ・ 受信先行";
         Double measured = s.measuredHz();
         return s.count + " 件" + (measured == null ? "" : String.format(Locale.ROOT, "  %.1f Hz", measured));
     }
@@ -226,17 +240,23 @@ final class Session {
         for (Map.Entry<String, Stream> entry : streams.entrySet()) {
             Stream s = entry.getValue();
             try { s.writer.close(); } catch (IOException e) { error = e; }
+            // Check all observed times, even if a later row reversed back inside the window.
+            if (s.latestEvent > now) s.outsideSession = true;
+            if (s.outsideSession) outsideSession = true;
             Double hz = s.measuredHz();
             if (pauseCount > 0 && !s.hasCurrent && (!paused() || s.beforePause > GAP_NS))
                 s.pauseWarning = true;
+            // A measurement already included in these totals may belong to a later
+            // pause. Keep its native row, but do not call the paused time a dropout.
             quality.add("\"" + entry.getKey() + "\":{\"count\":" + s.count
                     + ",\"measured_hz\":" + hz + ",\"anomalies\":" + s.anomalies
+                    + ",\"outside_session\":" + s.outsideSession
                     + ",\"resume_failures\":" + s.resumeFailures
                     + ",\"pause_coverage_warning\":" + s.pauseWarning
-                    + ",\"gaps\":" + s.gaps + ",\"early_receipts\":" + s.earlyReceipts
+                    + ",\"gaps\":" + (s.pauseConflict ? "null" : s.gaps) + ",\"early_receipts\":" + s.earlyReceipts
                     + ",\"reversals\":" + s.reversals + ",\"duplicates\":" + s.duplicates
                     + ",\"max_early_ns\":" + (s.earlyReceipts > 0 ? s.maxEarlyNs : "null")
-                    + ",\"max_interval_ns\":" + (s.maxInterval != Long.MIN_VALUE ? s.maxInterval : "null")
+                    + ",\"max_interval_ns\":" + (!s.pauseConflict && s.maxInterval != Long.MIN_VALUE ? s.maxInterval : "null")
                     + ",\"max_delay_ns\":" + (s.count > 0 ? s.maxDelay : "null") + "}");
         }
         if (error != null) throw error;
