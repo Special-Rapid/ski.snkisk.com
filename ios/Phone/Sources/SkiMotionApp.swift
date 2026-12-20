@@ -11,11 +11,22 @@ struct SkiMotionApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ScrollView {
-                RecorderPanel(model: model) { history = true }
+            ScrollViewReader { reader in
+                ScrollView {
+                    RecorderPanel(model: model) { history = true }
+                }
+                .onChange(of: model.phase) { phase in
+                    if phase == .recording { reader.scrollTo("capture", anchor: .center) }
+                }
             }
             .background(PhonePalette(scheme).background.ignoresSafeArea())
             .sheet(isPresented: $history) { HistoryView(store: model.store, didRemove: model.didRemove) }
+            #if DEBUG && targetEnvironment(simulator)
+            .transformEnvironment(\.dynamicTypeSize) { size in
+                if SimulatorFixture.large { size = .accessibility2 }
+            }
+            .preferredColorScheme(SimulatorFixture.large ? .dark : nil)
+            #endif
             .onAppear { model.setActive(phase == .active) }
             .onChange(of: phase) { model.setActive($0 == .active) }
         }
@@ -41,10 +52,12 @@ struct SkiMotionApp: App {
 #if DEBUG && targetEnvironment(simulator)
 /// UI automation only. Never linked into a physical-device build.
 private final class SimulatorFixture: MotionSource, SensorSource, @unchecked Sendable {
+    static let large = CommandLine.arguments.contains("-ski-synthetic-fixture")
+        && CommandLine.arguments.contains("-ski-large-fixture")
     let available = true
     private var timer: DispatchSourceTimer?
-    private var accelerationTimer: DispatchSourceTimer?
-    func supports(_ sensor: RawSensor) -> Bool { sensor == .accelerometer }
+    private var sensors = [RawSensor: DispatchSourceTimer]()
+    func supports(_ sensor: RawSensor) -> Bool { true }
 
     private func samples(hz: Int, emit: @escaping @Sendable () -> Void) -> DispatchSourceTimer {
         // Exercise synchronous first delivery even on a cold simulator. Keep subsequent gaps observable.
@@ -58,15 +71,15 @@ private final class SimulatorFixture: MotionSource, SensorSource, @unchecked Sen
     }
 
     func startSensor(_ sensor: RawSensor, hz: Int, receive: @escaping @Sendable (SensorReading?) -> Void) {
-        accelerationTimer = samples(hz: hz) {
+        let z: Double = switch sensor { case .accelerometer: -1; case .gyroscope: 0.25; case .magnetometer: 35 }
+        sensors[sensor] = samples(hz: hz) {
             let time = MotionTime.now()
-            receive(SensorReading(measured: time.uptime, receipt: time, x: 0, y: 0, z: -1))
+            receive(SensorReading(measured: time.uptime, receipt: time, x: 0, y: 0, z: z))
         }
     }
 
     func stopSensor(_ sensor: RawSensor) {
-        accelerationTimer?.cancel()
-        accelerationTimer = nil
+        sensors.removeValue(forKey: sensor)?.cancel()
     }
 
     func start(hz: Int, receive: @escaping @Sendable (MotionFrame?) -> Void) {

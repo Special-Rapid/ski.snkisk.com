@@ -8,7 +8,7 @@ final class PhoneModel: ObservableObject {
 
     let store: SessionStore
     let available: Bool
-    let hasAccelerometer: Bool
+    let supportedSensors: Set<RawSensor>
     let simulated: Bool
     private let makeSource: SourceBuilder
     private let storage: RecordingStorage
@@ -25,7 +25,7 @@ final class PhoneModel: ObservableObject {
     private let setIdleTimerDisabled: @MainActor (Bool) -> Void
     private var holdingDisplay = false
 
-    @Published private(set) var includeAcceleration = false
+    @Published private(set) var selectedSensors = Set<RawSensor>()
     @Published private(set) var keepDisplayOn = false
     @Published private(set) var phase = Phase.idle {
         didSet {
@@ -36,7 +36,7 @@ final class PhoneModel: ObservableObject {
             }
             if phase == .idle || phase == .finishing {
                 keepDisplayOn = false
-                includeAcceleration = false
+                selectedSensors = []
             }
         }
     }
@@ -58,7 +58,7 @@ final class PhoneModel: ObservableObject {
         self.simulated = simulated
         let source = makeSource()
         available = source.available
-        hasAccelerometer = (source as? SensorSource)?.supports(.accelerometer) == true
+        supportedSensors = Set(RawSensor.allCases.filter { (source as? SensorSource)?.supports($0) == true })
     }
 
     func select(_ hz: Int) {
@@ -71,9 +71,10 @@ final class PhoneModel: ObservableObject {
         placement = selection
     }
 
-    func chooseAcceleration(_ enabled: Bool) {
-        guard !testing, foreground, available, hasAccelerometer, phase == .idle else { return }
-        includeAcceleration = enabled
+    func choose(_ sensor: RawSensor, enabled: Bool) {
+        guard !testing, foreground, available, supportedSensors.contains(sensor), phase == .idle else { return }
+        if enabled { selectedSensors.insert(sensor) }
+        else { selectedSensors.remove(sensor) }
     }
 
     func chooseDisplay(_ enabled: Bool) {
@@ -87,7 +88,7 @@ final class PhoneModel: ObservableObject {
             trial?.stop(.interrupted)
             end(.interrupted)
             keepDisplayOn = false
-            includeAcceleration = false
+            selectedSensors = []
         }
     }
 
@@ -127,13 +128,13 @@ final class PhoneModel: ObservableObject {
         startFailure = nil
         phase = .preparing
 
-        Task { [weak self, store, rate, makeSource, storage, placement, recordingApp, includeAcceleration] in
+        Task { [weak self, store, rate, makeSource, storage, placement, recordingApp, selectedSensors] in
             do {
                 let prepared = try await Task.detached(priority: .userInitiated) { [weak self] in
                     try store.prepare()
                     return try MotionCapture(parent: store.records, requestedHz: rate,
                                              source: makeSource(), deferStart: true,
-                                             sensors: includeAcceleration ? [.accelerometer] : [], storage: storage,
+                                             sensors: selectedSensors, storage: storage,
                                              placement: placement, app: recordingApp) { [weak self] result in
                         Task { @MainActor in
                             use.end()
@@ -292,15 +293,15 @@ final class HistoryModel: ObservableObject {
         notes[session.id] = saved
     }
 
-    func export(_ session: SavedSession, acceleration: Bool = false) {
-        guard !busy, session.canShare, !acceleration || session.canShareAcceleration else { return }
+    func export(_ session: SavedSession, sensor: RawSensor? = nil) {
+        guard !busy, session.canShare(sensor) else { return }
         notice = nil
         let id = UUID()
         request = id
         error = nil
-        preparing = ShareRequest(session: session, acceleration: acceleration)
+        preparing = ShareRequest(session: session, sensor: sensor)
         let worker = Task.detached(priority: .userInitiated) { [store] in
-            try store.export(session, acceleration: acceleration)
+            try store.export(session, sensor: sensor)
         }
         job = worker
         Task { [weak self] in

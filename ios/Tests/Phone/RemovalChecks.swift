@@ -26,7 +26,7 @@ extension PhoneTests {
         let history = HistoryModel(store: store, didRemove: phone.didRemove)
         let other = HistoryModel(store: store)
         phone.setActive(true)
-        phone.chooseAcceleration(true)
+        phone.choose(.accelerometer, enabled: true)
         phone.start()
         try await waitFor { source.extraStarts == 1 }
         await history.reload()
@@ -42,7 +42,7 @@ extension PhoneTests {
         await history.reload()
         await other.reload()
         let picked = SavedSession(directory: phone.result!.directory)
-        precondition(picked.canShareAcceleration && history.sessions?.count == 2)
+        precondition(picked.canShare(.accelerometer) && history.sessions?.count == 2)
         let first = history.notes[picked.id]!
         let changes = NoteText(title: "午前の室内テスト", memo: "記録と一緒に消すメモ")
         precondition(history.beginEditing())
@@ -56,8 +56,8 @@ extension PhoneTests {
         await history.inspect(picked)
         let old = history.removal!
         precondition(old.bytes > 0 && old.sensors == [.accelerometer] && old.includesNote && old.title == changes.title)
-        let row = SavedSessionRow(session: picked, busy: false, preparing: false, request: {}, cancel: {},
-                                  note: saved, editNote: {}, requestAcceleration: {}, inspect: {})
+        let row = SavedSessionRow(session: picked, busy: false, preparing: false, request: { _ in }, cancel: {},
+                                  note: saved, editNote: {}, inspect: {})
         try render(row.padding().background(PhonePalette(.light).background), "removal-row", width: 350)
         let details = RemovalDetails(plan: old, removing: false, cancel: {}, confirm: {})
         try render(details, "removal-confirm")
@@ -73,7 +73,7 @@ extension PhoneTests {
         precondition(history.error != nil && history.sessions?.count == 2 && history.notes[picked.id] == changed)
 
         await history.inspect(picked)
-        other.export(picked, acceleration: true)
+        other.export(picked, sensor: .accelerometer)
         try await waitFor { other.share != nil || other.error != nil }
         guard let archive = other.share else { preconditionFailure("Expected a separate archive") }
         let copy = store.temporary.appendingPathComponent("retained-copy.zip")

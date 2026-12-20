@@ -64,7 +64,7 @@ extension PhoneTests {
         precondition(independent.notes[clean.id] == saved)
         try renderFields(draftText, "note-fields")
         try renderFields(NoteText(title: "夕方の試行", memo: "靴を替えた"), "note-fields-large", width: 320, dark: true)
-        try render(SavedSessionRow(session: clean, busy: false, preparing: false, request: {}, cancel: {},
+        try render(SavedSessionRow(session: clean, busy: false, preparing: false, request: { _ in }, cancel: {},
                                    note: saved, editNote: {}).padding().background(PhonePalette(.light).background),
                    "note-history", width: 320)
         try checkNoteExport(store, clean, draftText)

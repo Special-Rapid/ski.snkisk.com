@@ -96,7 +96,7 @@ struct PhoneTests {
         }) else { preconditionFailure("Missing storage stop in history") }
         precondition(saved.reason == .lowStorage && saved.canShare && saved.frames == result.frames)
         try render(RecorderPanel(model: phone) {}, "storage-interrupted", width: 320, dark: true)
-        try render(SavedSessionRow(session: saved, busy: false, preparing: false, request: {}, cancel: {})
+        try render(SavedSessionRow(session: saved, busy: false, preparing: false, request: { _ in }, cancel: {})
                     .padding().background(Color.white), "storage-saved", width: 320)
         let file = try store.export(saved)
         file.discard()
@@ -266,7 +266,7 @@ struct PhoneTests {
         precondition(clean.placement == placement && partial.placement == next)
         precondition(clean.recordingApp == app && partial.recordingApp == app)
         precondition(unfinished.placement == nil && unfinished.recordingApp.version == nil)
-        try render(SavedSessionRow(session: partial, busy: false, preparing: false, request: {}, cancel: {})
+        try render(SavedSessionRow(session: partial, busy: false, preparing: false, request: { _ in }, cancel: {})
             .padding().background(Color.black), "placement-history", width: 320, dark: true, size: .accessibility3)
         try checkPlacementMetadata(clean)
         precondition(clean.timing?.frames == 3 && clean.timing?.maxDelayNs == 0)
@@ -406,7 +406,7 @@ struct PhoneTests {
         precondition(logs.filter(\.canShare).count == 2)
         try render(VStack(alignment: .leading) {
             ForEach(logs) { session in
-                SavedSessionRow(session: session, busy: false, preparing: false, request: {}, cancel: {})
+                SavedSessionRow(session: session, busy: false, preparing: false, request: { _ in }, cancel: {})
                 Divider()
             }
         }.padding().background(Color.white), "history")
@@ -438,6 +438,7 @@ struct PhoneTests {
         try await verifyStorage(store)
         try await checkTrials(store)
         try await checkAcceleration(store)
+        try await checkSensorOptions(store)
         try await checkRemoval(store)
         print("Verified phone availability, foreground loss, storage, stop races, rates, late callbacks, history and ZIP lifetime.")
     }
