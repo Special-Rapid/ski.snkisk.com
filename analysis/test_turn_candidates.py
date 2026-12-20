@@ -50,7 +50,7 @@ def archive(rows, stream=STREAM, pause=None, **options):
     return source
 
 
-def relative_ios(rows, direction):
+def relative_ios(rows, direction, channels=None):
     """Synthetic schema-2 analog. Actual phone exports use unknown direction."""
     source = io.BytesIO()
     names = ("gravity", "attitude", "rotation-rate", "linear-acceleration")
@@ -68,8 +68,10 @@ def relative_ios(rows, direction):
             output = csv.writer(text)
             output.writerow("session_id stream_id sequence session_elapsed_ns received_elapsed_ns status values_native".split())
             for seq, (t, receipt, q) in enumerate(rows, 1):
-                values = " ".join(map(str, q)) if name == "attitude" else "0 0 0"
-                output.writerow([PRIVATE, name, seq, t, receipt, "ok", values])
+                values = q if name == "attitude" else (0, 0, 0)
+                if channels and name in channels:
+                    values = channels[name][seq - 1]
+                output.writerow([PRIVATE, name, seq, t, receipt, "ok", " ".join(map(str, values))])
             files.writestr(name + ".csv", text.getvalue())
     source.seek(0)
     return source

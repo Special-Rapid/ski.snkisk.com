@@ -197,3 +197,21 @@ Version `vertical-v1` smooths this signed angular rate with a 55 ms exponential 
 - `summary.json` and stdout carry the same aggregate report with algorithm, stream, thresholds, counts and timing warnings. Keep all files private. Collect no evaluation labels from these predictions.
 
 Only completed recordings with a declared duration are supported. The tool uses the [waveform](#offline-waveforms) archive and processing limits, accepts up to 50,000 candidates and 50,000 unavailable intervals and creates a new output directory. Exit 0 completes processing. Exit 1 writes the results but flags a timing warning, a rejected step or fewer than two samples. Exit 2 indicates an unusable input, unsupported selection, processing limit or output failure. A successful run does not validate the sensor or the direction convention on your phone.
+
+### Vertical rotation from angular rate and gravity
+
+Use this alternative when recording both streams, including iPhone logs with unknown attitude direction. Name the rate stream. The tool also reads `gravity`. Keep the same independent reference, windows and tolerance when comparing algorithms.
+
+```sh
+python3 -B analysis/turn_candidates.py /path/to/android.zip --stream gyroscope --output /path/to/new-android
+python3 -B analysis/turn_candidates.py /path/to/iphone.zip --stream rotation-rate --output /path/to/new-iphone
+python3 -B analysis/evaluate_turns.py windows.csv reference.csv /path/to/new-android/predictions.csv \
+  --abstentions /path/to/new-android/unavailable.csv --algorithm gravity-rate-v1 --tolerance-ms 150
+```
+
+`gravity-rate-v1` projects angular velocity onto the device-frame up direction. Replay already normalizes gravity to a positive Z reading for a stationary phone lying face up. See the [Android motion sensors](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion) and Core Motion [rotation rate](https://developer.apple.com/documentation/coremotion/cmdevicemotion/rotationrate) and [gravity](https://developer.apple.com/documentation/coremotion/cmdevicemotion/gravity).
+
+- In measurement order, use the latest gravity at or before the rate sample. Android allows up to 50 ms of age. On iOS the times must match. A delayed delivery can still participate in offline analysis. This does not measure real-time response.
+- Normalize gravity only within 0.8–1.2 standard gravities. An invalid vector, missing sequence, pause, more than 250 ms between consecutive samples of a stream or a rate with no usable gravity breaks integration. Angular speeds above 8 rad/s and intervals whose mean endpoint speed implies more than 1.2 rad of rotation also break it.
+- Average the two projected rates and multiply by the measured interval. Feed the signed displacement to the same detector as `vertical-v1`. Timing stays at the start of sustained above-threshold motion, which can lag the physical sign change. A delayed gravity estimate during tilt can also create apparent vertical rotation. All limits and the sign convention need device testing.
+- `samples` counts rate readings. Both streams count toward the row limit and timing diagnostics. The report includes gravity readings, invalid vectors, rates without a valid pair, and the age in ns of the oldest matched gravity. A rejected interval goes into `unavailable.csv`. Review warnings include invalid or stale gravity and unmatched rates, even at startup.
