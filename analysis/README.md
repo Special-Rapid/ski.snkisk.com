@@ -151,6 +151,41 @@ The tool accepts ordinary single-volume mobile ZIPs up to 512 MiB, 64 entries an
 
 ## Evaluate turn transitions
 
+### Prepare an independent review
+
+Use the same completed Android ZIP (schema 1 with a duration) or iPhone ZIP (schema 2) throughout. Work locally in new, private directories. Do this **before** viewing detector predictions. Run the separate recording quality checks first. This step reads the timeline and annotation metadata. It does not inspect individual motion samples for gaps or determine whether they depict a turn.
+
+```sh
+python3 -B analysis/prepare_review.py session.zip --output review
+```
+
+Read `review/timeline.csv` for the elapsed duration and actual recording pauses. Other time starts as `unknown`. The optional Android self-reports in `hints.csv` are context only. The tool checks the revision history against the current labels, omits deletions and flags edits, overlaps and intersections with pauses using 1 for yes. A label such as `stopped` describes a reported activity. It cannot establish a recording pause or a confirmed negative. Neither labels nor predictions fill the two worksheets.
+
+Enter only independently reviewed spans in `review/intervals.csv`. Use elapsed seconds from the start, including pauses, with a decimal point and up to nine fractional digits. Keep each reviewed span separate, in chronological order. The start is included and the end is excluded. For `turns`, enter the exact number of independently observed transitions, including a literal 0 if none occurred. Leave the count blank for `stationary`, `walking`, `lift`, `handling` and `safety`. Omit unreviewed time and actual pauses.
+
+```csv
+start_s,end_s,kind,turn_count
+0,3.5,turns,2
+3.5,4,safety,
+4,9,walking,
+```
+
+In `review/marks.csv`, enter every observed transition within the reviewed `turns` spans. Keep times strictly increasing. Use `unknown` for an observed transition of uncertain direction. If the transition itself is uncertain, leave the affected time unreviewed.
+
+```csv
+time_s,direction
+1.025,left
+2.073,right
+```
+
+```sh
+python3 -B analysis/prepare_review.py session.zip --review review --output verified
+```
+
+Keep `source.txt` with the worksheets. Its randomly salted checksum detects accidental mixing of different ZIPs, even for recordings of the same duration. The tool checks the counts, prevents intervals crossing a pause, fills gaps as `unknown`, and writes integer nanoseconds to `verified/windows.csv` and `verified/reference.csv`. Use those two files with the evaluator below. Exit 0 means the requested files are ready. Exit 1 calls for checking the review, including an empty review. Exit 2 indicates an unsupported recording, inconsistent history, processing limit or file error. Choose a new output directory after an edit. Keep both the worksheets and results private.
+
+### Compare against a detector
+
 Use a single private recording per run. A transition is the instant an independent observer marks a switch into the next turn, with the direction **after** that switch. Fix the reference windows, times and tolerance before comparing detectors. Use the same elapsed-time origin for all files. Check the recording and alignment manually. This tool cannot tell if the files came from different sessions. A run's activity tag or device rotation sign alone does not establish turn direction.
 
 ```sh
