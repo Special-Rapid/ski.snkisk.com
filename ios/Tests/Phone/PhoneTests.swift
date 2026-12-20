@@ -88,7 +88,10 @@ struct PhoneTests {
         phone.start()
         phone.select(25)
         try await waitFor { source.starts == [100] }
-        for _ in 0..<3 { source.send(0) }
+        for _ in 0..<3 {
+            source.send(0)
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         try await waitFor { phone.progress?.accepted == 3 }
         precondition(phone.phase == .recording && phone.rate == 100)
         try render(RecorderPanel(model: phone) {}, "recording", dark: true)
@@ -122,6 +125,51 @@ struct PhoneTests {
             preconditionFailure("Missing session state")
         }
         precondition(clean.rate == 100 && clean.frames == 3 && partial.rate == 25)
+        precondition(clean.timing?.frames == 3 && clean.timing?.maxDelayNs == 0)
+        precondition(partial.timing?.frames == 1 && partial.timing?.measuredHz == nil)
+        precondition(partial.timing?.maxIntervalNs == nil)
+        let marker = clean.id.appendingPathComponent("end.json")
+        let originalMarker = try Data(contentsOf: marker)
+        var end = try JSONSerialization.jsonObject(with: originalMarker) as! [String: Any]
+        var timing = end["timing"] as! [String: Any]
+        timing["gaps"] = 10
+        for value: Any? in [nil, "missing", timing] {
+            end["timing"] = value
+            try JSONSerialization.data(withJSONObject: end).write(to: marker)
+            let loaded = SavedSession(directory: clean.id)
+            precondition(loaded.frames == 3 && loaded.timing == nil && loaded.canShare)
+        }
+        // Recreate a plausible end marker with a single receipt outside its declared duration.
+        let single = partial.id.appendingPathComponent("end.json")
+        let bytes = try Data(contentsOf: single)
+        var markerFields = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+        var receipt = markerFields["timing"] as! [String: Any]
+        markerFields["elapsed_ns"] = "80000000"
+        for early in [false, true] {
+            let warnings = early ? 1 : 0
+            markerFields["timing_warnings"] = warnings
+            receipt["warnings"] = warnings
+            receipt["early_receipts"] = warnings
+            receipt["max_delay_ns"] = early ? nil : 1_000_000_000
+            receipt["max_early_ns"] = early ? 1_000_000_000 : nil
+            markerFields["timing"] = receipt
+            try JSONSerialization.data(withJSONObject: markerFields).write(to: single)
+            let outOfRange = SavedSession(directory: partial.id)
+            precondition(outOfRange.canShare && outOfRange.timing == nil)
+        }
+        try bytes.write(to: single)
+        try originalMarker.write(to: marker)
+        if let valid = clean.timing {
+            try render(TimingDetails(timing: valid, shifts: 0).padding()
+                .background(PhonePalette(.dark).background), "quality-dark", width: 320, dark: true)
+        }
+        var uneven = FrameTiming()
+        _ = uneven.append(measured: 0, received: 3_000_000, start: 0, first: nil, previous: nil)
+        _ = uneven.append(measured: 278_000_000, received: 275_000_000, start: 0,
+                          first: 0, previous: (0, 3_000_000))
+        precondition(uneven.gaps == 1 && uneven.earlyReceipts == 1 && uneven.warnings == 1)
+        try render(TimingDetails(timing: uneven, shifts: 1).padding().background(Color.white),
+                   "quality-large-text", width: 320, size: .accessibility3)
         precondition(logs.filter(\.canShare).count == 2)
         try render(VStack(alignment: .leading) {
             ForEach(logs) { session in

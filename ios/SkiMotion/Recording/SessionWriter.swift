@@ -27,6 +27,107 @@ enum SessionEnd: String {
     case timeLimit = "time_limit"
 }
 
+/// One timestamp pair covers all four values from the same device motion callback.
+/// This summary is local to the phone. The share projection has its own end marker.
+struct FrameTiming: Codable, Sendable {
+    private(set) var frames = 0
+    private(set) var warnings = 0
+    private(set) var beforeStart = 0
+    private(set) var receiptBeforeStart = 0
+    private(set) var reversals = 0
+    private(set) var duplicates = 0
+    private(set) var receiptReversals = 0
+    private(set) var gaps = 0
+    private(set) var earlyReceipts = 0
+    private(set) var spanNs: Int64?
+    private(set) var maxIntervalNs: Int64?
+    private(set) var maxDelayNs: Int64?
+    private(set) var maxEarlyNs: Int64?
+
+    private static let gapNs: Int64 = 250_000_000
+
+    var measuredHz: Double? {
+        guard let spanNs, spanNs > 0, frames > 1, beforeStart == 0,
+              reversals == 0, duplicates == 0 else { return nil }
+        return Double(frames - 1) * 1e9 / Double(spanNs)
+    }
+
+    mutating func append(measured: Int64, received: Int64, start: Int64, first: Int64?,
+                         previous: (measured: Int64, received: Int64)?) -> String {
+        var issues = [String]()
+        if measured < start {
+            beforeStart += 1
+            issues.append("before_start")
+        }
+        if received < start {
+            receiptBeforeStart += 1
+            issues.append("receipt_before_start")
+        }
+        if received < measured {
+            earlyReceipts += 1
+            maxEarlyNs = max(maxEarlyNs ?? 0, measured - received)
+            issues.append("early_receipt")
+        } else {
+            maxDelayNs = max(maxDelayNs ?? 0, received - measured)
+        }
+        if let last = previous, let first {
+            let interval = measured - last.measured
+            if interval < 0 {
+                reversals += 1
+                issues.append("reversed")
+            } else if interval == 0 {
+                duplicates += 1
+                issues.append("duplicate")
+            } else {
+                maxIntervalNs = max(maxIntervalNs ?? 0, interval)
+            }
+            if received < last.received {
+                receiptReversals += 1
+                issues.append("receipt_reversed")
+            }
+            if interval > Self.gapNs {
+                gaps += 1
+                issues.append("gap")
+            }
+            if reversals == 0 && duplicates == 0 { spanNs = measured - first }
+            else { spanNs = nil }
+        }
+        frames += 1
+        if !issues.isEmpty { warnings += 1 }
+        return issues.isEmpty ? "ok" : issues.joined(separator: "|")
+    }
+
+    func matches(frames expected: Int, warnings flagged: Int, elapsedNs: Int64) -> Bool {
+        guard (0...(Int.max / 4)).contains(expected) else { return false }
+        let pairs = max(0, expected - 1)
+        let counts = [beforeStart, receiptBeforeStart, reversals, duplicates, receiptReversals, gaps, earlyReceipts]
+        guard frames == expected, warnings == flagged, (0...frames).contains(warnings),
+              counts.allSatisfy({ (0...warnings).contains($0) }),
+              counts.reduce(0, { min(warnings, $0 + $1) }) == warnings,
+              reversals + duplicates + gaps <= pairs, receiptReversals <= pairs,
+              (maxDelayNs != nil) == (frames > earlyReceipts), (maxDelayNs ?? 0) >= 0,
+              (maxEarlyNs != nil) == (earlyReceipts > 0), (maxEarlyNs ?? 1) > 0,
+              beforeStart > 0 || (maxIntervalNs ?? 0) <= elapsedNs,
+              beforeStart > 0 || (maxDelayNs ?? 0) <= elapsedNs,
+              receiptBeforeStart > 0 || (maxEarlyNs ?? 0) <= elapsedNs,
+              (maxIntervalNs != nil) == (pairs > reversals + duplicates), (maxIntervalNs ?? 1) > 0,
+              ((maxIntervalNs ?? 0) > Self.gapNs) == (gaps > 0),
+              (spanNs != nil) == (pairs > 0 && duplicates == 0 && reversals == 0) else { return false }
+        if let spanNs, let maxIntervalNs {
+            guard spanNs >= maxIntervalNs, spanNs >= Int64(pairs),
+                  Double(spanNs) <= Double(pairs) * Double(maxIntervalNs),
+                  beforeStart > 0 || spanNs <= elapsedNs else { return false }
+        }
+        return true
+    }
+}
+
+private struct EndMarker: Encodable {
+    let reason, elapsedNs, endUtc: String
+    let samples, frames, clockShifts, timingWarnings: Int
+    let timing: FrameTiming
+}
+
 private enum Stream: String, CaseIterable {
     case attitude, gravity
     case rotationRate = "rotation-rate"
@@ -69,8 +170,10 @@ final class SessionWriter {
     private var latestEvent: Int64 = 0
     private var checkpoint: Int64
     private var closed = false
-    private(set) var frameCount = 0
-    private(set) var timingWarnings = 0
+    private var firstMeasurement: Int64?
+    private var timing = FrameTiming()
+    var frameCount: Int { timing.frames }
+    var timingWarnings: Int { timing.warnings }
 
     init(parent: URL, uptime: Double, utc: Date, requestedHz: Int,
          attitudeDirection: AttitudeDirection) throws {
@@ -137,20 +240,6 @@ final class SessionWriter {
         anchor = (now, utc)
     }
 
-    private func status(measured: Int64, received: Int64) -> String {
-        var issues = [String]()
-        if measured < start { issues.append("before_start") }
-        if received < start { issues.append("receipt_before_start") }
-        if received < measured { issues.append("early_receipt") }
-        if let last = previous {
-            if measured < last.measured { issues.append("reversed") }
-            if measured == last.measured { issues.append("duplicate") }
-            if received < last.received { issues.append("receipt_reversed") }
-            if measured - last.measured > 250_000_000 { issues.append("gap") }
-        }
-        return issues.isEmpty ? "ok" : issues.joined(separator: "|")
-    }
-
     func record(_ frame: MotionFrame) throws {
         guard !closed else { throw RecordingError.closed }
         do {
@@ -167,7 +256,9 @@ final class SessionWriter {
             guard abs(norm - 1) <= 0.001 else { throw RecordingError.invalidSample }
             try observeClock(received, frame.receivedUTC)
             let utc = formatter.string(from: frame.receivedUTC)
-            let flag = status(measured: measured, received: received)
+            var next = timing
+            let flag = next.append(measured: measured, received: received, start: start,
+                                   first: firstMeasurement, previous: previous)
             let common = ",\(frameCount + 1),\(measured),\(measured - start),\(received - start),\(utc),,\(flag),"
             for stream in Stream.allCases {
                 let raw = stream.values(in: frame).map { String($0) }.joined(separator: " ")
@@ -175,8 +266,8 @@ final class SessionWriter {
                 guard files[stream] != nil else { throw RecordingError.closed }
                 files[stream]?.buffer.append(contentsOf: row.utf8)
             }
-            if flag != "ok" { timingWarnings += 1 }
-            frameCount += 1
+            if firstMeasurement == nil { firstMeasurement = measured }
+            timing = next
             previous = (measured, received)
             latestEvent = max(latestEvent, received, measured)
             if received - checkpoint >= 1_000_000_000 || frameCount.isMultiple(of: 128) {
@@ -218,11 +309,14 @@ final class SessionWriter {
                 files.removeValue(forKey: stream)
             }
             try observeClock(end, utc)
-            try writeJSON("end.json", [
-                "reason": reason.rawValue, "elapsed_ns": String(end - start),
-                "end_utc": formatter.string(from: utc), "samples": frameCount * Stream.allCases.count,
-                "frames": frameCount, "clock_shifts": shifts, "timing_warnings": timingWarnings
-            ])
+            let marker = EndMarker(reason: reason.rawValue, elapsedNs: String(end - start),
+                                   endUtc: formatter.string(from: utc), samples: frameCount * Stream.allCases.count,
+                                   frames: frameCount, clockShifts: shifts, timingWarnings: timingWarnings,
+                                   timing: timing)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            try encoder.encode(marker).write(to: directory.appendingPathComponent("end.json"), options: .atomic)
             closed = true
         } catch {
             try? flush()

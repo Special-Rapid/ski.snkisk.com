@@ -30,7 +30,7 @@ In history, tap 区間を編集 on a completed session to label spans such as wa
 
 Open [SkiMotion.xcodeproj](ios/Phone/SkiMotion.xcodeproj) with Xcode 16 or later. Select the SkiMotion scheme and an iPhone running iOS 16 or later. A physical device needs signing and Core Motion support. The simulator can display history without sensors.
 
-While stationary indoors, choose 25, 50 (default) or 100 Hz. Tap 記録を開始 and keep the screen active. Locking the screen or switching apps interrupts recording. Tap 記録を終了 to stop before the two-hour limit. Open 履歴 and choose ZIPを共有. The ZIP contains motion and elapsed time. Share it only with trusted recipients.
+While stationary indoors, choose 25, 50 (default) or 100 Hz. Tap 記録を開始 and keep the screen active. Locking the screen or switching apps interrupts recording. Tap 記録を終了 to stop before the two-hour limit. Open 履歴 and choose 記録品質を見る to inspect the measured rate, long intervals and receipt delays. Choose ZIPを共有 to export. The ZIP contains motion and elapsed time. Share it only with trusted recipients.
 
 ## Development
 

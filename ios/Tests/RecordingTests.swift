@@ -43,6 +43,14 @@ struct RecordingTests {
         try expectFailure { _ = try writer(80) }
         try check(try SessionWriter.nanoseconds(0.0000000006) == 1, "Nanosecond rounding")
 
+        func timing(_ log: SessionWriter) throws -> FrameTiming {
+            struct Marker: Decodable { let timing: FrameTiming }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let bytes = try Data(contentsOf: log.directory.appendingPathComponent("end.json"))
+            return try decoder.decode(Marker.self, from: bytes).timing
+        }
+
         let clean = try writer()
         let half = sqrt(0.5)
         try clean.record(frame(0.0200000004, q: [half, 0, 0, half]))
@@ -52,6 +60,13 @@ struct RecordingTests {
         try clean.finish(.stopped, uptime: start + 0.08, utc: utc.addingTimeInterval(0.08))
         try check(clean.frameCount == 3 && clean.timingWarnings == 0, "Paired sample count")
         try check(hasEnd(clean), "Missing completion marker")
+        let good = try timing(clean)
+        try check(good.matches(frames: 3, warnings: 0, elapsedNs: 80_000_000), "Valid summary")
+        try check(good.spanNs == 39_999_999 && good.measuredHz == 2e9 / 39_999_999 &&
+                  good.maxIntervalNs == 20_000_000 && good.maxDelayNs == 2_000_000,
+                  "Frequency and maximum latency")
+        try check(!good.matches(frames: 2, warnings: 0, elapsedNs: 80_000_000), "Count mismatch")
+        try check(!good.matches(frames: 3, warnings: 0, elapsedNs: 39_999_998), "Span exceeds duration")
         try expectFailure { try clean.finish(.stopped, uptime: start + 1, utc: utc) }
         try expectFailure { try clean.record(frame(0.08)) }
 
@@ -67,6 +82,40 @@ struct RecordingTests {
             try check(csv.contains(flag), "Timing anomaly missing")
         }
         try check(warnings.timingWarnings == 4, "Count warning frames once")
+        let flagged = try timing(warnings)
+        try check(flagged.matches(frames: 5, warnings: 4, elapsedNs: 1_000_000_000), "Overlapping warnings")
+        try check(flagged.beforeStart == 1 && flagged.reversals == 1 && flagged.duplicates == 1,
+                  "Separate timing anomalies")
+        try check(flagged.measuredHz == nil && flagged.gaps == 1 && flagged.maxIntervalNs == 450_000_000,
+                  "No rate from reversed timestamps")
+        try check(flagged.earlyReceipts == 1 && flagged.maxEarlyNs == 10_000_000 &&
+                  flagged.maxDelayNs == 100_000_000 && flagged.receiptReversals == 1, "Signed delays")
+
+        let boundary = try writer()
+        try boundary.record(frame(0, receipt: -0.01))
+        try boundary.record(frame(0.25, receipt: 0.245))
+        try boundary.finish(.stopped, uptime: start + 0.30, utc: utc.addingTimeInterval(0.30))
+        let early = try timing(boundary)
+        try check(early.matches(frames: 2, warnings: 2, elapsedNs: 300_000_000), "All early")
+        try check(early.maxDelayNs == nil && early.receiptBeforeStart == 1 && early.earlyReceipts == 2,
+                  "No fabricated zero delay")
+        try check(early.gaps == 0 && early.measuredHz == 4, "250 ms is not a gap")
+        let crossed = try writer()
+        try crossed.record(frame(-0.7, receipt: 0))
+        try crossed.record(frame(0.01, receipt: -0.9))
+        try crossed.finish(.interrupted, uptime: start + 0.08, utc: utc.addingTimeInterval(0.08))
+        let outside = try timing(crossed)
+        try check(outside.matches(frames: 2, warnings: 2, elapsedNs: 80_000_000),
+                  "Pre-start values can exceed the elapsed recording time")
+        try check(outside.maxDelayNs == 700_000_000 && outside.maxEarlyNs == 910_000_000,
+                  "Pre-start durations preserved")
+
+        let noFrames = try writer()
+        try noFrames.finish(.error, uptime: start + 1, utc: utc.addingTimeInterval(1))
+        let zero = try timing(noFrames)
+        try check(zero.matches(frames: 0, warnings: 0, elapsedNs: 1_000_000_000), "Empty summary")
+        try check(zero.measuredHz == nil && zero.maxIntervalNs == nil && zero.maxDelayNs == nil,
+                  "No values inferred without measurements")
         try check(try read(warnings, "time-anchors.csv").split(separator: "\n").count == 4, "Clock steps")
 
         for q in [[0.0, 0, 0, 0], [Double.nan, 0, 0, 1], [1.0, 2, 3]] {

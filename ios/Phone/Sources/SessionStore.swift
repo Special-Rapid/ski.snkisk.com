@@ -9,6 +9,8 @@ struct SavedSession: Identifiable, Sendable {
     let seconds: Double
     let frames: Int
     let warnings: Int
+    let timing: FrameTiming?
+    let clockShifts: Int?
     var canShare: Bool { reason != nil && frames > 0 }
 
     private struct Header: Decodable {
@@ -20,18 +22,24 @@ struct SavedSession: Identifiable, Sendable {
         let frames, samples, timing_warnings: Int
     }
 
+    private struct Details: Decodable {
+        let timing: FrameTiming
+        let clockShifts: Int
+    }
+
     init(directory: URL) {
         id = directory
-        func read<T: Decodable>(_ name: String) throws -> T {
+        func read(_ name: String) throws -> Data {
             let input = try FileHandle(forReadingFrom: directory.appendingPathComponent(name))
             defer { try? input.close() }
             guard let bytes = try input.read(upToCount: 65537), bytes.count <= 65536 else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            return try JSONDecoder().decode(T.self, from: bytes)
+            return bytes
         }
-        let header: Header? = try? read("metadata.json")
-        let end: End? = try? read("end.json")
+        let header = try? JSONDecoder().decode(Header.self, from: read("metadata.json"))
+        let marker = try? read("end.json")
+        let end = marker.flatMap { try? JSONDecoder().decode(End.self, from: $0) }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         date = header.flatMap { formatter.date(from: $0.start_utc) }
@@ -49,12 +57,26 @@ struct SavedSession: Identifiable, Sendable {
             seconds = 0
             frames = 0
             warnings = 0
+            timing = nil
+            clockShifts = nil
             return
         }
         reason = status
         seconds = Double(elapsed) / 1e9
         frames = end.frames
         warnings = end.timing_warnings
+        // Optional details cannot invalidate an otherwise shareable legacy recording.
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        if let marker, let details = try? decoder.decode(Details.self, from: marker),
+           (0...(frames + 1)).contains(details.clockShifts),
+           details.timing.matches(frames: frames, warnings: warnings, elapsedNs: elapsed) {
+            timing = details.timing
+            clockShifts = details.clockShifts
+        } else {
+            timing = nil
+            clockShifts = nil
+        }
     }
 }
 

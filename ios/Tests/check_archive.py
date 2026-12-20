@@ -17,6 +17,9 @@ def verify(directory):
     assert capabilities == {s: "active" for s in expected}
     assert end["frames"] == 3 and end["samples"] == 12 and end["reason"] == "stopped"
     assert end["clock_shifts"] == 0 and end["timing_warnings"] == 0
+    assert end["timing"]["span_ns"] == 39_999_999
+    assert end["timing"]["max_interval_ns"] == 20_000_000
+    assert end["timing"]["max_delay_ns"] == 2_000_000
     for name in expected:
         with (directory / (name + ".csv")).open(newline="") as file:
             rows = list(csv.DictReader(file))

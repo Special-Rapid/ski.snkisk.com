@@ -31,6 +31,14 @@ Create one `SessionWriter` in an existing private directory on a serial write qu
 
 The [replay tool](../analysis/README.md#replay-and-comparison) handles unit and attitude conversions. Genuine paired device measurements are still needed to verify direction, signs and uptime behavior. This test does not establish background collection on iOS.
 
+## Timing in history
+
+Open 記録品質を見る in history after recording. All four channels share a Core Motion timestamp and receipt time. The writer updates one summary per frame and embeds it in the private `end.json` as `timing`. The phone checks the summary against the end marker without reopening the CSV files. If an older session lacks the summary or details fail validation, history still shows the available session data. The relative-time ZIP retains its existing seven members and excludes this local summary.
+
+- Measured Hz is the number of intervals divided by the seconds between the first and last measurement. It is unavailable with fewer than two frames, a measurement before recording started, a duplicate or a reversal. The live acceptance average on the recording screen measures callbacks per elapsed second.
+- A gap is a positive measurement interval over 250 ms. The gap count cannot determine the number of missing frames. The maximum interval uses positive intervals only.
+- Maximum delay uses receipts at or after measurement. Early receipts have a separate count and maximum lead. A missing maximum is unavailable. Multiple anomalies in one frame still count as one timing warning. Device clock shifts are tracked separately.
+
 ## Export on explicit request
 
 Call `SessionArchive.write(session:in:)` away from the UI thread, with the closed recording directory and a separate, app-private temporary parent. The caller must share only the returned file on user confirmation and remove it after sharing. The package uses [ZIPFoundation 0.9.21](https://github.com/weichsel/ZIPFoundation/tree/0.9.21) for DEFLATE and ZIP bookkeeping. SwiftPM locks the revision in `Package.resolved`.

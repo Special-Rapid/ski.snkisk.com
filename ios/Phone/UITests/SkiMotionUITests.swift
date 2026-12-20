@@ -49,6 +49,19 @@ final class SkiMotionUITests: XCTestCase {
         app.buttons["capture"].tap()
         expectStatus("記録を保存しました", in: app)
         app.buttons["history"].tap()
+        XCTAssertTrue(app.staticTexts["measuredRate"].waitForExistence(timeout: 6))
+        let timing = app.buttons["timing"]
+        XCTAssertTrue(timing.isEnabled)
+        timing.tap()
+        XCTAssertTrue(app.staticTexts["timingDetails"].waitForExistence(timeout: 6))
+        let details = XCTAttachment(screenshot: app.screenshot())
+        details.name = "記録品質"
+        details.lifetime = .keepAlways
+        add(details)
+        timing.tap()
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                                object: app.staticTexts["timingDetails"])
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed)
         let export = app.buttons["export"]
         XCTAssertTrue(export.waitForExistence(timeout: 6))
         export.tap()
