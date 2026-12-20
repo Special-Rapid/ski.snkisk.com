@@ -17,6 +17,8 @@ On Android 8 or later, open Ski Motion while stationary. Use 記録条件を変�
 
 Before recording, tap センサーを確認 then 5秒間試す. Keep the phone still to check each selected sensor's latest values and measured rate. This five-second test does not use GPS or save a session.
 
+Check センサーの保存量の目安 for 30-minute and two-hour storage estimates. Actual usage varies. Leave extra space for GPS and ZIP files.
+
 Choose a recording mode, tap 記録を開始 and compare the measured rates with the request. They can vary by sensor and device.
 
 - With 画面を消しても記録 enabled, allow notifications. End recording from the notification or app. Dismissing the notification on Android 14 or later also ends recording. The exercise service uses a partial wake lock, which increases battery use.
@@ -29,18 +31,49 @@ To add speed and direction of travel to one recording, enable 速度と移動方
 
 In history, tap メモを追加 on a completed recording to add a title and notes. Only the title appears in the list. Neither field is included in a ZIP. Both are stored on this device and removed on uninstall.
 
-In history, tap 区間を編集 on a completed session to label spans such as walking or standing still. Enter seconds from the start, leaving the end empty to include the exact recording end. The ZIP includes the edit history, including deleted labels.
+While recording and stationary in a safe place, tap 目印を付ける to mark the elapsed time. Check the saved count. The marker list stays on this device.
+
+In history, tap 区間を編集 on a completed session to label spans such as walking or standing still. Enter seconds from the start, leaving the end empty to include the exact recording end. You can fill either endpoint from a marker. The ZIP includes the edit history, including deleted labels.
 
 ## iPhone
 
 Open [SkiMotion.xcodeproj](ios/Phone/SkiMotion.xcodeproj) with Xcode 16 or later. Select the SkiMotion scheme and an iPhone running iOS 16 or later. A physical device needs signing and Core Motion support. The simulator can display history without sensors.
 
-While stationary indoors, choose 25, 50 (default) or 100 Hz. Tap 記録を開始 and keep the screen active. Locking the screen or switching apps interrupts recording. Tap 記録を終了 to stop before the two-hour limit. Open 履歴 and choose 記録品質を見る to inspect the measured rate, long intervals and receipt delays. Choose ZIPを共有 to export. The ZIP contains motion and elapsed time. Share it only with trusted recipients.
+Indoors, select 25, 50 (default) or 100 Hz and optionally describe the phone's placement and orientation under 端末の収納方法. Open センサーを確認 and choose 5秒間試す to check reception without saving a recording. Keep the phone on a level surface for five seconds.
+
+Tap 記録を開始 and keep the app visible. The optional 今回の記録中は画面をつけておく setting keeps the display awake during this recording and increases battery use. It starts off each time. Locking the screen or switching apps interrupts capture. Tap 記録を終了 to stop before the two-hour limit.
+
+Open 履歴 and choose 記録品質を見る to inspect the measured rate, long intervals and receipt delays. After a normal or time-limit stop, メモを追加 saves a local title and memo. Only the title appears in the list. Uninstalling removes these notes. ZIPを共有 exports motion and elapsed times without the notes. Share only with trusted recipients.
+
+## Indoor checks on physical phones
+
+1. **Android screen off.** Start with the default sensors at 50 Hz, GPS off and notifications allowed. Check that events arrive, turn off the screen for at least 30 continuous minutes, then stop using 記録を終了 in the notification. Check history and save the ZIP. Separately, try a pause, change frequency, resume and check the intervals.
+2. **iPhone foreground.** Make a short recording and export it. On another attempt, switch apps. Confirm the interruption in history. Returning to the app should leave recording stopped.
+3. **Both phones.** Secure them in the same orientation indoors. Record a short movement with one identifiable common event. Use its measured time in each recording for a [short comparison](analysis/README.md#compare-a-short-android-and-iphone-recording). This does not establish axis alignment or correct clock drift.
+
+## Preserve and check a recording
+
+Keep recordings outside the repository. Copy a ZIP to separate storage. From the project root, use Python 3.9 or later with the actual file paths.
+
+```sh
+python3 -B analysis/verify_backup.py /path/to/session.zip --copy /other/volume/session.zip
+```
+
+Check the [transfer report](analysis/README.md#check-a-transfer-and-a-second-copy) for `crc_checked`, `counts_match` and `identical`. A second file on the same drive cannot protect against drive failure. Keep the originals even if the command reports a problem. Check measurement quality separately.
+
+For the Android screen-off test, run both commands on its ZIP.
+
+```sh
+python3 -B analysis/session_quality.py /path/to/android.zip --segments --min-screen-off-seconds 1800
+python3 -B analysis/device_report.py /path/to/android.zip
+```
+
+Check the longest screen-off interval, per-stream gaps, early receipts, actual rates and battery change. Device snapshots cover the whole phone. Unsupported thermal status is distinct from a report of no throttling. Keep reports private.
 
 ## Development
 
 [Android implementation and format](app/README.md) · [iOS capture and export](ios/README.md) · [Project](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
 
-Next steps include Android screen-off tests on real phones, paired iPhone recordings and turn detection. The prototype does not score runs or support on-slope use.
+Work continues on [Android screen-off tests on real phones](https://github.com/Special-Rapid/ski.snkisk.com/issues/2), [paired iPhone recordings](https://github.com/Special-Rapid/ski.snkisk.com/issues/3) and [turn detection](https://github.com/Special-Rapid/ski.snkisk.com/issues/4). The prototype does not score runs or support on-slope use.
 
-[Check and replay motion logs](analysis/README.md) locally. Cross-platform comparisons use synthetic iOS data.
+[Check and replay motion logs](analysis/README.md) locally. The cross-platform checks so far use synthetic data.
