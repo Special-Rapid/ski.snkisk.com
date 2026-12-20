@@ -222,11 +222,15 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
 
 
 def save(directory, report, svg):
+    save_report(directory, report, (("waveform.svg", svg),))
+
+
+def save_report(directory, report, files):
     """Use a fresh private directory. Publish the summary last."""
     directory.mkdir(mode=0o700)
     created = []
     try:
-        for name, data in (("waveform.svg", svg), ("summary.json", report + "\n")):
+        for name, data in (*files, ("summary.json", report + "\n")):
             path = directory / name
             with path.open("x", encoding="utf-8") as target:
                 created.append(path)

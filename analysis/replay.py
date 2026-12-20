@@ -89,7 +89,7 @@ class GeomagneticSample(Sample):
     heading_accuracy_rad: float = None
 
 
-def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses()):
+def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(), *, keep_reference=False):
     start = number(metadata["start_ns"])
     require(start >= 0)
     previous, sequence, origin, last_rotation = None, 0, None, None
@@ -122,12 +122,16 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
         kind, extra = Sample, ()
         if name in ATTITUDES:
             q = device_to_reference(raw, metadata)
-            if origin is None:
-                origin = inverse(q)
-            values = multiply(origin, q)
+            if keep_reference:
+                # Vertical rotation requires the platform's up axis even when the phone starts tilted.
+                values, unit = q, "device_to_reference_xyzw"
+            else:
+                if origin is None:
+                    origin = inverse(q)
+                values, unit = multiply(origin, q), "relative_xyzw"
             if last_rotation and sum(a*b for a, b in zip(last_rotation, values)) < 0:
                 values = tuple(-v for v in values)
-            last_rotation, unit = values, "relative_xyzw"
+            last_rotation = values
             if name == GEOMAGNETIC:
                 # The optional fifth value describes heading accuracy, not orientation.
                 accuracy = raw[4] if len(raw) == 5 and raw[4] >= 0 else None
@@ -162,6 +166,16 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
 
 def replay(source, streams=None, order="measured"):
     """Keep one pending sample per stream, preserving session-relative time."""
+    yield from _replay(source, streams, order, keep_reference=False)
+
+
+def attitude_samples(source, stream):
+    """Internal samples for the vertical rotation detector. Never serialize absolute attitude."""
+    require(stream in ATTITUDES)
+    yield from _replay(source, [stream], "measured", keep_reference=True)
+
+
+def _replay(source, streams, order, *, keep_reference):
     require(order in ("measured", "received"))
     with ZipFile(source) as archive:
         members = checked_members(archive)
@@ -199,7 +213,8 @@ def replay(source, streams=None, order="measured"):
             _, pauses = timeline(archive, end, issues)
             if issues & {"invalid_pause_transitions", "pause_summary_mismatch", "invalid_event_order"}:
                 raise TimelineError("Invalid recording timeline.")
-        sources = [decode_stream(archive, metadata, name, duration, frames, pauses) for name in sorted(selected)]
+        sources = [decode_stream(archive, metadata, name, duration, frames, pauses, keep_reference=keep_reference)
+                   for name in sorted(selected)]
         if schema == 2:
             # A processed frame has a shared sequence and both timestamps across channels.
             for index in range(1, frames + 1):
