@@ -14,11 +14,16 @@ RATES = {25, 50, 100}
 FIXED_DATE = (2000, 1, 1, 12, 0, 0)
 VALUE = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?")
 MAX_ROWS = 16_000_000
-LOCAL_HEADER = struct.Struct("<4s5H3I2H")  # ZIP local file header, before the name and extra field.
+LOCAL_HEADER = struct.Struct("<4s5H3I2H")
+DESCRIPTOR = struct.Struct("<4s3I")
+CENTRAL_HEADER = struct.Struct("<4s6H3I5H2I")
+FOOTER = struct.Struct("<4s4H2IH")
+STREAMED = 1 << 3
+UTF8 = 1 << 11
 
 
 def check_member_headers(archive):
-    """Check both copies of the metadata. ZipInfo describes only the central directory."""
+    """Match the two ZIP32 headers and, for a streaming writer, its signed data descriptor."""
     require(not archive.comment)
     source = archive.fp
     saved = source.tell()
@@ -26,17 +31,37 @@ def check_member_headers(archive):
         year, month, day, hour, minute, second = FIXED_DATE
         date = ((year - 1980) << 9) | (month << 5) | day
         clock = (hour << 11) | (minute << 5) | (second // 2)
+        directory = bytearray()
+        offset = 0
         for info in archive.infolist():
-            require(info.date_time == FIXED_DATE and info.orig_filename == info.filename
-                    and not info.extra and not info.comment)
-            source.seek(info.header_offset)
-            data = source.read(LOCAL_HEADER.size)
-            require(len(data) == LOCAL_HEADER.size)
-            signature, _, flags, method, stamp, day_code, _, _, _, length, extra = LOCAL_HEADER.unpack(data)
+            require(info.header_offset == offset and info.orig_filename == info.filename)
+            require(not info.extra and not info.comment and not info.reserved)
+            require(info.extract_version in (10, 20) and info.flag_bits & ~(UTF8 | STREAMED) == 0)
             name = info.filename.encode("ascii")
-            require(signature == b"PK\x03\x04" and flags == info.flag_bits and method == info.compress_type)
-            require(stamp == clock and day_code == date and extra == 0)
-            require(length == len(name) and source.read(length) == name)
+            common = info.extract_version, info.flag_bits, info.compress_type, clock, date
+            sizes = info.CRC, info.compress_size, info.file_size
+            require(max(sizes) < 2**32)
+            # Android ZipOutputStream defers these three values until the member is complete.
+            streamed = info.flag_bits & STREAMED
+            local = (0, 0, 0) if streamed else sizes
+            source.seek(offset)
+            header = LOCAL_HEADER.pack(b"PK\x03\x04", *common, *local, len(name), 0)
+            require(source.read(len(header)) == header and source.read(len(name)) == name)
+            source.seek(info.compress_size, 1)
+            if streamed:
+                require(source.read(DESCRIPTOR.size) == DESCRIPTOR.pack(b"PK\x07\x08", *sizes))
+            # The two supported writers use ordinary file entries with no disk or internal flags.
+            creator = info.create_version + (info.create_system << 8)
+            require(creator in (10, 20, 0x0314) and info.external_attr in (0, 0o600 << 16))
+            directory.extend(CENTRAL_HEADER.pack(b"PK\x01\x02", creator, *common, *sizes,
+                                                 len(name), 0, 0, 0, 0, info.external_attr, offset))
+            directory.extend(name)
+            offset = source.tell()
+            require(offset < 2**32)
+        count = len(archive.infolist())
+        require(source.read(len(directory)) == directory)
+        footer = FOOTER.pack(b"PK\x05\x06", 0, 0, count, count, len(directory), offset, 0)
+        require(source.read(len(footer)) == footer and not source.read(1))
     finally:
         source.seek(saved)
 

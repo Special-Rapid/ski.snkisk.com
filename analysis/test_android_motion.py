@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from zipfile import ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from android_motion import COLUMNS, FIXED_DATE
 from compare_motion import compare
@@ -23,7 +23,7 @@ EVENTS = ("session_elapsed_ns,event\n700000000,pause\n900000000,resume\n"
 
 
 def motion_zip(*, meta=None, end=None, samples=None, events=EVENTS, change=None,
-               stamp=FIXED_DATE, extra=b"", comment=b"", local_stamp=None, local_extra=b""):
+               stamp=FIXED_DATE, extra=b"", comment=b"", local_stamp=None, local_extra=b"", streamed=False):
     streams = samples if samples is not None else {
         GYRO: [(400, 404, "1 2 -1"), (500, 502, "1 2 -1"), (600, 602, "1 2 -1"),
                (900, 904, "1 2 -1")],
@@ -45,18 +45,23 @@ def motion_zip(*, meta=None, end=None, samples=None, events=EVENTS, change=None,
             f"{KEY},{name},{n},{t*MS},{r*MS},3,ok,{values}\n" for n, (t, r, values) in enumerate(rows, 1))
     if change:
         change(files)
-    buf = io.BytesIO()
+    class Streaming(io.BytesIO):
+        def seek(self, *args):
+            raise io.UnsupportedOperation()
+
+    buf = Streaming() if streamed else io.BytesIO()
     with ZipFile(buf, "w") as output:
         output.comment = comment
         for name, content in files.items():
             item = ZipInfo(name, local_stamp or stamp)
+            if streamed:
+                item.compress_type = ZIP_DEFLATED
             item.extra = local_extra or extra
             output.writestr(item, content)
             # The central directory is serialized later, when closing the archive.
             item.date_time = stamp
             item.extra = extra
-    buf.seek(0)
-    return buf
+    return io.BytesIO(buf.getvalue())
 
 
 class AndroidProjection(unittest.TestCase):
@@ -174,6 +179,32 @@ class AndroidProjection(unittest.TestCase):
                 result, code = verify(path)
                 self.assertEqual(code, 2)
                 self.assertEqual(result["recording"]["status"], "invalid_or_unsupported")
+
+    def test_streaming_and_seekable_header_values(self):
+        # Non-seekable output puts the CRC and both sizes after the compressed bytes.
+        for streamed in (False, True):
+            data = motion_zip(streamed=streamed).getvalue()
+            self.assertEqual(len(list(replay(io.BytesIO(data)))), 7)
+            with ZipFile(io.BytesIO(data)) as archive:
+                member = archive.infolist()[0]
+                self.assertEqual(bool(member.flag_bits & 8), streamed)
+                after = archive.infolist()[1].header_offset
+            with TemporaryDirectory() as folder:
+                path = Path(folder) / "test.zip"
+                path.write_bytes(data)
+                self.assertEqual(verify(path)[1], 0)
+                # Mismatched version, CRC, compressed size or original size in either location.
+                offsets = [4, 14, 18, 22]
+                if streamed:
+                    offsets.extend([after - 16, after - 12, after - 8, after - 4])
+                for index in offsets:
+                    with self.subTest(streamed=streamed, index=index):
+                        invalid = bytearray(data)
+                        invalid[index] ^= 1
+                        with self.assertRaises(ValueError):
+                            list(replay(io.BytesIO(invalid)))
+                        path.write_bytes(invalid)
+                        self.assertEqual(verify(path)[1], 2)
 
     def test_reject_bad_rows_endpoints_and_pauses(self):
         def replace(old, new):
