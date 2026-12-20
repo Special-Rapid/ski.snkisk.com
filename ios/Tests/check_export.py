@@ -115,6 +115,19 @@ def verify_exports(exporter, synthetic, captured):
         redacted, new_id = read_export(run(exporter, altered, out), altered, 3)
         assert redacted == contents and new_id != identity
 
+        # A local storage stop and a normal interruption share the same public form.
+        marker = altered / "end.json"
+        saved_marker = marker.read_bytes()
+        interrupted = dict(json.loads(saved_marker), reason="interrupted")
+        marker.write_text(json.dumps(interrupted))
+        ordinary, _ = read_export(run(exporter, altered, out), altered, 3)
+        interrupted["stop_detail"] = "low_storage"
+        marker.write_text(json.dumps(interrupted))
+        limited, _ = read_export(run(exporter, altered, out), altered, 3)
+        assert ordinary == limited and json.loads(limited["end.json"])["reason"] == "interrupted"
+        assert all("low_storage" not in data and "stop_detail" not in data for data in limited.values())
+        marker.write_bytes(saved_marker)
+
         # Cancellation during compression must leave no partial ZIP or scratch directory.
         for step in [1, 5]:
             run(exporter, altered, out, cancel=step, status=3)

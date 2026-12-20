@@ -50,9 +50,9 @@ private final class Fixture: Sendable {
         MotionTime(uptime: 100 + seconds, utc: Date(timeIntervalSince1970: 1_700_000_000 + seconds))
     }
 
-    init(_ parent: URL, limit: Int = 512) throws {
+    init(_ parent: URL, limit: Int = 512, storage: RecordingStorage = .device) throws {
         run = try MotionCapture(parent: parent, requestedHz: 25, source: source,
-                                limit: limit, target: target, now: { [clock] in
+                                limit: limit, target: target, storage: storage, now: { [clock] in
             Self.time(clock.access { $0 })
         }, completion: { [results, finished] result in
             results.access { $0.append(result) }
@@ -87,7 +87,10 @@ private final class Fixture: Sendable {
         precondition(FileManager.default.fileExists(atPath: marker.path) == finalized)
         if finalized {
             let json = try JSONSerialization.jsonObject(with: Data(contentsOf: marker)) as! [String: Any]
-            precondition(json["reason"] as? String == reason.rawValue && json["samples"] as? Int == count * 4)
+            let low = reason == .lowStorage
+            precondition(json["reason"] as? String == (low ? "interrupted" : reason.rawValue))
+            precondition(json["stop_detail"] as? String == (low ? "low_storage" : nil))
+            precondition(json["samples"] as? Int == count * 4)
             for name in ["attitude", "rotation-rate", "gravity", "linear-acceleration"] {
                 let url = result.directory.appendingPathComponent(name + ".csv")
                 let csv = try String(contentsOf: url, encoding: .utf8)
@@ -100,6 +103,77 @@ private final class Fixture: Sendable {
 
 @main
 struct CaptureTests {
+    private static func verifyStorage(_ parent: URL) throws {
+        let start = RecordingStorage.startBytes
+        let floor = RecordingStorage.recordingBytes
+        let manager = FileManager.default
+        let before = try manager.contentsOfDirectory(atPath: parent.path)
+        let unavailable = SyntheticSource()
+        do {
+            _ = try MotionCapture(parent: parent, requestedHz: 50, source: unavailable,
+                                  storage: RecordingStorage { path in
+                precondition(path == parent)
+                return start - 1
+            }) { _ in preconditionFailure("A blocked start cannot complete") }
+            preconditionFailure("Started with insufficient space")
+        } catch CaptureError.lowStorage {}
+        let after = try manager.contentsOfDirectory(atPath: parent.path)
+        precondition(Set(after) == Set(before) && unavailable.rate.access { $0 } == 0)
+        for value: Int64? in [nil, -1, floor, floor + 1] {
+            precondition(!RecordingStorage { _ in value }.below(floor, at: parent))
+        }
+        let unknown = try Fixture(parent, storage: RecordingStorage { _ in nil })
+        unknown.send(0.05)
+        unknown.run.stop()
+        try unknown.expect(.stopped, 1)
+
+        // Hold an in-flight query while frames, stop and the watchdog compete.
+        for action in ["storage", "manual", "silence", "failedWrite"] {
+            let calls = Box(0)
+            let querying = DispatchSemaphore(value: 0)
+            let resume = DispatchSemaphore(value: 0)
+            let storage = RecordingStorage { url in
+                precondition(url == parent)
+                let count = calls.access { $0 += 1; return $0 }
+                if count == 1 { return start }
+                querying.signal()
+                precondition(resume.wait(timeout: .now() + 8) == .success)
+                return floor - 1
+            }
+            let fixture = try Fixture(parent, storage: storage)
+            fixture.target.suspend()
+            for second in 1...4 {
+                fixture.send(Double(second))
+                fixture.run.checkDeadline()
+            }
+            precondition(calls.access { $0 } == 1)
+            fixture.send(5)
+            fixture.run.checkDeadline()
+            precondition(querying.wait(timeout: .now() + 5) == .success)
+            fixture.run.checkDeadline()
+            fixture.send(5.1, valid: action != "failedWrite")
+            precondition(fixture.run.progress.pending == 6)
+            if action == "manual" { fixture.run.stop() }
+            if action == "silence" {
+                fixture.advance(7.2)
+                fixture.run.checkDeadline()
+            }
+            let waiting = action == "manual" || action == "silence"
+            if !waiting { resume.signal() }
+            precondition(fixture.source.stopped.wait(timeout: .now() + 5) == .success)
+            precondition(!fixture.run.progress.accepting && calls.access { $0 } == 2)
+            fixture.send(7.3)
+            fixture.target.resume()
+            switch action {
+            case "manual": try fixture.expect(.stopped, 6)
+            case "silence": try fixture.expect(.error, 6)
+            case "failedWrite": try fixture.expect(.error, 5, finalized: false)
+            default: try fixture.expect(.lowStorage, 6)
+            }
+            if waiting { resume.signal() }
+        }
+    }
+
     static func main() throws {
         let parent = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         do {
@@ -112,6 +186,7 @@ struct CaptureTests {
             preconditionFailure("Invalid request started")
         } catch RecordingError.invalidRate {}
 
+        try verifyStorage(parent)
         let clean = try Fixture(parent)
         clean.target.suspend()
         clean.send(0.042)

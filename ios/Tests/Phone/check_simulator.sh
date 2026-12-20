@@ -23,6 +23,16 @@ test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 0.1
 test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 1
 test -n "$(plutil -extract NSMotionUsageDescription raw "$app/Info.plist")"
 plutil -lint "$app/PrivacyInfo.xcprivacy"
+python3 - "$app/PrivacyInfo.xcprivacy" <<'PY'
+import plistlib
+import sys
+with open(sys.argv[1], "rb") as manifest:
+    entries = plistlib.load(manifest)["NSPrivacyAccessedAPITypes"]
+declared = {e["NSPrivacyAccessedAPIType"]: e["NSPrivacyAccessedAPITypeReasons"] for e in entries}
+for category, reason in [("SystemBootTime", "35F9.1"), ("DiskSpace", "E174.1")]:
+    if reason not in declared["NSPrivacyAccessedAPICategory" + category]:
+        raise SystemExit("Missing privacy reason for " + category)
+PY
 test -s "$app/ThirdPartyNotices.txt"
 test -s "$app/Assets.car"
 test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$app/Info.plist")" = AppIcon

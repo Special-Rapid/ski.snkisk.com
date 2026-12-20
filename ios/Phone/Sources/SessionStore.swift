@@ -22,6 +22,8 @@ struct SavedSession: Identifiable, Sendable {
         let frames, samples, timing_warnings: Int
     }
 
+    private struct LocalStop: Decodable { let stop_detail: String }
+
     private struct Details: Decodable {
         let timing: FrameTiming
         let timingCheck: String
@@ -49,7 +51,7 @@ struct SavedSession: Identifiable, Sendable {
               UUID(uuidString: header.session_id) != nil,
               directory.lastPathComponent == "ski-session-" + header.session_id,
               [25, 50, 100].contains(header.requested_hz),
-              let end, let status = SessionEnd(rawValue: end.reason),
+              let end, let status = SessionEnd(rawValue: end.reason), status != .lowStorage,
               let elapsed = Int64(end.elapsed_ns), elapsed > 0,
               (0...(Int.max / 4)).contains(end.frames), end.samples == end.frames * 4,
               end.frames > 0 || (status != .stopped && status != .timeLimit),
@@ -62,7 +64,9 @@ struct SavedSession: Identifiable, Sendable {
             clockShifts = nil
             return
         }
-        reason = status
+        let detail = marker.flatMap { try? JSONDecoder().decode(LocalStop.self, from: $0) }
+        reason = status == .interrupted && detail?.stop_detail == SessionEnd.lowStorage.rawValue
+            ? .lowStorage : status
         seconds = Double(elapsed) / 1e9
         frames = end.frames
         warnings = end.timing_warnings

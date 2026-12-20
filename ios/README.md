@@ -22,6 +22,14 @@ On an explicit start, create one `MotionCapture` with a fresh `CoreMotionSource`
 - Sensor [timestamps](https://developer.apple.com/documentation/coremotion/cmlogitem/timestamp) and uptime serve local interval calculations. Under the [system boot time usage declaration](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype), raw uptime values stay on the device. Export must use elapsed times relative to the session. Only synthetic fixtures can be zipped directly for tests.
 - Live attitude direction remains `unknown`. Verify it against controlled motion from a tilted initial pose about two different axes before enabling attitude conversion. Replaying the other three channels requires explicit stream selection.
 
+### Space for recording
+
+The app checks [available capacity for important usage](https://developer.apple.com/documentation/foundation/checking-volume-storage-capacity) on the volume holding the private records. A reading below 128 MiB prevents a start before a session is created. During capture, a reading below 64 MiB stops admission and drains accepted frames. These are initial reserves, not a prediction of how long a session will fit. Unknown capacity does not block recording. A sudden drop can still prevent the last write or the end marker.
+
+A separate worker checks about every five seconds with at most one request pending. It never holds the admission lock while querying. Recording can stop even when the query is slow. Whichever stop closes admission first wins. A failed write still takes precedence over a storage interruption.
+
+The [disk space declaration](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons) uses E174.1. No capacity value is recorded. The local end marker retains `reason=interrupted` and adds `stop_detail=low_storage` so the recorder and history can explain the stop. The ZIP has the same contents as an ordinary interruption apart from its new export ID. Space for export is a separate requirement.
+
 ## Recording contract
 
 Create one `SessionWriter` in an existing private directory on a serial write queue. Pass the capture start, measured time and receipt time as seconds in the same uptime domain. Pass the receipt's UTC clock reading separately. The caller supplies the attitude direction or marks it unknown and uses the arbitrary horizontal reference with vertical Z. The writer never reads a system sensor or requests permissions.

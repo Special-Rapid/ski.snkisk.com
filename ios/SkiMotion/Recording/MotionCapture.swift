@@ -16,7 +16,29 @@ protocol MotionSource: AnyObject, Sendable {
     func stop()
 }
 
-enum CaptureError: Error { case unavailable }
+enum CaptureError: Error { case unavailable, lowStorage, preparation }
+
+struct RecordingStorage: Sendable {
+    let available: @Sendable (URL) -> Int64?
+    static let startBytes: Int64 = 128 * 1024 * 1024
+    static let recordingBytes: Int64 = 64 * 1024 * 1024
+
+    static let device = Self { directory in
+        #if canImport(Darwin)
+        // A URL can cache resource values. Ask the recording volume afresh.
+        let path = URL(fileURLWithPath: directory.path, isDirectory: true)
+        let values = try? path.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage
+        #else
+        return nil
+        #endif
+    }
+
+    func below(_ threshold: Int64, at directory: URL) -> Bool {
+        guard let bytes = available(directory), bytes >= 0 else { return false }
+        return bytes < threshold
+    }
+}
 
 struct CaptureProgress: Sendable {
     let accepted: Int
@@ -40,6 +62,10 @@ struct CaptureResult: Sendable {
 final class MotionCapture: @unchecked Sendable {
     private let source: MotionSource
     private let writer: SessionWriter
+    private let storage: RecordingStorage
+    private let parent: URL
+    private var nextStorageCheck: Double
+    private var checkingStorage = false
     private let controls = DispatchQueue(label: "com.snkisk.ski.motion-control")
     private let queue: DispatchQueue
     private let requestedHz: Int
@@ -58,11 +84,16 @@ final class MotionCapture: @unchecked Sendable {
 
     init(parent: URL, requestedHz: Int, source: MotionSource, limit: Int = 512,
          target: DispatchQueue? = nil, deferStart: Bool = false,
+         storage: RecordingStorage = .device,
          now: @escaping @Sendable () -> MotionTime = { MotionTime.now() },
          completion: @escaping @Sendable (CaptureResult) -> Void) throws {
         guard source.available else { throw CaptureError.unavailable }
         precondition(limit > 0)
+        guard !storage.below(RecordingStorage.startBytes, at: parent) else { throw CaptureError.lowStorage }
+        self.parent = parent
+        self.storage = storage
         let initial = now()
+        nextStorageCheck = initial.uptime + 5
         start = initial.uptime
         lastReceipt = start
         self.source = source
@@ -117,7 +148,27 @@ final class MotionCapture: @unchecked Sendable {
         defer { lock.unlock() }
         guard accepting else { return }
         let stamp = now()
-        if let reason = expiry(stamp.uptime) { finishLocked(reason, stamp) }
+        if let reason = expiry(stamp.uptime) {
+            finishLocked(reason, stamp)
+            return
+        }
+        guard started, !checkingStorage, stamp.uptime >= nextStorageCheck else { return }
+        checkingStorage = true
+        // A slow volume query must not delay a stop or the silence watchdog.
+        DispatchQueue.global(qos: .utility).async { [weak self, storage, parent] in
+            let low = storage.below(RecordingStorage.recordingBytes, at: parent)
+            self?.checkedStorage(low: low)
+        }
+    }
+
+    private func checkedStorage(low: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard accepting else { return }
+        let stamp = now()
+        checkingStorage = false
+        nextStorageCheck = stamp.uptime + 5
+        if low { finishLocked(expiry(stamp.uptime) ?? .lowStorage, stamp) }
     }
 
     private func receive(_ frame: MotionFrame) {
