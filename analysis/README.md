@@ -63,3 +63,22 @@ For relative attitude, express each normalized rotation as device to reference a
 The **synthetic iOS contract** uses source `iOS Core Motion`, clock `systemUptime` and native timestamps converted to integer ns. Attitude requires `attitude_frame=xArbitraryZVertical` and `attitude_direction=device_to_reference` or `reference_to_device`. Synthetic checks cover the declared conversion conventions. Confirm direction, acceleration signs and timing on actual devices before relying on cross-platform results.
 
 The conversion fixtures use the [Android motion sensor conventions](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion), [Apple acceleration example](https://developer.apple.com/tutorials/sample-apps/bubblelevel) and [Apple attitude reference frames](https://developer.apple.com/documentation/coremotion/cmattitudereferenceframe).
+
+## Offline waveforms
+
+Run [waveform.py](waveform.py) with a completed Android or iPhone recording and a new output directory on a private local volume. Use the Python version and test command at the top of this file.
+
+```sh
+python3 -B analysis/waveform.py /path/to/session.zip --output /path/to/new-view
+python3 -B analysis/waveform.py /path/to/session.zip --output /path/to/first-turn --start 2.5 --seconds 8 --stream gravity --columns 1200
+```
+
+Open `waveform.svg` locally. The graph labels the device axes and uses an independent symmetric scale on each row. The dashed horizontal line is zero. Each new segment after a measurement gap over 250 ms or a missing sequence begins at a vertical dotted marker. Single measurements appear as dots. The horizontal axis is elapsed measurement time. The graph does not interpolate across gaps. Each continuous piece in a display column keeps its first, lowest, highest and last measurement per axis in time order. Use the source samples for signal analysis.
+
+The default channels are active gravity, linear acceleration, Android gyroscope and iPhone processed rotation rate. Repeat `--stream` to explicitly select channels supported by [replay](#replay-and-comparison). To display relative orientation, select an Android rotation stream or explicitly directed iOS attitude. Native iPhone attitude stays unavailable until verified. A window includes both endpoints and is clipped at the declared recording end. For a legacy archive without a duration, pass `--seconds`. The full selected streams are read and checked even outside the window.
+
+`summary.json` and stdout carry the same machine-readable report. The `streams` entries include total counts, sequence and timing warnings, largest measurement interval and signed receipt delay bounds in ns. Each `window` reports visible counts, first and last measurement times, breaks and per-axis extrema in the channel unit. A negative delay means an early receipt. The outputs exclude identifiers, device uptime, absolute timestamps, file paths and GPS data. They still contain movement patterns. Keep the entire directory private.
+
+Exit 0 means rendering completed without a detected timing warning. Exit 1 produces both outputs and marks a warning or a channel empty in the window. Exit 2 indicates invalid input, unavailable streams, no visible measurements, a processing limit or an output error. Existing directories are left untouched. This checks the selected motion channels only. Check Android archive completeness separately with the quality CLI.
+
+The tool accepts ordinary single-volume mobile ZIPs up to 512 MiB, 64 entries and 1.5 GiB of declared expanded data. Before each ZIP open, it checks the [end of central directory record](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT) in a bounded suffix and limits the directory to 64 KiB. ZIP64 and split archives are unsupported. It processes at most 5 million selected rows with a 180-second processing budget checked periodically, including after rendering. The visible interval lies within the first three hours. The chart keeps 1 to 2048 columns (default 1000) and up to 2048 in-window breaks per stream. It does not extract the ZIP or buffer the entire stream.
