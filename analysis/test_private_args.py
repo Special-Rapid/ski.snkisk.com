@@ -19,6 +19,7 @@ TOOLS = {
     "evaluate_turns": ["a", "b", "c", "--algorithm", "test-v1", "--tolerance-ms", "50"],
     "review_rhythm": ["a", "b"],
     "travel_quality": ["a.zip"],
+    "device_report": ["a.zip"],
     "verify_backup": ["a.zip"],
 }
 ERROR = "Invalid arguments. Use --help to check the command format.\n"
