@@ -1,0 +1,212 @@
+"""Plot selected Ski Motion streams locally, keeping gaps and within-column peaks."""
+import argparse
+import csv
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+from zipfile import BadZipFile, ZipFile
+import zlib
+
+from replay import ANDROID, IOS, SUPPORTED, TimelineError, replay
+from session_quality import SECOND, checked_members, number, read_json, require
+from waveform_svg import render
+
+
+MAX_BYTES = 512 * 1024**2
+MAX_EXPANDED = 1536 * 1024**2
+MAX_ROWS = 5_000_000
+MAX_RUNTIME = 180
+MAX_SPAN = 3 * 3600 * SECOND
+MAX_BREAKS = 2048
+DEFAULTS = ("gravity", "linear-acceleration", "gyroscope", "rotation-rate")
+
+
+class LimitError(ValueError):
+    """Never present a partial plot as a complete scan."""
+
+
+def limit(ok):
+    if not ok:
+        raise LimitError
+
+
+def seconds(value):
+    """Convert decimal seconds to integer nanoseconds without rounding."""
+    if not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,9})?", value):
+        raise argparse.ArgumentTypeError("Use seconds with up to nine decimal places.")
+    whole, _, fraction = value.partition(".")
+    return int(whole) * SECOND + int(fraction.ljust(9, "0"))
+
+
+@dataclass
+class Column:
+    """Keep first, low, high and last in measurement order for a contiguous run."""
+    index: int
+    cut: bool
+    first: tuple
+    low: tuple
+    high: tuple
+    last: tuple
+
+    def add(self, point):
+        self.last = point
+        if point[1] < self.low[1]:
+            self.low = point
+        if point[1] > self.high[1]:
+            self.high = point
+
+    def points(self):
+        return sorted({self.first, self.low, self.high, self.last})
+
+
+class Trace:
+    def __init__(self):
+        self.columns = []
+        self.unit = None
+        self.samples = self.in_view = self.gaps = self.missing = self.early = self.cuts = 0
+        self.first = self.last = None
+        self.previous = self.max_interval = self.min_delay = self.max_delay = None
+
+    def add(self, sample, start, end, width):
+        self.unit = sample.unit
+        self.samples += 1
+        self.gaps += int(sample.gap)
+        self.missing += sample.missing
+        self.early += int(sample.received_ns < sample.measured_ns)
+        t = sample.measured_ns
+        delay = sample.received_ns - t
+        if self.previous is not None:
+            self.max_interval = max(self.max_interval or 0, t - self.previous)
+        self.previous = t
+        self.min_delay = delay if self.min_delay is None else min(self.min_delay, delay)
+        self.max_delay = delay if self.max_delay is None else max(self.max_delay, delay)
+        if not start <= t <= end:
+            return
+        # Do not merge either side of a discontinuity, even within one display column.
+        cut = self.in_view > 0 and (sample.gap or sample.missing > 0)
+        if cut:
+            self.cuts += 1
+            limit(self.cuts <= MAX_BREAKS)
+        if self.first is None:
+            self.first = t
+            self.columns = [[] for _ in sample.values]
+        self.last = t
+        self.in_view += 1
+        index = min(width - 1, (t - start) * width // (end - start))
+        for axis, value in zip(self.columns, sample.values):
+            point = (t, value)
+            if cut or not axis or axis[-1].index != index:
+                axis.append(Column(index, cut, point, point, point, point))
+            else:
+                axis[-1].add(point)
+
+    def summary(self):
+        extrema = {name: {"min": min(c.low[1] for c in axis),
+                          "max": max(c.high[1] for c in axis)}
+                   for name, axis in zip("xyzw", self.columns)}
+        return {"unit": self.unit, "samples": self.samples, "gaps": self.gaps,
+                "missing_sequences": self.missing, "early_receipts": self.early,
+                "min_delay_ns": self.min_delay, "max_delay_ns": self.max_delay,
+                "max_interval_ns": self.max_interval,
+                "window": {"samples": self.in_view, "first_ns": self.first,
+                           "last_ns": self.last, "breaks": self.cuts, "axes": extrema}}
+
+
+def select(source, requested):
+    source.seek(0, os.SEEK_END)
+    limit(source.tell() <= MAX_BYTES)
+    with ZipFile(source) as archive:
+        limit(len(checked_members(archive)) <= 64)
+        limit(sum(i.file_size for i in archive.infolist()) <= MAX_EXPANDED)
+        platform = read_json(archive, "metadata.json")["source"]
+        require(platform in (ANDROID, IOS))
+        states = read_json(archive, "sensor-capabilities.json")
+        allowed = SUPPORTED[platform]
+        active = {name for name in allowed if states.get(name) == "active"}
+        names = requested if requested is not None else [n for n in DEFAULTS if n in active]
+        require(names and set(names) <= active and len(names) == len(set(names)))
+        end = read_json(archive, "end.json")
+        duration = number(end["elapsed_ns"]) if "elapsed_ns" in end else None
+        return platform, names, duration
+
+
+def analyze(source, streams=None, start=0, span=None, width=1000):
+    """Read through the end, including timing checks outside the requested view."""
+    deadline = time.monotonic() + MAX_RUNTIME
+    require(0 <= start < MAX_SPAN and 1 <= width <= 2048)
+    require(span is None or 0 < span <= MAX_SPAN)
+    platform, names, duration = select(source, streams)
+    if span is None and duration is None:
+        raise TimelineError("The recording has no duration. Provide --seconds.")
+    end = duration if span is None else start + span
+    if duration is not None:
+        end = min(end, duration)
+    require(start < end <= MAX_SPAN)
+    traces = {name: Trace() for name in names}
+    for row_number, sample in enumerate(replay(source, names), 1):
+        limit(row_number <= MAX_ROWS)
+        if row_number % 1024 == 0:
+            limit(time.monotonic() <= deadline)
+        traces[sample.stream].add(sample, start, end, width)
+    if not any(trace.in_view for trace in traces.values()):
+        raise TimelineError("No measurements in this window.")
+    report = {"format": 1, "platform": "Android" if platform == ANDROID else "iOS",
+              "start_ns": start, "end_ns": end, "columns": width,
+              "streams": {name: trace.summary() for name, trace in traces.items()},
+              "review": any(t.gaps or t.early or t.missing or not t.in_view for t in traces.values())}
+    svg = render(report, traces)
+    limit(time.monotonic() <= deadline)
+    return report, svg
+
+
+def save(directory, report, svg):
+    """Use a fresh private directory. Publish the summary last."""
+    directory.mkdir(mode=0o700)
+    created = []
+    try:
+        for name, data in (("waveform.svg", svg), ("summary.json", report + "\n")):
+            path = directory / name
+            with path.open("x", encoding="utf-8") as target:
+                created.append(path)
+                target.write(data)
+    except OSError:
+        for path in created:
+            path.unlink(missing_ok=True)
+        directory.rmdir()
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--output", type=Path, required=True, help="New private directory for SVG and JSON")
+    parser.add_argument("--start", type=seconds, default=0, help="First elapsed second to show")
+    parser.add_argument("--seconds", type=seconds, help="Window length, through the last sample by default")
+    parser.add_argument("--columns", type=int, default=1000, help="Display columns per axis, 1 to 2048")
+    parser.add_argument("--stream", action="append", help="Repeat to select motion channels")
+    args = parser.parse_args()
+    try:
+        with args.archive.open("rb") as source:
+            report, svg = analyze(source, args.stream, args.start, args.seconds, args.columns)
+        payload = json.dumps(report, allow_nan=False, sort_keys=True)
+        save(args.output, payload, svg)
+        print(payload)
+        return int(report["review"])
+    except TimelineError as error:
+        print("No waveform.", error, file=sys.stderr)
+    except LimitError:
+        print("No waveform. Input or processing limit exceeded.", file=sys.stderr)
+    except FileExistsError:
+        print("No waveform. Choose a new output directory.", file=sys.stderr)
+    except (BadZipFile, OSError, ValueError, TypeError, KeyError, csv.Error, RuntimeError,
+            EOFError, OverflowError, zlib.error):
+        print("No waveform. Check the archive, selection and output location.", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
