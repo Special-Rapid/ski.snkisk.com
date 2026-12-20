@@ -50,6 +50,8 @@ def device_to_reference(values, metadata):
         require(len(values) == 4)
         require(metadata.get("attitude_frame") == "xArbitraryZVertical")
         direction = metadata.get("attitude_direction")
+        if direction == "unknown":
+            raise TimelineError("Unverified attitude direction. Select non-attitude streams explicitly.")
         require(direction in ("device_to_reference", "reference_to_device"))
         q = values if direction == "device_to_reference" else inverse(values)
     norm = math.hypot(*q)

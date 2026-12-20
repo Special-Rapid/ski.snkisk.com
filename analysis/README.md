@@ -46,6 +46,8 @@ Both readers use the schema-1 sensor CSV columns. Native values stay in the sour
 | rotation-rate | unavailable | rad/s | Processed rate, kept separate |
 | rotation-vector, game-rotation-vector, attitude | Native rotation vector, optional scalar and heading accuracy | Explicitly directed xyzw attitude | Relative xyzw rotation from the first sample of this stream |
 
+The iOS device capture layer sets `attitude_direction` to `unknown` pending physical validation. Asking for attitude in this case stops replay. To inspect the three other processed channels, pass `--stream gravity --stream rotation-rate --stream linear-acceleration`. An explicitly directed synthetic fixture can replay all four.
+
 For relative attitude, express each normalized rotation as device to reference and compute `inverse(q_initial) × q_current`. Pick the equivalent sign nearest to the previous result. Keep Android magnetic and relative streams separate. The replay command skips pressure and magnetic field streams by default.
 
 The **synthetic iOS contract** uses source `iOS Core Motion`, clock `systemUptime` and native timestamps converted to integer ns. Attitude requires `attitude_frame=xArbitraryZVertical` and `attitude_direction=device_to_reference` or `reference_to_device`. Synthetic checks cover the declared conversion conventions. Confirm direction, acceleration signs and timing on actual devices before relying on cross-platform results.

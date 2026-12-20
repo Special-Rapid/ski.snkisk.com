@@ -23,8 +23,8 @@ Android 8以降の端末で、安全な場所に停止してからSki Motionを�
 
 記録履歴から「区間を編集」を選ぶと、記録後に歩行・停止などの区間を入力できます。開始と終了は記録を始めてからの秒数です。終了を空欄にすると末尾まで指定できます。削除した区間も変更履歴としてZIPに含まれます。
 
-[Androidの設計と保存形式](app/README.md) · [iOSの保存処理](ios/README.md) · [開発計画](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
+[Androidの設計と保存形式](app/README.md) · [iOSのセンサー取得と保存](ios/README.md) · [開発計画](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
 
-今後は画面消灯中の実機検証、iOSでの収集とターン検出を進めます。滑走中の使用と採点は未対応です。
+今後は画面消灯中の実機検証、iOSの画面と書き出し、ターン検出を進めます。滑走中の使用と採点は未対応です。
 
 [記録の検証・再生ツール](analysis/README.md)で、取得頻度と受信の遅れを調べ、センサーごとにログを再生できます。iOSとの比較には合成データを使っています。
