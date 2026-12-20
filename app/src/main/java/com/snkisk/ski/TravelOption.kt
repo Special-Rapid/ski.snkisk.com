@@ -32,6 +32,7 @@ internal class TravelOption(private val activity: Activity) {
     }
     private var waiting = false
     private var prompt: AlertDialog? = null
+    val awaitingDecision get() = waiting || prompt?.isShowing == true
     private var busy = false
     private var selected = false
 

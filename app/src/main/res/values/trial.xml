@@ -1,0 +1,18 @@
+<resources>
+    <string name="trial_entry">センサーを確認</string>
+    <string name="trial_title">センサーの確認</string>
+    <string name="trial_instructions">安全な場所で端末を静止させてください。GPSは使いません。結果は保存されません。</string>
+    <string name="trial_ready">設定 %1$d Hz　%2$d種類を選択</string>
+    <string name="trial_limit">上限の目安は端末が示す最短間隔から計算しています。実際の頻度は変わります。</string>
+    <string name="trial_accuracy">精度は端末からの報告です。校正の完了や滑走の安全性は判定できません。</string>
+    <string name="trial_permissions">記録時の権限　通知 %1$s ／ 正確な位置情報 %2$s</string>
+    <string name="trial_close">閉じる</string>
+    <string name="trial_start">5秒間試す</string>
+    <string name="trial_running">確認中　設定 %1$d Hz</string>
+    <string name="trial_cancel">中止</string>
+    <string name="trial_retry">もう一度</string>
+    <string name="trial_stopped">確認を中断しました</string>
+    <string name="trial_unavailable">受信できるセンサーがありません</string>
+    <string name="trial_done">確認終了</string>
+    <string name="trial_result">%1$s　設定 %2$d Hz\n最終受信値</string>
+</resources>

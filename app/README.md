@@ -16,6 +16,14 @@ The same immutable selection drives the permission request, registration, active
 
 Sensor callbacks timestamp and copy data before handing it to a serial writer. A backlog over 4096 samples ends the session as overloaded. No events for two seconds triggers a per-stream warning. Stop drains accepted samples, closes streams and writes the summary before atomically publishing end.json. The activity only offers export after recording has ended.
 
+### Try sensors before recording
+
+Open センサーを確認 and tap 5秒間試す while stationary. The dialog reports notification and precise location access without requesting either. It tries only the selected motion sensors and does not use GPS. It reports unavailable sensors, registration errors and no events separately. The [minimum delay](https://developer.android.com/reference/android/hardware/Sensor#getMinDelay()) gives a nominal upper rate only when positive. The accuracy label reflects the latest [sensor event](https://developer.android.com/reference/android/hardware/SensorEvent#accuracy). Neither value demonstrates calibration or suitability for use on snow.
+
+Each attempt has its own listener. It accepts callbacks on the main thread for up to five seconds, keeps a count and the last reported components in memory and refreshes the display about every 400 ms. The mean rate uses the first and last measurement times. Repeated, reversed or out-of-window measurements invalidate the rate. An early receipt makes it provisional. Ending the trial leaves the last values in the dialog. Closing the dialog, leaving the activity or starting a recording releases the listener. A rotation does not restart the trial.
+
+No session files, foreground service or wake lock are created. To check isolation, compare the history count before and after the trial. Start a normal recording and verify that each active channel's sequence begins at 1. The preview is unavailable while recording or paused.
+
 ### Additional sensors
 
 The 追加のセンサー section lets you request four more channels. Each is off by default. When selected, their files are part of the standard ZIP. These are the values reported by Android. The [SensorEvent reference](https://developer.android.com/reference/android/hardware/SensorEvent) describes the axes and bias estimates. See the [position sensor guide](https://developer.android.com/develop/sensors-and-location/sensors/sensors_position) for the geomagnetic reference.

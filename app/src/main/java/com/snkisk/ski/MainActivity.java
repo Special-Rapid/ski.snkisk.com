@@ -29,7 +29,9 @@ public final class MainActivity extends Activity {
     private Switch screenOff;
     private TravelOption travel;
     private TextView title, message, hint, historyTitle, sensorTitle;
-    private Button profileButton;
+    private Button profileButton, sensorCheck;
+    private SensorTrialDialog trial;
+    private boolean resumed;
     private DeviceMonitor monitor;
     private ProfileEditor editor;
     private CaptureProfile profile = new CaptureProfile();
@@ -140,6 +142,13 @@ public final class MainActivity extends Activity {
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
         monitor = new DeviceMonitor(label("端末の状態を確認中", 14, INK), INK, RED);
+        trial = new SensorTrialDialog(this, () -> resumed && !isFinishing() && !isDestroyed()
+                && !control.getState().getActive() && waitingForGrant == null && startAfterGrant == null
+                && !travel.getAwaitingDecision());
+        sensorCheck = button(page, getString(R.string.trial_entry), v -> trial.show(profile));
+        sensorCheck.setBackgroundColor(0xffd9eeec);
+        sensorCheck.setTextColor(TEAL);
+        sensorCheck.setMinHeight(dp(48));
         sensorTitle = label("モーションセンサー", 20, INK);
         SensorManager sensors = getSystemService(SensorManager.class);
         for (MotionSensors motion : MotionSensors.values()) {
@@ -182,8 +191,15 @@ public final class MainActivity extends Activity {
         super.onStop();
     }
 
+    @Override protected void onPause() {
+        resumed = false;
+        trial.interrupt();
+        super.onPause();
+    }
+
     @Override protected void onPostResume() {
         super.onPostResume();
+        resumed = true;
         if (RecordingService.notificationsEnabled(this)) notificationDenied = false;
         showMode();
         if (startAfterGrant != null) {
@@ -209,6 +225,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        trial.dismiss();
         editor.dismiss();
         travel.dismiss();
         if (exportChoice != null) exportChoice.dismiss();
@@ -287,7 +304,9 @@ public final class MainActivity extends Activity {
         pause.setVisibility(active ? View.VISIBLE : View.GONE);
         pause.setText(paused || state.getPhase() == Phase.RESUMING ? "記録を再開" : "一時停止");
         pause.setEnabled(recording || paused);
+        sensorCheck.setVisibility(active ? View.GONE : View.VISIBLE);
         if (active) {
+            trial.dismiss();
             profile = state.getProfile();
             editor.dismiss();
         }
