@@ -21,7 +21,7 @@ U = math.sqrt(0.5)
 
 
 def make(streams, *, ios=False, direction="device_to_reference",
-         frame="xArbitraryZVertical", reason="stopped", legacy=False):
+         frame="xArbitraryZVertical", reason="stopped", legacy=False, duration_ns=2 * replay.SECOND):
     metadata = {
         "schema": 1, "session_id": PRIVATE, "start_ns": str(BASE),
         "source": replay.IOS if ios else replay.ANDROID,
@@ -32,7 +32,7 @@ def make(streams, *, ios=False, direction="device_to_reference",
         metadata.update(attitude_frame=frame, attitude_direction=direction)
     end = {"reason": reason}
     if not legacy:
-        end["elapsed_ns"] = str(2 * replay.SECOND)
+        end["elapsed_ns"] = str(duration_ns)
     result = io.BytesIO()
     with ZipFile(result, "w", compression=ZIP_DEFLATED) as archive:
         archive.writestr("metadata.json", json.dumps(metadata))
