@@ -156,12 +156,18 @@ internal class WaveIndex private constructor(
 ) {
     val pageCount get() = offsets.size - 1
 
-    fun page(number: Int): Wave {
+    val emptyTailNs get() = (overview.end - pageCount * PAGE_NS).coerceAtLeast(0L)
+
+    fun bounds(number: Int): TimeSpan {
         require(number in 0 until pageCount)
+        val start = number * PAGE_NS
+        return TimeSpan(start, if (number == pageCount - 1) overview.end else start + PAGE_NS)
+    }
+
+    fun page(number: Int): Wave {
+        val (start, end) = bounds(number)
         checkRunning()
         require(file.lastModified() == modified && size(file, CSV_LIMIT) == offsets.last())
-        val start = number * PAGE_NS
-        val end = minOf(overview.end, start + PAGE_NS)
         val trace = WaveBuilder(start, end, width, overview.pauses)
         val row = SensorRow(parser.session, parser.sensor, parser.origin, parser.duration)
         readLines(file, offsets[number], offsets[number + 1]) { _, line ->
@@ -204,7 +210,12 @@ internal class WaveIndex private constructor(
                 }
             }
             require(parser.sequence.toLong() == expected && file.lastModified() == modified && file.length() == length)
-            return WaveIndex(trace.finish(), file, modified, offsets, parser, width)
+            // A short delay while closing at the time limit can leave a final, empty page.
+            // Keep the exact end, and never move a sample on or after the boundary.
+            val extra = duration - RecordingWindow.LIMIT_MS * 1_000_000L
+            val mergeTail = saved.reason == "time_limit" && extra in 1L..GAP_NS && offsets[pages - 1] == length
+            val positions = if (mergeTail) offsets.copyOf(pages) else offsets
+            return WaveIndex(trace.finish(), file, modified, positions, parser, width)
         }
     }
 }

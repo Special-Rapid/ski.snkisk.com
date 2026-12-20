@@ -96,6 +96,49 @@ class WaveTest {
         assertThrows(IllegalArgumentException::class.java) { index.page(1) }
     }
 
+    @Test fun emptyTailAfterAutomaticStopJoinsTheLastPageWithoutLosingTimeOrPauses() {
+        val limit = RecordingWindow.LIMIT_MS * ms
+        for (extra in listOf(1L, 5_680_808L, GAP_NS)) {
+            val s = session()
+            s.put(10)
+            s.put(7_190_000)
+            s.pause(start + limit - ms)
+            s.finish("time_limit", start + limit + extra, Instant.EPOCH.plusNanos(limit + extra))
+            val index = WaveIndex.open(SessionQuality.read(s.dir.toFile()), accel, 90)
+            assertEquals(720, index.pageCount)
+            assertEquals(extra, index.emptyTailNs)
+            val last = index.page(719)
+            assertEquals(limit - PAGE_NS, last.start)
+            assertEquals(limit + extra, last.end)
+            assertEquals(last.end, index.bounds(719).end)
+            assertEquals(1, last.samples)
+            assertEquals(ms + extra, last.pausedNs)
+            assertEquals(index.overview.samples, (0 until index.pageCount).sumOf { index.page(it).samples })
+            assertThrows(IllegalArgumentException::class.java) { index.page(720) }
+        }
+    }
+
+    @Test fun exactLimitBoundaryReadingsLongOverrunsAndManualStopsKeepTheirOriginalIntervals() {
+        val limit = RecordingWindow.LIMIT_MS * ms
+        for ((reason, extra) in listOf("time_limit" to 0L, "time_limit" to GAP_NS + 1L,
+            "time_limit" to ms, "stopped" to ms)) {
+            val s = session()
+            s.put(7_199_990)
+            s.put(7_200_000, sensor = gyro)
+            s.finish(reason, start + limit + extra, Instant.EPOCH.plusNanos(limit + extra))
+            val report = SessionQuality.read(s.dir.toFile())
+            val index = WaveIndex.open(report, gyro, 90)
+            assertEquals(if (extra == 0L) 720 else 721, index.pageCount)
+            assertEquals(0L, index.emptyTailNs)
+            assertEquals(1, index.page(index.pageCount - 1).samples)
+            val other = WaveIndex.open(report, accel, 90)
+            val merged = reason == "time_limit" && extra == ms
+            assertEquals(if (extra == 0L || merged) 720 else 721, other.pageCount)
+            assertEquals(if (merged) ms else 0L, other.emptyTailNs)
+            assertEquals(limit + extra, other.bounds(other.pageCount - 1).end)
+        }
+    }
+
     @Test fun emptyPagesIdentifyFullPartialAndAbsentPauses() {
         val s = session()
         s.put(10)
