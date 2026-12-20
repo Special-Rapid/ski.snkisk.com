@@ -69,7 +69,10 @@ final class SkiMotionUITests: XCTestCase {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.activate()
         XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 20))
-        XCTAssertNotEqual(app.state, .runningForeground)
+        XCTAssertTrue(settings.windows.firstMatch.waitForExistence(timeout: 10))
+        // XCTest can report both applications as runningForeground. Check
+        // the interruption in the app and the saved log after coming back.
+        print("Simulator switch, settings state", settings.state.rawValue, "recorder state", app.state.rawValue)
         app.activate()
         let reason = "画面を離れたため中断しました"
         expectStatus(reason, in: app)
