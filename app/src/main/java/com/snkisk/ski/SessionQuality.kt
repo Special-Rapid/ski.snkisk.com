@@ -62,16 +62,29 @@ internal data class SessionQuality(
                 require(file.length() in 1L..65536L)
                 JSONObject(file.readText())
             }.getOrNull()
-            val requested = json("metadata")?.nonnegative("requested_hz")
+            val metadata = json("metadata")
+            val requested = metadata?.nonnegative("requested_hz")
+            val selection = metadata?.optJSONArray("requested_streams")?.let { array ->
+                MotionSelection.decode(List(array.length()) { array.optString(it) })
+            }
             val hz = Rate.entries.firstOrNull { it.hz.toLong() == requested }?.hz
             val caps = json("sensor-capabilities")
             val quality = json("recording-quality")
             val end = json("end")
+            val states = setOf("active", "unsupported", "failed")
+            val keys = caps?.keys()?.asSequence()?.toSet().orEmpty()
+            val validRegistrations = keys.isNotEmpty() && keys.all { name ->
+                MotionSensors.entries.any { it.stream == name } && caps?.opt(name) in states
+            }
+            val selectionMatches = validRegistrations && (metadata?.has("requested_streams") != true ||
+                (selection != null && selection.sensors.map { it.stream }.toSet() == keys))
             val streams = MotionSensors.entries.map { sensor ->
-                StreamQuality.read(sensor, caps?.opt(sensor.stream) as? String, quality?.optJSONObject(sensor.stream))
+                val state = (caps?.opt(sensor.stream) as? String)?.takeIf { it in states }
+                    ?: "unselected".takeIf { selectionMatches && selection?.includes(sensor) == false }
+                StreamQuality.read(sensor, state, quality?.optJSONObject(sensor.stream))
             }
             val active = streams.filter { it.registration == "active" }
-            val consistent = session.sessionId != null && session.durationNs > 0 &&
+            val consistent = selectionMatches && session.sessionId != null && session.durationNs > 0 &&
                 session.reason in setOf("stopped", "time_limit", "interrupted", "notifications_disabled",
                     "overloaded", "error") &&
                 active.isNotEmpty() && active.all { it.count != null } && quality?.length() == active.size &&

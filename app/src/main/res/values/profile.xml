@@ -8,6 +8,12 @@
     <string name="profile_position">収納位置</string>
     <string name="profile_top_edge">端末の上端が向く方向</string>
     <string name="profile_attachment">固定状態</string>
+    <string name="sensors_heading">記録するセンサー</string>
+    <string name="sensors_hint">利用できるセンサーを1種類以上選んでください。選んでいないセンサーは記録しません。</string>
+    <string name="sensors_last">%1$sを外すには、利用できる別のセンサーを先に選んでください。</string>
+    <string name="sensors_selected">%1$d種類を選択</string>
+    <string name="sensors_absent">%1$s（非搭載）</string>
+    <string name="sensors_unavailable">選択したセンサーが使えません。記録条件を変更してください。</string>
     <string name="profile_confirm">決定</string>
     <string name="profile_cancel">キャンセル</string>
     <string-array name="positions">

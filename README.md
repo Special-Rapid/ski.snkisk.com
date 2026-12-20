@@ -13,7 +13,7 @@ Use JDK 17, Android SDK 35 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK 
 ./gradlew installDebug
 ```
 
-On Android 8 or later, open Ski Motion while stationary. Use 記録条件を変更 to request 25, 50 (default) or 100 Hz and optionally describe how you carry the phone. Choose a recording mode, tap 記録を開始 and compare the measured rates with the request. They can vary by sensor and device.
+On Android 8 or later, open Ski Motion while stationary. Use 記録条件を変更 to request 25, 50 (default) or 100 Hz and optionally describe how you carry the phone. All eight motion channels are selected by default. Scroll to 記録するセンサー and keep at least one available sensor checked. Choose a recording mode, tap 記録を開始 and compare the measured rates with the request. They can vary by sensor and device.
 
 - With 画面を消しても記録 enabled, allow notifications. End recording from the notification or app. Dismissing the notification on Android 14 or later also ends recording. The exercise service uses a partial wake lock, which increases battery use.
 - With notifications off, start in screen-only mode. Leaving the screen interrupts the session.

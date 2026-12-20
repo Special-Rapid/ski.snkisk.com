@@ -61,6 +61,25 @@ def session(times=(0, 100, 200, 300, 400, 500), *, events=((0, "screen_on"), (10
 
 
 class QualityTests(unittest.TestCase):
+    def test_selection_is_distinct_from_an_unavailable_stream_or_legacy_unknown(self):
+        legacy = quality.inspect(session())
+        self.assertIsNone(legacy["unselected"])
+        update = lambda _, files: files["metadata.json"].update(requested_streams=[NAME, "pressure"])
+        subset = quality.inspect(session(change=update))
+        self.assertEqual(set(subset["unselected"]), set(quality.SENSORS) - {NAME, "pressure"})
+        self.assertEqual(subset["inactive"], {"pressure": "unsupported"})
+        self.assertEqual(subset["issues"], [])
+
+    def test_disagreement_does_not_infer_exclusions_or_coverage(self):
+        for selection in (None, [], [NAME], [NAME, NAME], ["private", NAME], [NAME, {}]):
+            def update(_, files):
+                files["metadata.json"]["requested_streams"] = selection
+            report = quality.inspect(session(change=update))
+            self.assertIsNone(report["unselected"])
+            self.assertEqual(report["screen_off_status"], "unknown")
+            self.assertIn("selection_mismatch", report["issues"])
+            self.assertNotIn("private", json.dumps(report))
+
     def test_screen_state_loss_splits_coverage_even_if_still_off_after_recovery(self):
         events = ((0, "screen_off"), (200, "screen_unknown"), (400, "screen_off"))
         data = quality.inspect(session(events=events), 0.3)

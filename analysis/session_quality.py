@@ -234,6 +234,14 @@ def inspect(source, minimum_seconds=None):
         capabilities = read_json(archive, "sensor-capabilities.json")
         require(set(capabilities).issubset(SENSORS))
         require(all(state in ("active", "failed", "unsupported") for state in capabilities.values()))
+        unselected = None
+        if "requested_streams" in metadata:
+            selection = metadata["requested_streams"]
+            if (isinstance(selection, list) and selection and len(selection) == len(capabilities)
+                    and all(isinstance(n, str) for n in selection) and set(selection) == set(capabilities)):
+                unselected = [name for name in SENSORS if name not in capabilities]
+            else:
+                issues.add("selection_mismatch")
         end = read_json(archive, "end.json") if "end.json" in names else {"reason": "unclean"}
         require(end["reason"] in END_REASONS)
         if end["reason"] not in CLEAN_ENDS:
@@ -284,6 +292,7 @@ def inspect(source, minimum_seconds=None):
         "screen_off_status": status, "longest_screen_off_ns": longest,
         "gap_limit_ns": GAP, "streams": streams,
         "inactive": {name: s for name, s in capabilities.items() if s != "active"},
+        "unselected": unselected,
         "issues": sorted(issues),
     }
 
@@ -310,6 +319,8 @@ def display(report):
             print(f"  Off {i}: {r['duration_ns'] / SECOND:.3f} s, {r['count']} samples, "
                   f"max gap incl. edges {ms(r['max_gap_including_edges_ns'])} ms, "
                   f"within limit: {r['within_gap_limit']}")
+    if report["unselected"]:
+        print("Unselected:", ", ".join(report["unselected"]))
     for name, state in report["inactive"].items():
         print(name, state)
     print("Issues:", ", ".join(report["issues"]) or "none detected")

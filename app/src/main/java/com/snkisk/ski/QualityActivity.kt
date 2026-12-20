@@ -119,6 +119,7 @@ class QualityActivity : Activity() {
             page.addView(View(this).apply { setBackgroundColor(0xffc8dadd.toInt()) },
                 LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(14) })
             val state = when (row.registration) {
+                "unselected" -> "未選択"
                 "unsupported" -> "非搭載"
                 "failed" -> "登録失敗"
                 "active" -> when (row.count) {
