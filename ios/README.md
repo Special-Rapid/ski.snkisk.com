@@ -9,6 +9,8 @@ Open the project with Xcode 16 or later, choose the shared SkiMotion scheme and 
 - History reads the small metadata and end files. Missing or invalid markers are unconfirmed. A finalized partial session retains its interruption or error reason. Only sessions with frames and a valid end summary can request a ZIP. Channel validation occurs during export.
 - Confirm export to open the system share sheet. Dismissing the sheet removes the temporary copy. Leaving while preparation is pending cancels it. The source stays in the app. Removing the app deletes local history.
 
+The phone target uses the [AppIcon catalog](Phone/Assets.xcassets/AppIcon.appiconset) in both build configurations. Follow the [shared mobile icon instructions](../app/artwork/README.md) to regenerate it. Simulator CI checks the compiled catalog and primary icon name in the built application.
+
 The initial development target has no previous release in this repository. The [version number](https://developer.apple.com/help/glossary/version-number/) is 0.1.0 for the first experimental recording contract. The separate [build number](https://developer.apple.com/documentation/BundleResources/Information-Property-List/CFBundleVersion) is 1. CI checks both in the built simulator app. The identifier, signing, store records and any previously uploaded build numbers must be confirmed before distribution.
 
 ## Foreground capture

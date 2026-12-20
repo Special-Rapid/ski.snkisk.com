@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="1024" height="1024">
+  <title>Ski Motion — a carved track, twin peaks and the recording dot</title>
+  <rect width="108" height="108" fill="#072E46"/>
+  <path fill="#37D4C1" d="M55 70 L64 43 Q66 39.5 68 43 L81.5 67 Q83 70 79.5 70 Z"/>
+  <path fill="#F8FDFF" d="M27 67 L45.4 32 Q47.5 28 49.6 32 L68.5 67 Q70 70 66.5 70 L54 70 C48 65 42 65 43 60 C44 55 57 53 55 47.5 C54 45 50 43 45 42 C55 46 52 49 46 52 C38 56 32 60 40 70 L29 70 Q25.5 70 27 67 Z"/>
+  <path fill="#FF7956" d="M59 32 A5 5 0 1 1 69 32 A5 5 0 1 1 59 32 Z"/>
+</svg>

@@ -12,6 +12,7 @@
 		1015B8AB4C6B9B127D9B9DCB /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8415D1B355CCC885F3353DB8 /* Foundation.framework */; };
 		1CFF0034EDAA6DB7EDEF03F0 /* SkiMotionArchive in Frameworks */ = {isa = PBXBuildFile; productRef = 446E8FDFD4B1F40AC535A311 /* SkiMotionArchive */; };
 		230885FDBB07413B9524DBC1 /* CoreMotionSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6F321BB9F905218100C7BB1 /* CoreMotionSource.swift */; };
+		513F9940352EA09EB84D5057 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 52D02FB911E3B3D35C4A35F9 /* Assets.xcassets */; };
 		4F49DC7583F5C91510102EA8 /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = D83B673DFE932DC240D16B4C /* ThirdPartyNotices.txt */; };
 		528515A64352E2474560361D /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F651F42BC1725ED1117D0E96 /* HistoryView.swift */; };
 		5F98B3F47F6F8C7F517C463A /* SkiMotionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4919C71B452712A6A9D5924 /* SkiMotionApp.swift */; };
@@ -44,6 +45,7 @@
 		95AAA38983C50C6D3713F53A /* SessionStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
 		97926AC306CF7035BA6E5D4A /* SkiMotion.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SkiMotion.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D81A68B1268579D9634AEBC4 /* MotionCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MotionCapture.swift; sourceTree = "<group>"; };
+		52D02FB911E3B3D35C4A35F9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D83B673DFE932DC240D16B4C /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
 		E4919C71B452712A6A9D5924 /* SkiMotionApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SkiMotionApp.swift; sourceTree = "<group>"; };
 		E69FEE81C5397410B6C5D04D /* SessionWriter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionWriter.swift; sourceTree = "<group>"; };
@@ -116,6 +118,7 @@
 				1D33BBBE5AEC25A5E5C5FB4F /* Recording */,
 				C93853AA78FA2916B8958C60 /* UITests */,
 				73DFBE25C0852C1087D1F6BD /* PrivacyInfo.xcprivacy */,
+				52D02FB911E3B3D35C4A35F9 /* Assets.xcassets */,
 				D83B673DFE932DC240D16B4C /* ThirdPartyNotices.txt */,
 			);
 			sourceTree = "<group>";
@@ -226,6 +229,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				EA3EAD8AF42915AFBF503D1A /* PrivacyInfo.xcprivacy in Resources */,
+				513F9940352EA09EB84D5057 /* Assets.xcassets in Resources */,
 				4F49DC7583F5C91510102EA8 /* ThirdPartyNotices.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -432,7 +436,7 @@
 		855EECF53FFD187EB9483251 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -460,7 +464,7 @@
 		E9520DE5F739ACA8DFB15352 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
