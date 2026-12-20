@@ -6,11 +6,12 @@ import json
 import math
 import sys
 import time
-from uuid import UUID
 from zipfile import BadZipFile, ZipFile
 import zlib
 
 import android_motion
+import iphone_channel
+import motion_zip
 from private_args import PrivateParser
 from session_quality import (CLEAN_ENDS, COLUMNS, GAP, SECOND, checked_members,
                              Pauses, number, read_csv, read_json, require, timeline)
@@ -80,6 +81,10 @@ class Sample:
     segment: int = 0
     interval_ns: int = None
 
+    @property
+    def native_warning(self):
+        return False
+
 
 @dataclass(frozen=True)
 class UncalibratedSample(Sample):
@@ -95,9 +100,13 @@ class GeomagneticSample(Sample):
 class NativeMotionSample(Sample):
     status: str = ""
 
+    @property
+    def native_warning(self):
+        return self.status != "ok"
+
 
 def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(), *,
-                  keep_reference=False, diagnose_ios=False):
+                  keep_reference=False, diagnose_ios=False, checkpoint=None):
     start = number(metadata["start_ns"])
     require(start >= 0)
     previous, sequence, origin, last_rotation = None, 0, None, None
@@ -105,11 +114,13 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
     projected = metadata["schema"] == 4
     columns = RELATIVE_COLUMNS if relative else COLUMNS
     if projected:
-        android_motion.check_deflate(archive, archive.getinfo(name + ".csv"))
+        motion_zip.check_deflate(archive, archive.getinfo(name + ".csv"), checkpoint=checkpoint)
         columns = android_motion.COLUMNS
         frames = read_json(archive, "end.json")["stream_counts"][name]
         failed = {i for i, _, event in pauses.settings if event == "resume_failed_" + name}
-    for row in read_csv(archive, name + ".csv", columns, exact=projected):
+    rows = (iphone_channel.independent_rows(archive, name, checkpoint=checkpoint) if metadata["schema"] == 5 else
+            read_csv(archive, name + ".csv", columns, exact=projected))
+    for row in rows:
         require(row["session_id"] == metadata["session_id"] and row["stream_id"] == name)
         sample = number(row["sequence"])
         t = number(row["session_elapsed_ns"])
@@ -185,9 +196,11 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
         interval = (pauses.span(None, 0, t, segment) if previous is None else
                     pauses.span(previous.measured_ns, previous.segment, t, segment))
         gap = interval is not None and interval > GAP
-        if diagnose_ios:
+        if diagnose_ios or metadata["schema"] == 5:
             require(relative and metadata["source"] == IOS)
             kind, extra = NativeMotionSample, (row["status"],)
+            if metadata["schema"] == 5:
+                gap = gap or "gap" in row["status"].split("|")
         previous = kind(name, t, receipt, sample, values, unit, sample - sequence - 1,
                         gap, segment, interval, *extra)
         sequence = sample
@@ -195,9 +208,9 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
     require(previous is not None and (frames is None or sequence == frames))
 
 
-def replay(source, streams=None, order="measured"):
+def replay(source, streams=None, order="measured", *, checkpoint=None):
     """Keep one pending sample per stream, preserving session-relative time."""
-    yield from _replay(source, streams, order, keep_reference=False)
+    yield from _replay(source, streams, order, keep_reference=False, checkpoint=checkpoint)
 
 
 def attitude_samples(source, stream):
@@ -206,20 +219,8 @@ def attitude_samples(source, stream):
     yield from _replay(source, [stream], "measured", keep_reference=True)
 
 
-def check_acceleration(metadata, end, frames):
-    """Require a separate, complete single-channel export, never a partial main ZIP."""
-    require(set(metadata) == {"schema", "clock", "start_ns", "session_id", "source",
-                              "stream", "unit", "requested_hz"})
-    require(metadata["stream"] == "accelerometer" and metadata["unit"] == "g")
-    require(type(metadata["requested_hz"]) is int and metadata["requested_hz"] in (25, 50, 100))
-    identifier = UUID(metadata["session_id"])
-    require(str(identifier) == metadata["session_id"] and identifier.version == 4)
-    require(set(end) == {"reason", "elapsed_ns", "frames", "samples", "stream_status",
-                         "excluded_before_start", "timing_warnings"})
-    require(end["stream_status"] == "finished")
-    excluded, warnings = end["excluded_before_start"], end["timing_warnings"]
-    require(type(excluded) is int and type(warnings) is int)
-    require(0 <= excluded <= warnings <= frames + excluded <= 2_000_000)
+def supported_streams(metadata):
+    return set(iphone_channel.UNITS) if metadata["schema"] == 5 else SUPPORTED[metadata["source"]]
 
 
 def checked_session(archive, *, allow_interrupted_ios=False):
@@ -227,12 +228,12 @@ def checked_session(archive, *, allow_interrupted_ios=False):
     members = checked_members(archive)
     metadata = read_json(archive, "metadata.json")
     schema = metadata["schema"]
-    require(type(schema) is int and schema in (1, 2, 3, 4))
+    require(type(schema) is int and schema in (1, 2, 3, 4, 5))
     platform = metadata["source"]
     require(platform in SUPPORTED and isinstance(metadata["session_id"], str) and metadata["session_id"])
     if schema == 4:
         require(platform == ANDROID and metadata["clock"] == ELAPSED)
-    elif schema in (2, 3):
+    elif schema in (2, 3, 5):
         require(platform == IOS and metadata["clock"] == ELAPSED and metadata["start_ns"] == "0")
     else:
         require(metadata["clock"] == ("elapsedRealtimeNanos" if platform == ANDROID else "systemUptime"))
@@ -244,18 +245,17 @@ def checked_session(archive, *, allow_interrupted_ios=False):
     duration = number(end["elapsed_ns"]) if "elapsed_ns" in end else None
     require(duration is None or duration > 0)
     capabilities = read_json(archive, "sensor-capabilities.json")
-    active = {k for k, v in capabilities.items() if v == "active"} & SUPPORTED[platform]
+    active = {k for k, v in capabilities.items() if v == "active"} & supported_streams(metadata)
     frames = None
     if schema == 4:
         android_motion.validate(archive, metadata, end, capabilities, active, duration)
-    elif schema in (2, 3):
+    elif schema in (2, 3, 5):
         frames = end["frames"]
         require(duration is not None and type(frames) is int and frames > 0)
         if schema == 2:
             require(active == {"gravity", "linear-acceleration", "attitude", "rotation-rate"})
         else:
-            require(active == {"accelerometer"})
-            check_acceleration(metadata, end, frames)
+            iphone_channel.validate(archive, metadata, end, active)
         require(type(end["samples"]) is int and end["samples"] == len(active) * frames)
         require(set(capabilities) == active)
         require(set(members) == {name + ".csv" for name in active} |
@@ -274,13 +274,14 @@ def checked_frames(sources, frames):
     require(all(next(source, None) is None for source in sources))
 
 
-def _replay(source, streams, order, *, keep_reference):
+def _replay(source, streams, order, *, keep_reference, checkpoint=None):
     require(order in ("measured", "received"))
     with ZipFile(source) as archive:
         metadata, end, duration, active, frames = checked_session(archive)
         platform = metadata["source"]
         # Preserve existing output for a default replay, including eight-channel Android logs.
-        selected = set(streams) if streams is not None else active - EXTRA
+        defaults = active if metadata["schema"] == 5 else active - EXTRA
+        selected = set(streams) if streams is not None else defaults
         require(selected and selected <= active)
         pauses = Pauses()
         if platform == ANDROID:
@@ -288,7 +289,8 @@ def _replay(source, streams, order, *, keep_reference):
             _, pauses = timeline(archive, end, issues)
             if issues & {"invalid_pause_transitions", "pause_summary_mismatch", "invalid_event_order"}:
                 raise TimelineError("Invalid recording timeline.")
-        sources = [decode_stream(archive, metadata, name, duration, frames, pauses, keep_reference=keep_reference)
+        sources = [decode_stream(archive, metadata, name, duration, frames, pauses, keep_reference=keep_reference,
+                                 checkpoint=checkpoint)
                    for name in sorted(selected)]
         if frames is not None:
             for frame in checked_frames(sources, frames):
@@ -329,7 +331,7 @@ def compare(first, second, left_name, right_name):
     bias_matches = 0
     timing_warning = False
     while a or b:
-        if any(s and (s.gap or s.missing or s.received_ns < s.measured_ns) for s in (a, b)):
+        if any(s and (s.native_warning or s.gap or s.missing or s.received_ns < s.measured_ns) for s in (a, b)):
             timing_warning = True
         if not b or (a and a.measured_ns < b.measured_ns):
             missing_right += 1
@@ -371,6 +373,8 @@ def summarize(events, write=None):
         item["segment"] = sample.segment
         item["missing_sequences"] += sample.missing
         item["gaps"] += int(sample.gap)
+        if sample.native_warning:
+            item["native_warning_rows"] = item.get("native_warning_rows", 0) + 1
         item["early_receipts"] += int(sample.received_ns < sample.measured_ns)
         if sample.stream in UNCALIBRATED:
             item["bias_samples"] = item.get("bias_samples", 0) + int(sample.bias is not None)
@@ -408,7 +412,7 @@ def main():
                 def writer(line):
                     print(line, flush=bool(args.speed))
             report = summarize(paced(events, args.order, args.speed), writer)
-            incomplete = any(s["missing_sequences"] or s["gaps"] or s["early_receipts"]
+            incomplete = any(s["missing_sequences"] or s["gaps"] or s["early_receipts"] or s.get("native_warning_rows")
                              or s.get("bias_samples", s["count"]) != s["count"] for s in report.values())
         print(json.dumps(report, sort_keys=True, allow_nan=False), file=sys.stderr if args.samples else sys.stdout)
         return 1 if incomplete else 0

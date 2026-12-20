@@ -146,6 +146,21 @@ python3 -B analysis/waveform.py acceleration.zip --output local-acceleration
 
 The waveform defaults to this one stream for schema 3. Replay applies the coordinate convention below. You can also use `--stream accelerometer` with the [short comparison tool](#compare-a-short-android-and-iphone-recording) to compare against Android's accelerometer. Confirm the mounting and sign convention with a controlled physical motion before interpreting any differences.
 
+### Independent iPhone gyroscope or magnetic field
+
+Schema 5 is a PC reader contract tested with synthetic data. It contains one independent channel. Like schema 3, the ZIP has a fresh lowercase UUIDv4, a relative start of `"0"`, a requested rate of 25, 50 or 100 Hz, three JSON files and one CSV containing the seven relative columns. The stream, file name, capability and native unit must agree. ZIP members use the fixed date 2000-01-01 12:00 and carry no comments or extra fields. A new identifier cannot prove where a file came from or that its sender removed every identifier. Treat the entire file as private.
+
+- `gyroscope` uses the [gyroscope's angular velocity](https://developer.apple.com/documentation/coremotion/getting-raw-gyroscope-events) in rad/s. Keep it separate from the processed `rotation-rate` in schema 2.
+- `magnetometer` uses the [raw magnetic field](https://developer.apple.com/documentation/coremotion/cmmagnetometerdata/magneticfield) in [microteslas](https://developer.apple.com/documentation/coremotion/cmmagneticfield), encoded as `uT`. It can reflect nearby objects and the device itself. Keep these files and derived plots on trusted storage.
+
+The end marker must have a clean reason, a finished channel, a duration within three hours, and matching positive frame and row totals. Up to two million source samples include those excluded before the start. Timing warnings count each flagged source row once, including each exclusion. A flag may refer to an excluded predecessor. Replay and waveforms report retained rows with native flags as `native_warning_rows` when present. A flagged row inside the comparison window raises `iphone_timing`, even if its exported neighbors look regular. The CSV must fit within 512 MiB before expansion. Verify the transfer before replay. Both replay and plotting select this single channel by default.
+
+```sh
+python3 -B analysis/verify_backup.py gyroscope.zip
+python3 -B analysis/replay.py gyroscope.zip
+python3 -B analysis/waveform.py magnetic.zip --output private-magnetic-plot
+```
+
 ### Coordinate contract
 
 Schema 1 uses the original CSV columns. Relative iPhone exports omit device uptime and absolute times. Native values stay in the source ZIP. Axes follow the physical device, with positive Z out of the screen. No body alignment, slope transformation or compass alignment is assumed.
@@ -154,12 +169,13 @@ Schema 1 uses the original CSV columns. Relative iPhone exports omit device upti
 | --- | --- | --- | --- |
 | accelerometer, gravity, linear-acceleration | m/s² | g | m/s² with positive Z for face-up stationary gravity. Multiply fixture values by −9.80665 |
 | gyroscope | rad/s | rad/s | Raw gyro in rad/s |
+| magnetometer | µT | µT | Magnetic field in µT, sensor calibration may differ |
 | rotation-rate | unavailable | rad/s | Processed rate, kept separate |
 | rotation-vector, game-rotation-vector, attitude | Native rotation vector, optional scalar and heading accuracy | Explicitly directed xyzw attitude | Relative xyzw rotation from the first sample of this stream |
 
 The iOS device capture layer sets `attitude_direction` to `unknown` pending physical validation. Asking for attitude in this case stops replay. To inspect the three other processed channels, pass `--stream gravity --stream rotation-rate --stream linear-acceleration`. An explicitly directed synthetic fixture can replay all four.
 
-For relative attitude, express each normalized rotation as device to reference and compute `inverse(q_initial) × q_current`. Pick the equivalent sign nearest to the previous result. Keep Android magnetic and relative streams separate. The replay command skips pressure and magnetic field streams by default.
+For relative attitude, express each normalized rotation as device to reference and compute `inverse(q_initial) × q_current`. Pick the equivalent sign nearest to the previous result. Keep Android magnetic and relative streams separate. Android replay skips pressure and magnetic field streams by default.
 
 The **synthetic iOS contract** uses source `iOS Core Motion`, clock `systemUptime` and native timestamps converted to integer ns. Attitude requires `attitude_frame=xArbitraryZVertical` and `attitude_direction=device_to_reference` or `reference_to_device`. Synthetic checks cover the declared conversion conventions. Confirm direction, acceleration signs and timing on actual devices before relying on cross-platform results.
 
@@ -177,7 +193,7 @@ python3 -B analysis/compare_motion.py android.zip iphone.zip \
 
 The anchors set a constant offset. Times accept up to nine decimal places. Pick a nonempty window of at most 60 seconds including both endpoints and an integer tolerance from 0 to 20 ms. Both sessions must have a verified end time for the window, a normal stop or time limit and a complete selected channel. The Android window must avoid pauses. Check the Android ZIP and the [relative iPhone export](#relative-ios-exports) first. This tool validates the selected files through their last row. It does not check unselected streams.
 
-- Use `gyroscope` to compare Android's gyro with the iPhone's processed rotation rate in rad/s. Use `gravity` or `linear-acceleration` for the respective channels in m/s² under the [coordinate contract](#coordinate-contract). It never reads attitude. Device filters, placement and distance to the rotation axis can affect the results.
+- Use `gyroscope` to compare Android's gyro with the iPhone's processed rotation rate in rad/s. To compare independent gyroscopes, use `--stream gyroscope --iphone-stream gyroscope` with a schema 5 ZIP. For `--stream magnetometer`, use a full Android recording containing that stream and an iPhone magnetic ZIP. Both measurements use µT. The calibration and local magnetic fields at the two devices can differ. Use `gravity` or `linear-acceleration` for the respective channels in m/s² under the [coordinate contract](#coordinate-contract). It never reads attitude. Device filters, placement and distance to the rotation axis can affect the results.
 - It matches measured times within tolerance in order, without reuse. First it maximizes the count, then minimizes total absolute time difference. There is no interpolation, automatic alignment, axis adjustment or clock drift correction. The absolute time differences are for matched pairs after subtracting the anchors. The 95th percentile uses the nearest rank.
 - Per axis, the mean is signed Android minus iPhone and RMSE is the root mean square of the same differences. Both are null as a group with fewer than two pairs. Check unmatched fractions, time offsets and timing warnings first. Different rates can leave many unmatched measurements. Missing sequence counts refer to the number skipped immediately before each included row. The longest interval includes both window edges. Small differences do not establish measurement accuracy.
 - Exit 0 means at least two matches, no unmatched rows and no timing warnings. Exit 1 asks for review, including intervals over 250 ms, skipped sequences, early receipts or insufficient matches. Exit 2 means invalid or unsupported input, a paused window or an exceeded limit. Each ZIP may contain up to 64 entries with a 64 KiB directory in 2 GiB. Scan up to 2 million rows and 512 MiB for each selected stream, keeping up to 20,000 per window with 250,000 candidate pairs, three hours of recording and 120 seconds of processing. Keep these aggregate results private.
