@@ -29,6 +29,12 @@ Schema 1 remains readable with or without the additional status and quality file
 - `recording-quality.json` summarizes counts, mean rate from first to last sample, timing anomalies, gaps, maximum signed receipt delay and early receipts per active stream. A measurement gap over 250 ms is a diagnostic hint. The mean rate is null when timestamps repeat, go backwards or there are fewer than two samples.
 - `end.json` records the terminal reason, elapsed time, UTC end, clock shift count and sample total. Reasons include stopped, interrupted, time_limit, notifications_disabled, overloaded and error. A missing end marker means an unclean exit. Export labels it unclean. Treat the final CSV row as potentially incomplete. The writer flushes every second while scheduled. A flush does not guarantee persistence across power loss.
 
+## Session quality
+
+Choose 記録品質を見る in history. The details screen reads only the selected session’s summary files on the history queue. It checks active sensor counts against the end marker, preserves the stop reason and indicates an unconfirmed total for missing or inconsistent summaries. It does not scan the CSV payload. Use the [offline checker](../analysis/README.md) to verify the actual rows.
+
+New summaries add `reversals` and `duplicates` for consecutive measurement timestamps and `max_early_ns` for the largest amount by which receipt preceded measurement. The original signed maximum delay stays in the file. When every receipt is early, the screen shows no applicable nonnegative delay. Any early receipt puts timing assessment on hold. The app never corrects the original clock values. Missing fields in older summaries stay unknown. Unsupported sensors, registration failures and active sensors without samples have distinct states.
+
 ## Post-session labels
 
 History uses the recorded start time, with a file timestamp for recovery. A session with positive duration and samples is editable after a manual stop or the two-hour limit. Incomplete and interrupted sessions remain exportable. The editor accepts overlapping half-open intervals in elapsed seconds. An empty end field preserves the exact recording end. The categories describe self-reported activity, including handling the phone. They do not establish individual turns, technique or performance.
@@ -46,3 +52,4 @@ Run the root verification command. Regenerate the monochrome notification vector
 3. Deny notification permission and explicitly start in screen-only mode. Verify interruption on leaving the screen. Force-stop a test run, relaunch and export the unfinished session.
 4. On a physical phone repeat for 30–60 minutes offline. Compare screen transitions, per-stream coverage, time anchors and battery use, including in power-saving mode. Keep logs and device details out of public issues and CI. Emulator results cannot establish real-device continuity, thermal behavior or on-slope readiness.
 5. In history, label a finished recording, rotate the screen mid-edit, change a span and delete it. Confirm a blank end matches the exact recording length. Export again and compare all original ZIP members byte for byte. Verify the current labels and complete edit history. Try an out-of-range span and check that an interrupted recording still offers export only.
+6. Open quality details for both a new and a legacy session. Compare counts, intervals and both receipt extremes to the ZIP, then rotate the display and try larger text. Check that missing reversal counts remain unknown in older logs.

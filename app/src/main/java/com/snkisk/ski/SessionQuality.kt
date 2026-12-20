@@ -1,0 +1,85 @@
+package com.snkisk.ski
+
+import org.json.JSONObject
+import java.io.File
+
+/** Statistics published at close. Missing fields in older logs stay unknown. */
+internal data class StreamQuality(
+    val sensor: MotionSensors,
+    val registration: String?,
+    val count: Long?,
+    val measuredHz: Double?,
+    val anomalies: Long?,
+    val gaps: Long?,
+    val reversals: Long?,
+    val duplicates: Long?,
+    val maxIntervalNs: Long?,
+    val maxDelayNs: Long?,
+    val earlyReceipts: Long?,
+    val maxEarlyNs: Long?
+) {
+    val needsReview: Boolean get() = registration == "failed" ||
+        (registration == "active" && (count == null || count < 2 || measuredHz == null ||
+            anomalies != 0L || gaps != 0L || earlyReceipts != 0L ||
+            (reversals ?: 0) > 0 || (duplicates ?: 0) > 0))
+
+    companion object {
+        fun read(sensor: MotionSensors, registration: String?, summary: JSONObject?): StreamQuality {
+            val row = summary?.takeIf { registration == "active" }
+            val count = row?.nonnegative("count")?.takeIf { it <= Int.MAX_VALUE }
+            fun events(key: String) = row?.nonnegative(key)?.takeIf { count != null && it <= count }
+            val early = events("early_receipts")
+            val reversals = events("reversals")
+            val duplicates = events("duplicates")
+            val multiple = count != null && count >= 2
+            val hz = (row?.opt("measured_hz") as? Number)?.toDouble()?.takeIf {
+                multiple && it.isFinite() && it > 0 && (reversals ?: 0) == 0L && (duplicates ?: 0) == 0L
+            }
+            return StreamQuality(sensor, registration, count, hz, events("anomalies"), events("gaps"),
+                reversals, duplicates, row?.nonnegative("max_interval_ns")?.takeIf { multiple },
+                row?.nonnegative("max_delay_ns")?.takeIf { count != null && count > 0 && early != count },
+                early, row?.nonnegative("max_early_ns")?.takeIf { (early ?: 0) > 0 && it > 0 })
+        }
+    }
+}
+
+internal data class SessionQuality(
+    val session: SavedSession,
+    val requestedHz: Int?,
+    val streams: List<StreamQuality>,
+    val consistent: Boolean,
+    val clockShifts: Long?,
+    val clockMismatch: Boolean?
+) {
+    val hasEarlyReceipts get() = streams.any { (it.earlyReceipts ?: 0) > 0 }
+    val needsClockReview get() = hasEarlyReceipts || clockMismatch == true || (clockShifts ?: 0) > 0
+
+    companion object {
+        fun read(dir: File): SessionQuality {
+            val session = SavedSession.read(dir)
+            fun json(name: String) = runCatching {
+                val file = File(dir, "$name.json")
+                require(file.length() in 1L..65536L)
+                JSONObject(file.readText())
+            }.getOrNull()
+            val requested = json("metadata")?.nonnegative("requested_hz")
+            val hz = Rate.entries.firstOrNull { it.hz.toLong() == requested }?.hz
+            val caps = json("sensor-capabilities")
+            val quality = json("recording-quality")
+            val end = json("end")
+            val streams = MotionSensors.entries.map { sensor ->
+                StreamQuality.read(sensor, caps?.opt(sensor.stream) as? String, quality?.optJSONObject(sensor.stream))
+            }
+            val active = streams.filter { it.registration == "active" }
+            val consistent = session.sessionId != null && session.durationNs > 0 &&
+                session.reason in setOf("stopped", "time_limit", "interrupted", "notifications_disabled",
+                    "overloaded", "error") &&
+                active.isNotEmpty() && active.all { it.count != null } && quality?.length() == active.size &&
+                end?.nonnegative("samples") == active.sumOf { it.count!! }
+            return SessionQuality(session, hz, streams, consistent,
+                end?.nonnegative("clock_shifts"), end?.opt("sensor_clock_mismatch") as? Boolean)
+        }
+    }
+}
+
+private fun JSONObject.nonnegative(key: String) = opt(key)?.toString()?.toLongOrNull()?.takeIf { it >= 0 }

@@ -1,0 +1,154 @@
+package com.snkisk.ski
+
+import android.app.Activity
+import android.graphics.Typeface
+import android.os.Bundle
+import android.text.format.DateFormat
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.io.File
+import java.util.Locale
+import java.util.function.Consumer
+import kotlin.math.roundToInt
+
+class QualityActivity : Activity() {
+    private val teal = 0xff00665f.toInt()
+    private val ink = 0xff102e43.toInt()
+    private val red = 0xffa52c19.toInt()
+    private val leave = Consumer<RecordingState> { if (it.active) finish() }
+    private lateinit var page: LinearLayout
+
+    private fun dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
+
+    private fun label(copy: String, size: Float = 15f, color: Int = ink, title: Boolean = false) {
+        page.addView(TextView(this).apply {
+            text = copy
+            textSize = size
+            setTextColor(color)
+            if (title) typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(if (title) 12 else 4), 0, dp(4))
+        })
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(10), dp(22), dp(28))
+        }
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(0xfff1f7fa.toInt())
+            setOnApplyWindowInsetsListener { view, insets ->
+                view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                insets
+            }
+            addView(page)
+        }
+        setContentView(scroll)
+        label("記録品質を読み込んでいます")
+        val name = intent.getStringExtra("session")
+        SessionHistory.io.execute {
+            val report = runCatching {
+                require(name != null && name.startsWith("ski-session-") && File(name).name == name)
+                val dir = File(filesDir, name)
+                require(dir.isDirectory && dir.canonicalFile.parentFile == filesDir.canonicalFile)
+                SessionQuality.read(dir)
+            }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                page.removeAllViews()
+                page.addView(Button(this).apply {
+                    text = "履歴に戻る"
+                    setTextColor(teal)
+                    setBackgroundColor(0xffd9eeec.toInt())
+                    minHeight = dp(48)
+                    setOnClickListener { finish() }
+                }, LinearLayout.LayoutParams(-1, -2))
+                if (report == null) label("記録品質を読み込めません。", color = red)
+                else showReport(report)
+                scroll.post { scroll.scrollTo(0, state?.getInt("scroll") ?: 0) }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        RecordingService.control.observe(leave)
+    }
+
+    override fun onStop() {
+        RecordingService.control.remove(leave)
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        out.putInt("scroll", (page.parent as ScrollView).scrollY)
+        super.onSaveInstanceState(out)
+    }
+
+    private fun showReport(report: SessionQuality) {
+        val config = resources.configuration
+        val separator = if (config.fontScale > 1.25f || config.screenWidthDp < 340) "\n" else "　"
+        val saved = report.session
+        label("記録品質", 28f, title = true)
+        val stamp = DateFormat.format("MM/dd HH:mm:ss", saved.startMs)
+        val reason = if (saved.reason.isEmpty()) "未完了" else MainActivity.resultLabel(saved.reason)
+        label("$stamp　$reason")
+        val rate = report.requestedHz?.let { "$it Hz" } ?: "不明"
+        val total = if (report.consistent) "${saved.samples} 件" else "未確定"
+        label("設定 $rate${separator}合計 $total", 17f, teal)
+        if (!report.consistent) {
+            label("終了情報と各センサーの件数を照合できないため、集計は未確定です。", color = red)
+        }
+        if (report.needsClockReview) {
+            if (report.hasEarlyReceipts || report.clockMismatch == true) {
+                label("受信が測定時刻より早いデータがあります。時刻の整合性は判定保留です。", color = red)
+            }
+            if ((report.clockShifts ?: 0) > 0) {
+                label("端末の時計に1秒を超えるずれが ${report.clockShifts} 回ありました。", color = red)
+            }
+        }
+        label("測定間隔が250 msを超えた回数を表示します。実際に抜けた件数は分かりません。")
+        for (row in report.streams) {
+            page.addView(View(this).apply { setBackgroundColor(0xffc8dadd.toInt()) },
+                LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(14) })
+            val state = when (row.registration) {
+                "unsupported" -> "非搭載"
+                "failed" -> "登録失敗"
+                "active" -> when (row.count) {
+                    null -> "集計なし"
+                    0L -> "受信なし"
+                    else -> "${row.count} 件"
+                }
+                else -> "登録状態不明"
+            }
+            label("${row.sensor.label}　$state", 18f, if (row.needsReview) red else ink, true)
+            if (row.count == null || row.count == 0L) continue
+            val hz = row.measuredHz?.let { String.format(Locale.ROOT, "%.1f Hz", it) } ?: "算出不可"
+            label("実測 $hz${separator}最大間隔 ${milliseconds(row.maxIntervalNs)}")
+            label("250 ms超 ${times(row.gaps)}${separator}逆転 ${times(row.reversals)}${separator}重複 ${times(row.duplicates)}")
+            val delay = if (row.earlyReceipts == row.count) "該当なし" else milliseconds(row.maxDelayNs)
+            label("最大受信遅延 $delay${separator}受信先行 ${times(row.earlyReceipts)}")
+            if ((row.earlyReceipts ?: 0) > 0) {
+                label("最大先行時間 ${milliseconds(row.maxEarlyNs)}", color = red)
+            }
+            if ((row.anomalies ?: 0) > 0) {
+                label("記録時に注意を付けたデータ ${row.anomalies} 件", color = red)
+            }
+        }
+    }
+
+    private fun times(value: Long?) = value?.let { "$it 回" } ?: "不明"
+
+    private fun milliseconds(ns: Long?) = when {
+        ns == null -> "不明"
+        ns in 1L..9999L -> "0.01 ms未満"
+        else -> String.format(Locale.ROOT, "%.2f ms", ns / 1e6)
+    }
+}
