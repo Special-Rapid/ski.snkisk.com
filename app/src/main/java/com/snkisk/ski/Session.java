@@ -49,6 +49,8 @@ final class Session {
         dir = Files.createDirectory(root.resolve("ski-session-" + id));
         write("metadata.json", "{\"schema\":1,\"session_id\":\"" + id
                 + "\",\"source\":\"Android SensorEvent\",\"clock\":\"elapsedRealtimeNanos\","
+                + "\"app_version\":" + org.json.JSONObject.quote(BuildConfig.VERSION_NAME)
+                + ",\"app_build\":" + BuildConfig.VERSION_CODE + ","
                 + "\"start_ns\":\"" + start + "\",\"start_utc\":\"" + utc
                 + "\",\"screen_off_enabled\":" + screenOff + "," + profile.metadataFields() + "}");
         write("events.csv", "session_elapsed_ns,event\n");

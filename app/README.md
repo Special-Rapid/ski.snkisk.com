@@ -1,5 +1,11 @@
 # Android collection contract
 
+## Recording app version
+
+The [Android version fields](https://developer.android.com/studio/publish/versioning) are defined in [build.gradle](build.gradle). The initial experimental app uses `versionName` 0.1.0 and Android `versionCode` 1. Earlier development APKs had no declared version. The initial version identifies the existing recording contract with two optional metadata fields. The ZIP schema remains 1.
+
+Use a three-part semantic version for compatible fixes, additions and breaking changes. Increase the independent positive build code for each new distribution, checking prior uploads before assigning it. Rebuilding locally does not allocate a store build or synchronize the number with another platform. For test upgrades, keep the package and signing identity unchanged. Removing the app also removes its local recordings.
+
 ## Session lifetime
 
 A user starts a recording from the visible activity. One start owns one app-private directory. The main thread serializes requests, tags each with an opaque run ID and accepts the first matching stop. An old notification cannot stop a new run. The activity observes progress only while visible. Recording never auto-restarts after process death.
@@ -72,6 +78,7 @@ The writer checks free space on the volume containing the private recordings. Be
 
 Schema 1 remains readable with or without the additional status and quality files. Files are stored locally. The app uses the system document picker and only writes a ZIP to a writable content document. An export failure keeps the original. The user's chosen document provider may sync files off-device.
 
+- The optional `app_version` string and `app_build` integer in `metadata.json` identify the app at recording time. An export copies this file as recorded. Missing fields in older logs mean unknown.
 - `metadata.json` stores a random session ID, monotonic start in ns, UTC anchor, initial requested frequency and screen-off mode. New sessions add `profile` (economy, standard or high) and `placement` with `source: self_reported`. Its optional choices are `position` (chest, waist, thigh, backpack), `top_edge` (up, down, left, right) and `attachment` (fixed, loose). Unspecified values are `unknown`. A placement is a user report and does not change coordinates. Older sessions may omit these additions.
 - `requested_streams` in `metadata.json` stores the selected motion stream names. The registration result in `sensor-capabilities.json` marks each selected stream active, unsupported or failed. Only active streams produce sensor CSVs. An absent selection field in a legacy session leaves any missing registration unknown. Conflicting names put summary confirmation on hold.
 - Sensor CSVs retain measurement and receipt offsets from the same monotonic start. Treat ns as integers, including in JavaScript. Values use SensorEvent order in the device frame. Acceleration, linear acceleration and gravity use m/s², gyroscope rad/s, magnetic field µT and pressure hPa. Rotation vectors preserve native components and any supplied heading accuracy. Game rotation uses a relative reference. No body alignment is assumed.
