@@ -53,7 +53,17 @@ class SensorTrialDialog(private val owner: Activity, private val eligible: Boole
             .setPositiveButton(R.string.trial_start, null).create()
         private val action get() = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         private val status = label(17, true)
+        private val motionTitle = label(17, true).apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        private val motionDetails = label(14).apply { visibility = View.GONE }
         private val permissions = label(14)
+        private val instructions = label(14).apply { setText(R.string.trial_instructions) }
+        private val latest = label(14, true).apply {
+            setText(R.string.trial_latest)
+            visibility = View.GONE
+        }
         private val rows = linkedMapOf<MotionSensors, TextView>()
         private var trial: Trial? = null
 
@@ -66,15 +76,14 @@ class SensorTrialDialog(private val owner: Activity, private val eligible: Boole
         }
 
         fun open() {
-            label(14).setText(R.string.trial_instructions)
             status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             status.setTextColor(teal)
             status.text = owner.getString(R.string.trial_ready, profile.rate.hz, profile.selection.sensors.size)
-            label(14).setText(R.string.trial_limit)
             for (sensor in profile.selection.sensors) {
                 label(17, true).text = sensor.label
                 rows[sensor] = label(14)
             }
+            label(14).setText(R.string.trial_limit)
             label(14).setText(R.string.trial_accuracy)
             dialog.setOnDismissListener {
                 stop(null)
@@ -104,6 +113,10 @@ class SensorTrialDialog(private val owner: Activity, private val eligible: Boole
 
         private fun start() {
             val next = Trial()
+            motionTitle.visibility = View.GONE
+            motionDetails.visibility = View.GONE
+            latest.visibility = View.GONE
+            instructions.visibility = View.VISIBLE
             updatePermissions()
             scroll.scrollTo(0, 0)
             action.setText(R.string.trial_cancel)
@@ -125,7 +138,33 @@ class SensorTrialDialog(private val owner: Activity, private val eligible: Boole
             if (message == null || !dialog.isShowing) return
             action.setText(R.string.trial_retry)
             status.text = owner.getString(R.string.trial_result, owner.getString(message), profile.rate.hz)
+            showMotion(StillWindow.evaluate(completed.readings, message == R.string.trial_done))
+            instructions.visibility = View.GONE
+            latest.visibility = View.VISIBLE
             render(completed, true)
+        }
+
+        private fun showMotion(result: StillResult) {
+            val title = when (result.hint) {
+                MotionHint.QUIET -> R.string.trial_hint_quiet
+                MotionHint.CHANGE -> R.string.trial_hint_change
+                MotionHint.GRAVITY -> R.string.trial_hint_gravity
+                MotionHint.TIMING -> R.string.trial_hint_time
+                MotionHint.VALUES -> R.string.trial_hint_values
+                MotionHint.COVERAGE -> R.string.trial_hint_coverage
+                MotionHint.MISSING -> R.string.trial_hint_missing
+                MotionHint.SELECTION -> R.string.trial_hint_selection
+                MotionHint.STOPPED -> R.string.trial_hint_stopped
+            }
+            motionTitle.setText(title)
+            motionTitle.visibility = View.VISIBLE
+            if (result.accelerationRms != null) {
+                motionDetails.text = owner.getString(
+                    R.string.trial_hint_values_summary, result.accelerationRms, result.accelerationPeak,
+                    result.gravityDifference, result.rateRms, result.ratePeak
+                )
+                motionDetails.visibility = View.VISIBLE
+            }
         }
 
         private val refresh = object : Runnable {

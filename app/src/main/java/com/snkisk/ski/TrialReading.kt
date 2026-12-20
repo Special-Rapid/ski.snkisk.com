@@ -7,6 +7,10 @@ internal enum class TrialState { READY, LISTENING, UNAVAILABLE, DENIED, FAILED }
 
 /** One in-memory preview. No timestamps, hardware IDs or values leave this screen. */
 internal class TrialReading(val sensor: MotionSensors, val minimumUs: Int?) {
+    val window = when (sensor) {
+        MotionSensors.ACCELERATION, MotionSensors.GYROSCOPE -> StillWindow()
+        else -> null
+    }
     var state = TrialState.READY
     var count = 0
         private set
@@ -33,6 +37,7 @@ internal class TrialReading(val sensor: MotionSensors, val minimumUs: Int?) {
         if (count++ == 0) firstNs = measured
         lastNs = measured
         accuracy = status
+        window?.accept(measured - start, received - start, status, values)
         // SensorEvent and its buffer can be reused immediately after the callback.
         size = minOf(components.size, values.size)
         values.copyInto(components, endIndex = size)

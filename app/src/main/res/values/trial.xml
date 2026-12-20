@@ -1,7 +1,7 @@
 <resources>
     <string name="trial_entry">センサーを確認</string>
     <string name="trial_title">センサーの確認</string>
-    <string name="trial_instructions">安全な場所で端末を静止させてください。GPSは使いません。結果は保存されません。</string>
+    <string name="trial_instructions">安全な場所に端末を置き、5秒間触れずに待ってください。GPSは使わず、結果も保存しません。</string>
     <string name="trial_ready">設定 %1$d Hz　%2$d種類を選択</string>
     <string name="trial_limit">上限の目安は端末が示す最短間隔から計算しています。実際の頻度は変わります。</string>
     <string name="trial_accuracy">精度は端末からの報告です。校正の完了や滑走の安全性は判定できません。</string>
@@ -14,5 +14,16 @@
     <string name="trial_stopped">確認を中断しました</string>
     <string name="trial_unavailable">受信できるセンサーがありません</string>
     <string name="trial_done">確認終了</string>
-    <string name="trial_result">%1$s　設定 %2$d Hz\n最終受信値</string>
+    <string name="trial_result">%1$s　設定 %2$d Hz</string>
+    <string name="trial_hint_quiet">端末の動きは小さめです</string>
+    <string name="trial_hint_change">揺れや回転が見られます</string>
+    <string name="trial_hint_gravity">重力の目安と差があるため、動きは判定できません。</string>
+    <string name="trial_hint_time">測定時刻や受信の遅れを確認してください。動きは判定できません。</string>
+    <string name="trial_hint_values">測定値や精度に問題があり、動きは判定できません。</string>
+    <string name="trial_hint_coverage">測定件数や間隔が条件を満たさず、動きは判定できません。</string>
+    <string name="trial_hint_missing">動きの確認に必要な加速度か角速度が届きませんでした。</string>
+    <string name="trial_hint_selection">動きの確認には加速度と角速度の両方を選んでください。</string>
+    <string name="trial_hint_stopped">途中で終了したため、動きは判定していません。</string>
+    <string name="trial_hint_values_summary">最後の4秒の目安\n加速度のばらつき %1$.2f　最大 %2$.2f m/s²\n重力との差 %3$.2f m/s²\n角速度 %4$.3f　最大 %5$.3f rad/s</string>
+    <string name="trial_latest">センサー別の最終受信値</string>
 </resources>
