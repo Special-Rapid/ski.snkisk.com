@@ -129,3 +129,49 @@ The default channels are active gravity, linear acceleration, Android gyroscope 
 Exit 0 means rendering completed without a detected timing warning. Exit 1 produces both outputs and marks a timing warning, missing bias estimates or a channel empty in the window. Exit 2 indicates invalid input, unavailable streams, no visible measurements, a processing limit or an output error. Existing directories are left untouched. This checks the selected motion channels only. Check Android archive completeness separately with the quality CLI.
 
 The tool accepts ordinary single-volume mobile ZIPs up to 512 MiB, 64 entries and 1.5 GiB of declared expanded data. Before each ZIP open, it checks the [end of central directory record](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT) in a bounded suffix and limits the directory to 64 KiB. ZIP64 and split archives are unsupported. It processes at most 5 million selected rows with a 180-second processing budget checked periodically, including after rendering. The visible interval lies within the first three hours. The chart keeps 1 to 2048 columns (default 1000) and up to 2048 in-window breaks per stream. It does not extract the ZIP or buffer the entire stream.
+
+## Evaluate turn transitions
+
+Use a single private recording per run. A transition is the instant an independent observer marks a switch into the next turn, with the direction **after** that switch. Fix the reference windows, times and tolerance before comparing detectors. Use the same elapsed-time origin for all files. Check the recording and alignment manually. This tool cannot tell if the files came from different sessions. A run's activity tag or device rotation sign alone does not establish turn direction.
+
+```sh
+python3 -B analysis/evaluate_turns.py windows.csv reference.csv predictions.csv \
+  --algorithm baseline-v1 --tolerance-ms 150 --abstentions unavailable.csv
+```
+
+The tolerance above is an example. Supply an integer from 0 through 5000 ms and a versioned algorithm label with 1–63 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit. That label appears in the output. Keep personal information out of it.
+
+- `windows.csv` begins with `start_ns,end_ns,kind`. Cover the timeline from zero without gaps or overlaps. Use positive, half-open intervals. Each row is a separate review window, even if consecutive kinds match. Use `turns` only where the observer reviewed **all** transitions. Use `stationary`, `walking`, `lift` and `handling` where no ski turns occurred. Mark missing or uncertain evidence as `unknown`, deliberate pauses as `pause`, and safety interruptions as `safety`. Only the first five activities are scored.
+- `reference.csv` and `predictions.csv` begin with `time_ns,direction`. Each file lists strictly increasing, session-relative integer nanoseconds and `left`, `right` or `unknown`. A header alone means zero events. A reference outside a `turns` window or any event beyond the timeline is an error. Predictions in excluded windows are counted separately.
+- The optional file passed to `--abstentions` begins with `start_ns,end_ns`. List positive, ordered, nonoverlapping half-open intervals when the detector withheld a decision. A prediction inside one is an error. The report intersects them with reviewed time and counts affected references. A header alone declares no abstentions. Omit the file if that information is unavailable. The resulting field is null. Withholding a decision never removes any time or reference from scoring.
+
+For example, the three CSVs below produce two timing matches and one extra prediction while walking at 150 ms tolerance. The second match has the wrong direction.
+
+```csv
+start_ns,end_ns,kind
+0,3000000000,turns
+3000000000,4000000000,safety
+4000000000,9000000000,walking
+```
+
+```csv
+time_ns,direction
+1000000000,left
+2000000000,right
+```
+
+```csv
+time_ns,direction
+1050000000,left
+1900000000,left
+4100000000,right
+```
+
+Evaluation version 1 pairs events in time order within each window. It maximizes the number of one-to-one matches inside the inclusive tolerance, then minimizes the sum of absolute timing errors. Remaining ties prefer the earlier final prediction, then the earlier final reference, repeating backwards. Direction never affects matching.
+
+- `detection` counts false positives in all reviewed activities. `turn_windows_only` isolates the reviewed turn windows. Each negative activity has its own false positives per minute of reviewed time.
+- `direction` uses matched pairs only. It includes a confusion matrix, accuracy on known pairs and a second accuracy counting unknown predictions on known references as incorrect.
+- `transition_error` uses prediction time minus reference time. `interval_error` compares consecutive transition spacings only when both lists have adjacent matches in the same window. Both report signed mean, mean absolute error and maximum absolute error in ns.
+- `unreviewed_fraction` measures unknown time divided by reviewed plus unknown time. Pauses and safety interruptions are separate. A zero denominator produces null.
+
+Exit 0 emits a JSON report with aggregates and no source paths or individual event times. Exit 2 means invalid or unsupported input. Files use UTF-8, at most 512 bytes per physical line including its ending, one row per line and at most 50,000 data rows each. The timeline can cover up to three hours. At most 250,000 candidate pairs may fall within tolerance across all windows. Keep the source files and results private. Evaluate different recording days and device placements on held-out sessions before making accuracy claims.

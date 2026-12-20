@@ -1,0 +1,185 @@
+import contextlib
+from itertools import combinations
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import evaluate_turns as scoring
+
+
+class MatchingTests(unittest.TestCase):
+    def test_matching_count_before_distance_and_stable_ties(self):
+        # Using 110 for the first reference strands the second.
+        self.assertEqual(scoring.match([100, 160], [60, 110], 50), ([(0, 0), (1, 1)], 3))
+        self.assertEqual(scoring.match([100], [60, 90, 112], 50)[0], [(0, 1)])
+        self.assertEqual(scoring.match([100], [90, 110], 10)[0], [(0, 0)])
+        self.assertEqual(scoring.match([90, 110], [100], 10)[0], [(0, 0)])
+        self.assertEqual(scoring.match([100], [111], 10)[0], [])
+
+    def test_sparse_chains_match_an_independent_exhaustive_oracle(self):
+        sets = [points for n in range(6) for points in combinations(range(5), n)]
+        for marks in sets:
+            for found in sets:
+                for limit in (0, 1, 2, 4):
+                    pairs, _ = scoring.match(marks, found, limit)
+                    self.assertEqual(sorted(set(i for i, _ in pairs)), [i for i, _ in pairs])
+                    self.assertEqual(sorted(set(j for _, j in pairs)), [j for _, j in pairs])
+                    costs = [abs(marks[i] - found[j]) for i, j in pairs]
+                    self.assertTrue(all(x <= limit for x in costs))
+                    best = (0, 0)
+                    for count in range(1, min(len(marks), len(found)) + 1):
+                        for expected in combinations(marks, count):
+                            for prediction in combinations(found, count):
+                                errors = [abs(t - p) for t, p in zip(expected, prediction)]
+                                if max(errors) <= limit:
+                                    best = max(best, (count, -sum(errors)))
+                    self.assertEqual((len(pairs), -sum(costs)), best, (marks, found, limit))
+
+    def test_long_sparse_input_and_limits(self):
+        times = list(range(0, 7_200_000, 500))
+        pairs, edges = scoring.match(times, times, 180)
+        self.assertEqual(len(pairs), 14_400)
+        self.assertEqual(edges, len(pairs))
+        with self.assertRaises(ValueError):
+            scoring.match([1, 2], [1, 2], 1, budget=3)
+
+
+class EvaluationTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.windows = self.root / "private-windows.csv"
+        self.reference = self.root / "private-manual.csv"
+        self.predictions = self.root / "private-model.csv"
+        self.abstain = self.root / "private-abstentions.csv"
+        self.prepare("0,100,turns\n", "", "")
+
+    def prepare(self, periods, marks, predictions):
+        self.windows.write_text("start_ns,end_ns,kind\n" + periods, encoding="utf-8")
+        for path, data in ((self.reference, marks), (self.predictions, predictions)):
+            path.write_text("time_ns,direction\n" + data, encoding="utf-8")
+
+    def score(self, tolerance=0, withheld=None):
+        return scoring.compare(self.windows, self.reference, self.predictions, "synthetic-v1",
+                               tolerance, withheld)
+
+    def test_exclusions_negative_windows_and_adjacent_intervals(self):
+        self.prepare("0,100,turns\n100,110,unknown\n110,120,pause\n120,300,safety\n"
+                     "300,60000000300,walking\n60000000300,60000000320,turns\n",
+                     "10,left\n20,right\n30,left\n40,unknown\n60,right\n80,left\n60000000310,right\n",
+                     "12,right\n19,right\n30,unknown\n38,left\n60,right\n79,left\n"
+                     "100,left\n114,right\n120,left\n300,left\n60000000304,right\n")
+        result = self.score(1)
+        self.assertEqual(result["detection"], scoring.detection(7, 1, 0))
+        self.assertEqual(result["turn_windows_only"]["f1"], 1)
+        self.assertEqual(result["direction"]["known_pairs"], 5)
+        self.assertEqual(result["direction"]["accuracy_known_pairs"], 4 / 5)
+        self.assertEqual(result["direction"]["unknown_reference"], 1)
+        self.assertEqual(result["direction"]["unknown_prediction_on_known"], 1)
+        self.assertEqual(result["direction"]["accuracy_including_withheld"], 4 / 6)
+        self.assertEqual(result["transition_error"], scoring.errors([2, -1, 0, -2, 0, -1, -6]))
+        self.assertEqual(result["interval_error"], scoring.errors([-3, 1, -2, 2, -1]))
+        self.assertEqual(result["by_activity"]["walking"]["false_positives_per_minute"], 1)
+        for kind in scoring.EXCLUDED:
+            self.assertEqual(result["by_activity"][kind]["predictions"], 1)
+        self.assertEqual(result["unreviewed_fraction"], 10 / (60_000_000_120 + 10))
+
+    def test_half_open_even_for_adjacent_turn_windows(self):
+        self.prepare("0,50,turns\n50,100,turns\n", "49,left\n", "50,left\n")
+        result = self.score(5000)
+        self.assertEqual(result["detection"], scoring.detection(0, 1, 1))
+        self.assertIsNone(result["transition_error"]["mean_signed_ns"])
+        self.assertIsNone(result["direction"]["accuracy_known_pairs"])
+
+    def test_direction_cannot_influence_choice_and_extras_break_periods(self):
+        self.prepare("0,80,turns\n", "1,left\n10,right\n15,left\n30,right\n",
+                     "1,right\n4,left\n10,right\n30,right\n")
+        result = self.score()
+        self.assertEqual(result["detection"], {"tp": 3, "fp": 1, "fn": 1, "precision": 0.75,
+                                               "recall": 0.75, "f1": 0.75})
+        self.assertEqual(result["interval_error"]["count"], 0)
+        self.assertEqual(result["direction"]["accuracy_known_pairs"], 2 / 3)
+        self.prepare("0,80,turns\n", "1,left\n", "1,right\n4,left\n")
+        self.assertEqual(self.score(1)["direction"]["accuracy_known_pairs"], 0)
+
+    def test_empty_input_is_not_perfect_and_excluded_time_is_not_a_miss(self):
+        result = self.score()
+        self.assertIsNone(result["detection"]["precision"])
+        self.assertIsNone(result["detection"]["recall"])
+        self.assertIsNone(result["detection"]["f1"])
+        self.assertIsNone(result["detector_abstention"])
+        self.prepare("0,1,safety\n1,20,pause\n", "", "0,left\n1,left\n")
+        result = self.score()
+        self.assertIsNone(result["unreviewed_fraction"])
+        self.assertEqual(result["reviewed_ns"], 0)
+        self.assertEqual(result["detection"]["fp"], 0)
+
+    def test_abstention_never_removes_a_reference_or_negative_time(self):
+        self.prepare("0,10,turns\n10,20,safety\n20,30,lift\n30,60,turns\n",
+                     "2,left\n7,right\n36,left\n", "2,left\n36,left\n")
+        self.abstain.write_text("start_ns,end_ns\n5,36\n40,46\n")
+        result = self.score(withheld=self.abstain)
+        self.assertEqual(result["detection"], scoring.detection(2, 0, 1))
+        self.assertEqual(result["detector_abstention"],
+                         {"reviewed_ns": 27, "reference_events_inside": 1, "fraction_of_reviewed": 27 / 50})
+        self.assertEqual(result["by_activity"]["lift"]["false_positives_per_minute"], 0)
+        self.assertIsNone(result["by_activity"]["handling"]["false_positives_per_minute"])
+
+    def test_budget_is_shared_by_windows(self):
+        self.prepare("0,10,turns\n10,20,turns\n", "1,left\n11,left\n", "2,right\n12,right\n")
+        with patch.object(scoring, "MAX_CANDIDATES", 1), self.assertRaises(ValueError):
+            self.score(1)
+
+    def test_invalid_labels_and_windows_are_rejected(self):
+        valid = "0,100,turns\n"
+        for periods, marks, found in (
+                ("", "", ""), ("1,100,turns\n", "", ""), ("0,0,turns\n", "", ""),
+                ("0,50,turns\n51,100,unknown\n", "", ""), ("0,50,turns\n49,100,turns\n", "", ""),
+                ("0,20,guessed\n", "", ""), ("0,10800000000001,turns\n", "", ""),
+                ("0,100,walking\n", "10,right\n", ""), ("0,100,safety\n", "5,left\n", ""),
+                (valid, "-1,right\n", ""), (valid, "1.5,left\n", ""), (valid, "1,right\n1,left\n", ""),
+                (valid, "50,left\n40,right\n", ""), (valid, "", "100,left\n"),
+                (valid, "", "1,other\n"), (valid, "", "1,unknown,too-many\n"),
+                (valid, "1," + "x" * 512 + "\n", "")):
+            self.prepare(periods, marks, found)
+            with self.subTest(periods=periods, marks=marks, found=found), self.assertRaises(ValueError):
+                self.score()
+
+    def test_invalid_detector_periods_and_limits(self):
+        self.prepare("0,100,turns\n", "50,left\n", "50,right\n")
+        for text in ["10,40\n30,60\n", "0,101\n", "90,80\n", "50,51\n", "49,51\n"]:
+            self.abstain.write_text("start_ns,end_ns\n" + text)
+            with self.assertRaises(ValueError):
+                self.score(withheld=self.abstain)
+        for limit in [-1, 5001]:
+            with self.assertRaises(ValueError):
+                self.score(limit)
+        with patch.object(scoring, "MAX_ROWS", 0), self.assertRaises(ValueError):
+            self.score()
+        self.predictions.write_text("other,direction\n")
+        with self.assertRaises(ValueError):
+            self.score()
+
+    def test_command_line_inclusive_milliseconds_and_no_input_paths(self):
+        self.prepare("0,500000000,turns\r\n", "130000000,left\n", "230000000,right\n")
+        args = [str(self.windows), str(self.reference), str(self.predictions), "--algorithm", "a-v1",
+                "--tolerance-ms", "100"]
+        output, error = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
+            self.assertEqual(scoring.main(args), 0)
+            self.reference.write_bytes(b"time_ns,direction\n123,private-invalid-\xff")
+            self.assertEqual(scoring.main(args), 2)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["detection"]["tp"], 1)
+        self.assertEqual(result["transition_error"]["mean_signed_ns"], 100_000_000)
+        self.assertEqual(result["tolerance_ms"], 100)
+        self.assertEqual(result["algorithm"], "a-v1")
+        self.assertNotIn("private", output.getvalue() + error.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
