@@ -21,6 +21,8 @@
 		6CCD39EBE3597ED9456762DD /* SkiMotionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3BB07F7A2C581CEDD6A243E /* SkiMotionUITests.swift */; };
 		6D55946CB389EB151F14CE3A /* SavedSessionRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E63C43EC174F8A33CB041F /* SavedSessionRow.swift */; };
 		6EC5A74B3C5A7CE46C4EC7FE /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95AAA38983C50C6D3713F53A /* SessionStore.swift */; };
+		7B8024091D69452C80AF9011 /* SessionNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8024091D69452C80AF9012 /* SessionNotes.swift */; };
+		7B8024091D69452C80AF9013 /* NoteEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8024091D69452C80AF9014 /* NoteEditor.swift */; };
 		DFB5CEF727CF7423C4101E5D /* SessionWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E69FEE81C5397410B6C5D04D /* SessionWriter.swift */; };
 		EA3EAD8AF42915AFBF503D1A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 73DFBE25C0852C1087D1F6BD /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -43,6 +45,8 @@
 		73DFBE25C0852C1087D1F6BD /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; name = PrivacyInfo.xcprivacy; path = ../SkiMotion/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		8415D1B355CCC885F3353DB8 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		95AAA38983C50C6D3713F53A /* SessionStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
+		7B8024091D69452C80AF9012 /* SessionNotes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionNotes.swift; sourceTree = "<group>"; };
+		7B8024091D69452C80AF9014 /* NoteEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NoteEditor.swift; sourceTree = "<group>"; };
 		97926AC306CF7035BA6E5D4A /* SkiMotion.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SkiMotion.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D81A68B1268579D9634AEBC4 /* MotionCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MotionCapture.swift; sourceTree = "<group>"; };
 		52D02FB911E3B3D35C4A35F9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -103,6 +107,8 @@
 				39D65C8708EE11E90035436B /* RecorderPanel.swift */,
 				60E63C43EC174F8A33CB041F /* SavedSessionRow.swift */,
 				95AAA38983C50C6D3713F53A /* SessionStore.swift */,
+				7B8024091D69452C80AF9012 /* SessionNotes.swift */,
+				7B8024091D69452C80AF9014 /* NoteEditor.swift */,
 				E4919C71B452712A6A9D5924 /* SkiMotionApp.swift */,
 			);
 			name = Sources;
@@ -261,6 +267,8 @@
 				05221479452C98C802B700C6 /* RecorderPanel.swift in Sources */,
 				6D55946CB389EB151F14CE3A /* SavedSessionRow.swift in Sources */,
 				6EC5A74B3C5A7CE46C4EC7FE /* SessionStore.swift in Sources */,
+				7B8024091D69452C80AF9011 /* SessionNotes.swift in Sources */,
+				7B8024091D69452C80AF9013 /* NoteEditor.swift in Sources */,
 				5F98B3F47F6F8C7F517C463A /* SkiMotionApp.swift in Sources */,
 				230885FDBB07413B9524DBC1 /* CoreMotionSource.swift in Sources */,
 				63A04BF1E2CC9405493E08D6 /* MotionCapture.swift in Sources */,

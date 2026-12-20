@@ -144,6 +144,8 @@ final class PhoneModel: ObservableObject {
 @MainActor
 final class HistoryModel: ObservableObject {
     @Published private(set) var sessions: [SavedSession]?
+    @Published private(set) var notes = [URL: SessionNote]()
+    private var loading: UUID?
     @Published private(set) var preparing: URL?
     @Published private(set) var share: SharedLog?
     @Published private(set) var error: String?
@@ -154,13 +156,27 @@ final class HistoryModel: ObservableObject {
     init(store: SessionStore) { self.store = store }
 
     func reload() async {
+        let id = UUID()
+        loading = id
         error = nil
         do {
-            sessions = try await Task.detached { [store] in try store.history() }.value
+            let rows = try await Task.detached { [store] in try store.history() }.value
+            let current = await SessionNotes.shared.load(rows, in: store)
+            guard loading == id else { return }
+            notes = current
+            sessions = rows
         } catch {
+            guard loading == id else { return }
+            notes = [:]
             sessions = []
             self.error = "記録を読み込めませんでした。"
         }
+    }
+
+    func saveNote(_ draft: NoteText, for session: SavedSession, expected: SessionNote) async throws {
+        let saved = try await SessionNotes.shared.save(draft, for: session, in: store, expected: expected)
+        loading = nil
+        notes[session.id] = saved
     }
 
     func export(_ session: SavedSession) {

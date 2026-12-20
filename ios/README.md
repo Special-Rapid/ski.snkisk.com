@@ -50,6 +50,12 @@ Open 記録品質を見る in history after recording. All four channels share a
 - A gap is a positive measurement interval over 250 ms. The gap count cannot determine the number of missing frames. The maximum interval uses positive intervals only.
 - Maximum delay uses receipts at or after measurement. Early receipts have a separate count and maximum lead. A missing maximum is unavailable. Multiple anomalies in one frame still count as one timing warning. Device clock shifts are tracked separately.
 
+## Local titles and notes
+
+Open メモを追加 or メモを編集 in history after a normal or time-limit stop. Enter a single-line title (up to 60 UTF-16 code units), a memo (up to 1,500) or both. Only the title appears in the list. Saving trims surrounding whitespace. Closing with changes offers to discard them. Clearing both fields requires confirmation and leaves the recording intact. A failed save leaves the editor open.
+
+The app stores notes under `notes/<session UUID>.json` in the backup-excluded private records directory, outside each recording. The shared ZIP and its filename contain neither field. A single actor checks the session and previous revision, replaces the file atomically and reads it back. Clearing retains an empty entry with a newer revision. A missing entry starts blank. An unreadable entry blocks editing for that session only. Deleting the app removes these notes.
+
 ## Export on explicit request
 
 Call `SessionArchive.write(session:in:)` away from the UI thread, with the closed recording directory and a separate, app-private temporary parent. The caller must share only the returned file on user confirmation and remove it after sharing. The package uses [ZIPFoundation 0.9.21](https://github.com/weichsel/ZIPFoundation/tree/0.9.21) for DEFLATE and ZIP bookkeeping. SwiftPM locks the revision in `Package.resolved`.

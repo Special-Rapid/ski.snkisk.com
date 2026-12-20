@@ -35,6 +35,43 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
+    private func checkPrivateNote(in app: XCUIApplication) {
+        let edit = app.buttons["editNote"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 6))
+        edit.tap()
+        let title = app.textFields["noteTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        title.tap()
+        title.typeText("123")
+        let save = app.buttons["saveNote"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        let heading = app.staticTexts["noteHeading"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 6))
+        XCTAssertEqual(heading.label, "123")
+        edit.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        XCTAssertEqual(title.value as? String, "123")
+        title.tap()
+        title.typeText("4")
+        app.buttons["closeNote"].tap()
+        let discard = app.alerts.buttons["変更を破棄"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 6))
+        discard.tap()
+        XCTAssertTrue(heading.waitForExistence(timeout: 6))
+        XCTAssertEqual(heading.label, "123")
+        edit.tap()
+        let clear = app.buttons["clearNote"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 6))
+        clear.tap()
+        let remove = app.alerts.buttons["消去する"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 6))
+        remove.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 6))
+        XCTAssertFalse(heading.exists)
+    }
+
+    @MainActor
     func testNormalLaunchWithoutFixture() {
         let app = launch(synthetic: false)
         XCTAssertFalse(app.staticTexts["自動テスト用の合成データ"].exists)
@@ -83,6 +120,7 @@ final class SkiMotionUITests: XCTestCase {
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
                                                 object: app.staticTexts["timingDetails"])
         XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed)
+        checkPrivateNote(in: app)
         let export = app.buttons["export"]
         XCTAssertTrue(export.waitForExistence(timeout: 6))
         export.tap()
