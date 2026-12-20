@@ -149,6 +149,17 @@ python3 -B analysis/waveform.py /path/to/android.zip --stream gyroscope-uncalibr
 
 The chart gives estimates their own three axes and a separate scale. A missing estimate breaks only those lines. Each uncalibrated stream in the waveform report nests its estimate counts and visible extrema under `bias`. The measured axes retain their original counts. Choose a subset of streams for large sessions and observe the archive and processing limits below.
 
+### Android pressure
+
+```sh
+python3 -B analysis/replay.py session.zip --stream pressure
+python3 -B analysis/waveform.py session.zip --stream pressure --output pressure-view
+```
+
+The [Android recording](../app/README.md) stores pressure in hPa. Select `pressure` explicitly. Each sample has one positive finite value. The time and sequence checks are the same as for motion. Compare two pressure streams at matching measurement times for absolute differences in hPa. A pressure-only recording requires an explicit selection.
+
+The plot fits its vertical scale to the visible range in hPa, with a minimum span of 0.01 hPa. Read its upper, middle and lower labels when comparing views. The middle line can move between windows. The extrema in `streams.pressure.window.axes.pressure` are measured values, without the plot padding. No altitude, vertical speed or calibration is inferred.
+
 ## Offline waveforms
 
 Run [waveform.py](waveform.py) with a completed Android or iPhone recording and a new output directory on a private local volume. Use the Python version and test command at the top of this file.
@@ -158,7 +169,7 @@ python3 -B analysis/waveform.py /path/to/session.zip --output /path/to/new-view
 python3 -B analysis/waveform.py /path/to/session.zip --output /path/to/first-turn --start 2.5 --seconds 8 --stream gravity --columns 1200
 ```
 
-Open `waveform.svg` locally. The graph labels the device axes and uses an independent symmetric scale on each row. The dashed horizontal line is zero. Each new segment after a measurement gap over 250 ms or a missing sequence begins at a vertical dotted marker. Single measurements appear as dots. The horizontal axis is elapsed measurement time. The graph does not interpolate across gaps. Each continuous piece in a display column keeps its first, lowest, highest and last measurement per axis in time order. Use the source samples for signal analysis.
+Open `waveform.svg` locally. Device axes use an independent symmetric scale on each row. The dashed horizontal line is zero. [Pressure](#android-pressure) uses a fitted scale with solid grid lines. Each new segment after a measurement gap over 250 ms or a missing sequence begins at a vertical dotted marker. Single measurements appear as dots. The horizontal axis is elapsed measurement time. The graph does not interpolate across gaps. Each continuous piece in a display column keeps its first, lowest, highest and last measurement per axis in time order. Use the source samples for signal analysis.
 
 The default channels are active gravity, linear acceleration, Android gyroscope and iPhone processed rotation rate. Repeat `--stream` to explicitly select channels supported by [replay](#replay-and-comparison). To display relative orientation, select an Android rotation stream or explicitly directed iOS attitude. Native iPhone attitude stays unavailable until verified. A window includes both endpoints and is clipped at the declared recording end. For a legacy archive without a duration, pass `--seconds`. The full selected streams are read and checked even outside the window.
 

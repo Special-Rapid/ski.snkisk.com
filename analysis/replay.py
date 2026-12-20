@@ -22,7 +22,7 @@ RELATIVE_COLUMNS = COLUMNS - {"native_timestamp_ns", "received_utc"} | {"status"
 GEOMAGNETIC = "geomagnetic-rotation-vector"
 UNCALIBRATED = {"accelerometer-uncalibrated": "m/s^2", "gyroscope-uncalibrated": "rad/s",
                 "magnetometer-uncalibrated": "uT"}
-EXTRA = set(UNCALIBRATED) | {"magnetometer", GEOMAGNETIC}
+EXTRA = set(UNCALIBRATED) | {"magnetometer", GEOMAGNETIC, "pressure"}
 ATTITUDES = {"rotation-vector", "game-rotation-vector", "attitude", GEOMAGNETIC}
 COMMON = {"gravity", "linear-acceleration", "gyroscope", "accelerometer"}
 SUPPORTED = {ANDROID: COMMON | EXTRA | {"rotation-vector", "game-rotation-vector"},
@@ -152,6 +152,9 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
             require(len(raw) in (3, 6))
             values, unit = raw[:3], UNCALIBRATED[name]
             kind, extra = UncalibratedSample, (raw[3:] or None,)
+        elif name == "pressure":
+            require(len(raw) == 1 and raw[0] > 0)
+            values, unit = raw, "hPa"
         elif name == "magnetometer":
             require(len(raw) == 3)
             values, unit = raw, "uT"

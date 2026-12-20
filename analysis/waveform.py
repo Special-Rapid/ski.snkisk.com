@@ -124,9 +124,10 @@ class Trace:
                 axis[-1].add(point)
 
     def summary(self):
+        labels = ("pressure",) if self.unit == "hPa" else "xyzw"
         extrema = {name: {"min": min(c.low[1] for c in axis),
                           "max": max(c.high[1] for c in axis)}
-                   for name, axis in zip("xyzw", self.columns)}
+                   for name, axis in zip(labels, self.columns)}
         return {"unit": self.unit, "samples": self.samples, "gaps": self.gaps,
                 "missing_sequences": self.missing, "early_receipts": self.early,
                 "segment": self.segment,
@@ -249,7 +250,7 @@ def main():
     parser.add_argument("--start", type=seconds, default=0, help="First elapsed second to show")
     parser.add_argument("--seconds", type=seconds, help="Window length, through the last sample by default")
     parser.add_argument("--columns", type=int, default=1000, help="Display columns per axis, 1 to 2048")
-    parser.add_argument("--stream", action="append", help="Repeat to select motion channels")
+    parser.add_argument("--stream", action="append", help="Repeat to select sensor channels")
     args = parser.parse_args()
     try:
         with args.archive.open("rb") as source:
