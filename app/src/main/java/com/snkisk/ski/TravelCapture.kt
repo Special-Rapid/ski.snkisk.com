@@ -12,7 +12,7 @@ import android.os.SystemClock.elapsedRealtimeNanos
 import java.io.File
 import java.io.IOException
 
-/** One subscription per explicit selection. It cannot outlive the motion writer. */
+/** A single private log. Only an explicit resume can replace a paused subscription. */
 internal class TravelCapture(
     private val context: Context,
     private val input: Handler,
@@ -21,28 +21,29 @@ internal class TravelCapture(
 ) {
     private val manager by lazy { context.getSystemService(LocationManager::class.java) }
     @Volatile private var cancelled = false
-    val active get() = registered && !closed && !cancelled
+    val active get() = listener != null && !closed && !cancelled && log?.active == true
+    val resumable get() = !closed && !cancelled && log?.state == TravelState.PAUSED
 
     fun cancel() { cancelled = true }
     private var log: TravelLog? = null
-    private var registered = false
+    @Volatile private var listener: LocationListener? = null
     private var closed = false
     private var failed = false
     private var lastCheckNs = 0L
 
     val message get() = if (failed) TravelState.FAILED.message else log?.message ?: TravelState.WAITING.message
 
-    private val listener = object : LocationListener {
+    private fun subscription() = object : LocationListener {
         override fun onLocationChanged(location: Location) {
             val now = elapsedRealtimeNanos()
-            if (cancelled || window.expired(now)) return
+            if (cancelled || listener !== this || window.expired(now)) return
             val sample = TravelSample(location.elapsedRealtimeNanos, now,
                 if (location.hasSpeed()) location.speed else null,
                 if (location.hasSpeedAccuracy()) location.speedAccuracyMetersPerSecond else null,
                 if (location.hasBearing()) location.bearing else null,
                 if (location.hasBearingAccuracy()) location.bearingAccuracyDegrees else null)
             writer.post {
-                if (active) {
+                if (active && listener === this) {
                     val reason = unavailable(context, checkProvider = false)
                     if (reason != null) stop(reason, now)
                     else write { it.record(sample) }
@@ -52,7 +53,7 @@ internal class TravelCapture(
 
         override fun onProviderDisabled(provider: String) {
             val now = elapsedRealtimeNanos()
-            writer.post { stop(TravelState.DISABLED, now) }
+            writer.post { if (active && listener === this) stop(TravelState.DISABLED, now) }
         }
 
         override fun onProviderEnabled(provider: String) = Unit
@@ -65,6 +66,29 @@ internal class TravelCapture(
         if (closed || cancelled) return
         try {
             log = TravelLog(directory, window.startNs)
+            subscribe(blocked)
+        } catch (_: IOException) {
+            abort()
+        } catch (_: RuntimeException) {
+            abort()
+        }
+    }
+
+    fun pause(now: Long) {
+        if (!active) return
+        unregister()
+        if (listener != null) throw IOException("Unable to suspend GPS")
+        write { it.update(TravelState.PAUSED, now) }
+    }
+
+    fun resume(now: Long) {
+        if (!resumable || window.expired(now)) return
+        write { it.update(TravelState.WAITING, now) }
+        if (!closed && !cancelled) subscribe(null)
+    }
+
+    private fun subscribe(blocked: TravelState?) {
+        try {
             val reason = blocked ?: unavailable(context)
             if (reason != null) {
                 stop(reason)
@@ -78,11 +102,10 @@ internal class TravelCapture(
                 stop()
                 return
             }
-            registered = true
+            val current = subscription()
+            listener = current
             manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, TravelLog.INTERVAL_MS, 0f,
-                listener, input.looper)
-        } catch (_: IOException) {
-            abort()
+                current, input.looper)
         } catch (_: SecurityException) {
             if (log == null) abort() else stop(TravelState.DENIED)
         } catch (_: RuntimeException) {
@@ -115,10 +138,10 @@ internal class TravelCapture(
     }
 
     private fun unregister() {
-        if (!registered) return
+        val current = listener ?: return
         try {
-            manager.removeUpdates(listener)
-            registered = false
+            manager.removeUpdates(current)
+            listener = null
         } catch (_: RuntimeException) {
             failed = true
         }

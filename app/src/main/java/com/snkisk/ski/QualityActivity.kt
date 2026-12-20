@@ -103,8 +103,13 @@ class QualityActivity : Activity() {
         val rate = report.requestedHz?.let { "$it Hz" } ?: "不明"
         val total = if (report.consistent) "${saved.samples} 件" else "未確定"
         label("設定 $rate${separator}合計 $total", 17f, teal)
+        if (report.pauses != null && report.pauses > 0 && report.pausedNs != null) {
+            val seconds = String.format(Locale.ROOT, "%.1f", report.pausedNs / 1e9)
+            label("一時停止 ${report.pauses} 回${separator}休止時間 $seconds 秒", 16f, teal)
+            label("実測頻度と最大間隔から休止時間を除いています。")
+        }
         if (!report.consistent) {
-            label("終了情報と各センサーの件数を照合できないため、集計は未確定です。", color = red)
+            label("終了情報と記録内容を照合できないため、集計は未確定です。", color = red)
         }
         if (report.needsClockReview) {
             if (report.hasEarlyReceipts || report.clockMismatch == true) {
@@ -130,6 +135,11 @@ class QualityActivity : Activity() {
                 else -> "登録状態不明"
             }
             label("${row.sensor.label}　$state", 18f, if (row.needsReview) red else ink, true)
+            if ((row.resumeFailures ?: 0) > 0) {
+                label("再開時にセンサーを登録できませんでした（${row.resumeFailures} 回）。", color = red)
+            } else if (row.pauseWarning) {
+                label("一時停止の前後に受信の空きや時刻のずれがあります。", color = red)
+            }
             if (row.count == null || row.count == 0L) continue
             val hz = row.measuredHz?.let { String.format(Locale.ROOT, "%.1f Hz", it) } ?: "算出不可"
             label("実測 $hz${separator}最大間隔 ${milliseconds(row.maxIntervalNs)}")

@@ -34,6 +34,118 @@ public class SessionTest {
         return result;
     }
 
+    private void measured(long ms) throws IOException {
+        session.sample("gravity", base + ms * 1_000_000L, base + ms * 1_000_000L,
+                Instant.EPOCH.plusMillis(ms), 3, new float[]{1, 2, 3});
+    }
+
+    @Test public void pausePreservesNativeTimingSequenceAndRateAcrossSegments() throws IOException {
+        start();
+        measured(0);
+        measured(100);
+        session.pause(base + 200_000_000L);
+        assertTrue(session.paused());
+        assertFalse(session.receiving("gravity", base + 200_000_000L));
+        measured(201);
+        assertEquals(2, session.sampleCount());
+        session.resume(base + 900_000_000L, name -> true);
+        assertFalse(session.receiving("gravity", base + 901_000_000L));
+        session.sample("gravity", base + 850_000_000L, base + 901_000_000L, Instant.EPOCH.plusMillis(901),
+                3, new float[]{0, 0, 0});
+        measured(900);
+        measured(1000);
+        session.finish("stopped", base + 1_100_000_000L, Instant.EPOCH.plusMillis(1100));
+        Map<String,String> files = archive();
+        assertTrue(files.get("events.csv").endsWith("200000000,pause\n900000000,resume\n"));
+        assertTrue(files.get("end.json").contains("\"pause_count\":1,\"paused_ns\":\"700000000\""));
+        assertTrue(files.get("gravity.csv").contains(",3," + (base + 900_000_000L) + ",900000000,"));
+        assertEquals(5, files.get("gravity.csv").lines().count());
+        String data = files.get("recording-quality.json");
+        assertTrue(data.contains("\"measured_hz\":10.0,"));
+        assertTrue(data.contains("\"max_interval_ns\":100000000,"));
+        assertTrue(data.contains("\"gaps\":0,"));
+        assertTrue(data.contains("\"pause_coverage_warning\":false,"));
+    }
+
+    @Test public void registrationFailureIsLocalToOneStreamAndTheNextResumeRetriesIt() throws IOException {
+        session.configure(Map.of("gravity", "active", "gyroscope", "active", "pressure", "unsupported"));
+        measured(10);
+        session.pause(base + 20_000_000L);
+        session.event(base + 21_000_000L, "screen_off");
+        session.event(base + 50_000_000L, "screen_on");
+        session.resume(base + 50_000_000L, "gyroscope"::equals);
+        measured(60);
+        assertTrue(session.state("gravity", base + 60_000_000L).contains("再開失敗"));
+        session.sample("gyroscope", base + 60_000_000L, base + 60_000_000L, Instant.EPOCH.plusMillis(60),
+                3, new float[]{0, 0, 0});
+        assertTrue(session.receiving("gyroscope", base + 60_000_000L));
+        assertEquals(2, session.sampleCount());
+        session.pause(base + 80_000_000L);
+        session.resume(base + 100_000_000L, name -> true);
+        measured(105);
+        assertTrue(session.receiving("gravity", base + 105_000_000L));
+        session.finish("stopped", base + 120_000_000L, Instant.EPOCH.plusMillis(120));
+        Map<String,String> files = archive();
+        assertTrue(files.get("events.csv").contains("50000000,screen_on\n50000000,resume\n50000000,resume_failed_gravity\n"));
+        assertTrue(files.get("recording-quality.json").contains("\"resume_failures\":1,"));
+        assertEquals(3, session.sampleCount());
+    }
+
+    @Test public void failureOfAllRegistrationsPreservesTheEarlierRecording() throws IOException {
+        start();
+        measured(0);
+        session.pause(base + 20_000_000L);
+        assertThrows(IOException.class, () -> session.resume(base + 50_000_000L, name -> false));
+        session.finish("error", base + 60_000_000L, Instant.EPOCH.plusMillis(60));
+        Map<String,String> files = archive();
+        assertEquals(2, files.get("gravity.csv").lines().count());
+        assertTrue(files.get("end.json").contains("\"reason\":\"error\""));
+    }
+
+    @Test public void noSamplesBeforePauseDoesNotExtendTheFirstPostResumeGap() throws IOException {
+        start();
+        session.pause(base + 500_000_000L);
+        session.resume(base + 1_000_000_000L, name -> true);
+        measured(1250);
+        session.finish("stopped", base + 1_300_000_000L, Instant.EPOCH.plusMillis(1300));
+        String data = archive().get("recording-quality.json");
+        assertTrue(data.contains("\"measured_hz\":null,"));
+        assertTrue(data.contains("\"max_interval_ns\":250000000,"));
+        assertTrue(data.contains("\"pause_coverage_warning\":true,"));
+        assertTrue(data.contains("\"gaps\":0,"));
+    }
+
+    @Test public void longGapBeforePauseAndAfterResumeRemainVisible() throws IOException {
+        start();
+        measured(0);
+        session.pause(base + 251_000_000L);
+        session.resume(base + 500_000_000L, name -> true);
+        measured(510);
+        session.pause(base + 520_000_000L);
+        session.resume(base + 800_000_000L, name -> true);
+        measured(1100);
+        session.finish("stopped", base + 1_100_000_000L, Instant.EPOCH.plusMillis(1100));
+        String data = archive().get("recording-quality.json");
+        assertTrue(data.contains("\"measured_hz\":null,"));
+        assertTrue(data.contains("\"max_interval_ns\":300000000,"));
+        assertTrue(data.contains("\"gaps\":2,"));
+    }
+
+    @Test public void stoppingWhilePausedKeepsAnOpenPauseAndWarnsAboutAnEmptySegment() throws IOException {
+        start();
+        measured(0);
+        session.pause(base + 10_000_000L);
+        session.resume(base + 50_000_000L, name -> true);
+        session.pause(base + 150_000_000L);
+        assertTrue(session.state("gravity", base + 200_000_000L).contains("一時停止中"));
+        session.finish("time_limit", base + 250_000_000L, Instant.EPOCH.plusMillis(250));
+        assertEquals("1 件", session.state("gravity", base + 250_000_000L));
+        Map<String,String> files = archive();
+        assertTrue(files.get("end.json").contains("\"pause_count\":2,\"paused_ns\":\"140000000\""));
+        assertTrue(files.get("recording-quality.json").contains("\"pause_coverage_warning\":true,"));
+        assertTrue(files.get("events.csv").endsWith("150000000,pause\n"));
+    }
+
     @Test public void keepsNativeTimeAndAnomalies() throws IOException {
         start();
         for (long offset : new long[]{1,1,0,300000000})

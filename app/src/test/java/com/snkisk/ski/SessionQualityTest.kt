@@ -30,6 +30,37 @@ class SessionQualityTest {
     private fun SessionQuality.row(sensor: MotionSensors = MotionSensors.GRAVITY) =
         streams.single { it.sensor == sensor }
 
+    @Test fun pauseSummaryRequiresBothFieldsWithinTheSessionAndKeepsLegacyLogsReadable() {
+        val dir = record(0L to 0L, 100_000_000L to 100_000_000L)
+        val file = File(dir, "end.json")
+        val end = JSONObject(file.readText())
+        end.remove("pause_count")
+        end.remove("paused_ns")
+        file.writeText(end.toString())
+        assertTrue(SessionQuality.read(dir).consistent)
+        assertNull(SessionQuality.read(dir).pauses)
+        end.put("pause_count", 1)
+        file.writeText(end.toString())
+        assertFalse(SessionQuality.read(dir).consistent)
+        for (invalid in listOf("0", "-10", "2000000001", "unknown")) {
+            end.put("paused_ns", invalid)
+            file.writeText(end.toString())
+            assertFalse(SessionQuality.read(dir).consistent)
+        }
+        end.put("paused_ns", "900000000")
+        file.writeText(end.toString())
+        val quality = File(dir, "recording-quality.json")
+        val series = JSONObject(quality.readText())
+        series.getJSONObject("gravity").put("pause_coverage_warning", true)
+        quality.writeText(series.toString())
+        val report = SessionQuality.read(dir)
+        assertTrue(report.consistent)
+        assertEquals(1L, report.pauses)
+        assertEquals(900_000_000L, report.pausedNs)
+        assertTrue(report.row().pauseWarning)
+        assertTrue(report.row().needsReview)
+    }
+
     @Test fun distinguishesUnsupportedFailedSilentAndMeasuredStreams() {
         val report = SessionQuality.read(record(0L to 9L, 10_000_000L to 11_000_000L))
         assertTrue(report.consistent)

@@ -38,6 +38,7 @@ internal enum class TravelState(val message: String) {
     DISABLED("位置情報がオフになったため、測位を停止しました"),
     UNAVAILABLE("GPSに非対応"),
     FAILED("測位を停止しました"),
+    PAUSED("GPSを一時停止中"),
     STOPPED("測位終了")
 }
 
@@ -48,6 +49,7 @@ internal class TravelLog(directory: File, private val start: Long) {
     private val samples = File(source, "travel.csv")
     private val events = File(source, "travel-events.csv")
     private var previous: TravelSample? = null
+    private var activeSince = start
     var count = 0L
         private set
     var state = TravelState.WAITING
@@ -66,17 +68,24 @@ internal class TravelLog(directory: File, private val start: Long) {
     }
 
     fun update(next: TravelState, now: Long) {
-        if (state == next || !active) return
+        if (state == next || (!active && state != TravelState.PAUSED)) return
+        if (state == TravelState.PAUSED) {
+            if (next == TravelState.RECEIVING || next == TravelState.SILENT) return
+            if (next == TravelState.WAITING) {
+                previous = null
+                activeSince = now
+            }
+        }
         events.appendText("${now - start},${next.name.lowercase()},$INTERVAL_MS\n")
         state = next
     }
 
     fun tick(now: Long) {
-        if (now - (previous?.receivedNs ?: start) >= 5_000_000_000L) update(TravelState.SILENT, now)
+        if (active && now - (previous?.receivedNs ?: activeSince) >= 5_000_000_000L) update(TravelState.SILENT, now)
     }
 
     fun record(sample: TravelSample) {
-        if (!active || sample.measuredNs < start || sample.receivedNs < start) return
+        if (!active || sample.measuredNs < activeSince || sample.receivedNs < activeSince) return
         val last = previous
         val status = when {
             sample.measuredNs > sample.receivedNs -> "early_receipt"
