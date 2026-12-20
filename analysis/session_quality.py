@@ -323,7 +323,7 @@ class RecordingInterval:
                 "max_gap_including_edges_ns": None if invalid else metrics["max_gap_including_edges_ns"]}
 
 
-def measure(archive, name, metadata, windows, duration, pauses, plan):
+def measure(archive, name, metadata, windows, duration, pauses, plan, progress=None):
     recording = [RecordingInterval(item, name) for item in plan]
     intervals = [Interval(start, end) for start, end in windows]
     starts = [interval.start for interval in intervals]
@@ -341,6 +341,8 @@ def measure(archive, name, metadata, windows, duration, pauses, plan):
     for row in read_csv(archive, name + ".csv", COLUMNS):
         require(row["session_id"] == metadata["session_id"] and row["stream_id"] == name)
         count += 1
+        if progress is not None and count % 8192 == 0:
+            progress(8192)
         sequence = number(row["sequence"])
         if sequence != expected:
             breaks += 1
@@ -390,6 +392,8 @@ def measure(archive, name, metadata, windows, duration, pauses, plan):
         index = bisect_right(starts, t) - 1
         if index >= 0 and t < intervals[index].end:
             intervals[index].sample(t)
+    if progress is not None:
+        progress(count % 8192)
     if pauses.starts:
         for index, start in enumerate((0,) + pauses.resumes):
             finish = pauses.starts[index] if index < len(pauses.starts) else duration
@@ -434,7 +438,7 @@ def checked_members(archive):
     return names
 
 
-def inspect(source, minimum_seconds=None):
+def inspect(source, minimum_seconds=None, *, progress=None):
     issues = set()
     with ZipFile(source) as archive:
         names = checked_members(archive)
@@ -472,7 +476,7 @@ def inspect(source, minimum_seconds=None):
                 if name + ".csv" in names:
                     issues.add("unexpected_stream")
                 continue
-            stream = measure(archive, name, metadata, windows, duration, pauses, plan)
+            stream = measure(archive, name, metadata, windows, duration, pauses, plan, progress)
             streams[name] = stream
             if stream["issues"]:
                 issues.add("stream_inconsistent")

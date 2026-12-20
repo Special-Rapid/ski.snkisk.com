@@ -21,6 +21,25 @@ The input is the Android [schema-1 export](../app/README.md). A report contains 
 
 Original archives stay local. An incomplete export may contain a partial final row. Only stored and DEFLATE-compressed members are supported. CSV records must fit on one physical line of at most 8192 bytes with at most 32 fields. Truncated CSVs that cannot be parsed are rejected. The report trusts the device's declaration of which sensors were active. Battery, thermal behavior and sensor accuracy need separate field checks.
 
+## Check a transfer and a second copy
+
+Keep the phone's original and work with private files on the computer. This command reads the ZIP without extracting, modifying or deleting anything. Supply `--copy` to compare a second file. Use `--progress` for periodic counts on stderr. The JSON on stdout contains fixed labels and totals. Keep it private as well.
+
+```sh
+python3 -B analysis/verify_backup.py session.zip --copy /path/to/backup/session.zip --progress
+```
+
+Read each result independently.
+
+- `archive` reports `crc_checked` after every member has been read to its declared length and the ZIP reader has checked its CRC. A truncated, unreadable or unsupported archive cannot pass this step.
+- `recording` reports `counts_match` for a completed export with consistent motion counts. Android checks all active streams, sequence numbers, the end marker and per-stream summaries using the quality reader. Missing current metadata or extra files need review. An interrupted Android capture stays marked as interrupted, even if a byte-for-byte copy is available. Preserve that file for recovery. Optional GPS files are counted separately. Device status, anchors, annotations and GPS payloads receive file checks only.
+- The iPhone path checks the seven-file schema 2 export, including the four channels' shared sequence, measured time, receipt time and flags. It does not require a verified direction for the attitude quaternion. Counts are for the shared projection. Pre-start omissions appear separately.
+- `copy` distinguishes a byte-for-byte match, a difference, a second name for the same file, no request and an unverified comparison. For two distinct files the filesystem field compares operating system device IDs. Neither this field nor a match establishes physical independence, authenticity or recovery of everything on the phone. Compare the same ZIP, since a new export can encode the same recording differently.
+
+Exit 0 means the archive and motion counts passed and the optional copy, if requested, is a distinct matching file. Check `quality_warnings` even on exit 0. Measurements can contain gaps or timing warnings after a perfect transfer. Exit 1 means an interruption, count or file inventory concern, same file or different copy. Exit 2 means verification could not finish or an input was invalid or unsupported. Ctrl+C cancels the check without a success report. Retain the originals if any check is inconclusive.
+
+Limits are 2 GiB per recording ZIP, 4 GiB expanded, 64 stored or DEFLATE members with a 64 KiB directory, 16 million motion rows and a 900-second processing budget checked between batches. Use a single-volume mobile export without ZIP64. The existing quality and replay input limits also apply.
+
 ## Replay and comparison
 
 Use Python 3.9 or later. Only data from a normal stop or time limit is replayed. For Android, check the archive first with the quality CLI above. Replay checks the selected streams and does not establish archive completeness, valid skiing movements or real phone alignment.

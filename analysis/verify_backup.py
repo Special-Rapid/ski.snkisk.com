@@ -1,0 +1,246 @@
+"""Check a transferred mobile recording and an optional second copy without extracting it."""
+import csv
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import time
+from zipfile import BadZipFile, ZipFile
+import zlib
+
+import session_quality as quality
+from check_attitude import FLAGS
+from private_args import PrivateParser
+from replay import ANDROID, IOS, checked_frames, checked_session, decode_stream
+from session_quality import checked_members, number, read_json, require
+from waveform import MAX_FILES, LimitError, check_directory, limit
+
+
+MAX_BYTES = 2 * 1024**3
+MAX_EXPANDED = 4 * 1024**3
+MAX_ROWS = 16_000_000
+MAX_SECONDS = 900
+BLOCK = 1024**2
+ANDROID_FILES = {
+    "metadata.json", "sensor-capabilities.json", "end.json", "recording-quality.json",
+    "events.csv", "device-status.csv", "time-anchors.csv",
+}
+TRAVEL_FILES = {"travel.csv", "travel-events.csv"}
+READ_ERRORS = (ValueError, OSError, BadZipFile, RuntimeError, KeyError, TypeError,
+               csv.Error, EOFError, OverflowError, zlib.error)
+
+
+class Progress:
+    def __init__(self, verbose):
+        self.deadline = time.monotonic() + MAX_SECONDS
+        self.verbose = verbose
+        self.previous = None
+        self.last_time = 0
+        self.total_rows = 0
+
+    def check(self, stage, count):
+        now = time.monotonic()
+        limit(now <= self.deadline)
+        if self.verbose and (self.previous != stage or now - self.last_time >= 5):
+            print(stage, count, file=sys.stderr, flush=True)
+            self.previous, self.last_time = stage, now
+
+    def motion(self, rows):
+        self.total_rows += rows
+        limit(self.total_rows <= MAX_ROWS)
+        self.check("Motion rows", self.total_rows)
+
+
+def check_members(archive, progress):
+    names = set(checked_members(archive))
+    limit(len(names) <= MAX_FILES)
+    total = sum(info.file_size for info in archive.infolist())
+    limit(total <= MAX_EXPANDED)
+    read = 0
+    for info in archive.infolist():
+        start = read
+        with archive.open(info) as entry:
+            while True:
+                progress.check("Expanded bytes", read)
+                chunk = entry.read(BLOCK)
+                if not chunk:
+                    break
+                read += len(chunk)
+                limit(read <= MAX_EXPANDED)
+        require(read - start == info.file_size)
+    return names, total
+
+
+def android(source, names, end, progress):
+    if end.get("reason") not in quality.CLEAN_ENDS:
+        require(end.get("reason") in quality.END_REASONS)
+        return {"status": "interrupted", "reason": end["reason"]}
+    missing = ANDROID_FILES - names
+    travel = names & TRAVEL_FILES
+    result = quality.inspect(source, progress=progress.motion)
+    streams = result["streams"]
+    expected = ANDROID_FILES | TRAVEL_FILES | {"annotations.json"} | {s + ".csv" for s in streams}
+    problems = set()
+    if missing or "samples" not in end or number(end.get("elapsed_ns", "0")) <= 0:
+        problems.add("missing_evidence")
+    if names - expected:
+        problems.add("unexpected_member")
+    if travel and travel != TRAVEL_FILES:
+        problems.add("partial_travel_files")
+    problems.update(set(result["issues"]) & {
+        "no_active_streams", "summary_mismatch", "selection_mismatch", "unexpected_stream",
+        "pause_summary_mismatch", "invalid_segment_settings", "invalid_pause_transitions",
+        "invalid_event_order",
+    })
+    for stream in streams.values():
+        problems.update(set(stream["issues"]) & {"sequence_mismatch", "no_samples", "invalid_values"})
+    warnings = set(result["issues"]) - problems - {"stream_inconsistent"}
+    for stream in streams.values():
+        warnings.update(set(stream["issues"]) - problems)
+    return {
+        "status": "review" if problems else "counts_match",
+        "reason": result["end_reason"],
+        "problems": sorted(problems), "quality_warnings": sorted(warnings),
+        "streams": {name: item["count"] for name, item in streams.items()},
+        "motion_rows": progress.total_rows,
+        "travel_files": len(travel),
+    }
+
+
+def iphone(archive, progress):
+    metadata, end, duration, active, frames = checked_session(archive)
+    require(metadata["schema"] == 2)
+    limit(frames * len(active) <= MAX_ROWS)
+    sources = [decode_stream(archive, metadata, name, duration, frames, diagnose_ios=True)
+               for name in sorted(active)]
+    excluded = end.get("excluded_before_start", 0)
+    reported = end.get("timing_warnings", 0)
+    require(type(excluded) is int and 0 <= excluded <= MAX_ROWS)
+    require(type(reported) is int and 0 <= reported <= frames + excluded)
+    warnings = set()
+    if excluded:
+        warnings.add("excluded_before_start")
+    if reported:
+        warnings.add("timing")
+    for frame in checked_frames(sources, frames):
+        sample = frame[0]
+        require(all(s.status == sample.status for s in frame))
+        flags = sample.status.split("|")
+        require(sample.status == "ok" or (len(flags) == len(set(flags)) and set(flags) <= FLAGS))
+        if sample.gap or sample.received_ns < sample.measured_ns or sample.status != "ok":
+            warnings.add("timing")
+        if sample.sequence % 2048 == 0:
+            progress.motion(2048 * len(active))
+    progress.motion((frames % 2048) * len(active))
+    return {
+        "status": "counts_match", "reason": end["reason"], "motion_rows": progress.total_rows,
+        "frames": frames, "excluded_before_start": excluded, "quality_warnings": sorted(warnings),
+    }
+
+
+def recording(source, progress, report):
+    check_directory(source, progress.deadline, max_bytes=MAX_BYTES)
+    with ZipFile(source) as archive:
+        names, total = check_members(archive, progress)
+        report["archive"] = {"status": "crc_checked", "members": len(names), "expanded_bytes": total}
+        platform = read_json(archive, "metadata.json")["source"]
+        require(platform in (ANDROID, IOS))
+        report["platform"] = "android" if platform == ANDROID else "ios"
+        progress.motion(0)
+        if platform == IOS:
+            return iphone(archive, progress)
+        end = read_json(archive, "end.json")
+    return android(source, names, end, progress)
+
+
+def identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def snapshot(path, source):
+    info = os.fstat(source.fileno())
+    require(stat.S_ISREG(info.st_mode) and identity(info) == identity(path.stat()))
+    return info
+
+
+def compare(original, before, path, progress):
+    require(path.is_file())
+    with path.open("rb") as copy:
+        other = snapshot(path, copy)
+        filesystem = "same" if before.st_dev == other.st_dev else "different"
+        if os.path.samestat(before, other):
+            return {"status": "same_file", "filesystem": filesystem}
+        equal = before.st_size == other.st_size
+        original.seek(0)
+        compared = 0
+        while equal and compared < before.st_size:
+            progress.check("Compared bytes", compared)
+            chunk = original.read(min(BLOCK, before.st_size - compared))
+            require(chunk)
+            equal = chunk == copy.read(len(chunk))
+            compared += len(chunk)
+        require(identity(snapshot(path, copy)) == identity(other))
+        return {"status": "identical" if equal else "different", "filesystem": filesystem}
+
+
+def verify(path, copy=None, verbose=False):
+    progress = Progress(verbose)
+    report = {
+        "archive": {"status": "unverified"},
+        "recording": {"status": "unverified"},
+        "copy": {"status": "not_requested" if copy is None else "unverified"},
+    }
+    try:
+        require(path.is_file())
+        with path.open("rb") as source:
+            before = snapshot(path, source)
+            limit(before.st_size <= MAX_BYTES)
+            try:
+                report["recording"] = recording(source, progress, report)
+            except LimitError:
+                raise
+            except READ_ERRORS:
+                if report["archive"]["status"] == "crc_checked":
+                    report["recording"] = {"status": "invalid_or_unsupported"}
+                else:
+                    report["archive"] = {"status": "unreadable_or_unsupported"}
+            if copy is not None:
+                try:
+                    report["copy"] = compare(source, before, copy, progress)
+                except LimitError:
+                    raise
+                except READ_ERRORS:
+                    report["copy"] = {"status": "unverified"}
+            require(identity(snapshot(path, source)) == identity(before))
+            progress.check("Finished", 1)
+    except LimitError:
+        return {"status": "limit_reached"}, 2
+    except READ_ERRORS:
+        return {"status": "unreadable_or_changed"}, 2
+    stored = report["recording"]["status"]
+    copied = report["copy"]["status"]
+    if stored in ("unverified", "invalid_or_unsupported") or copied == "unverified":
+        return report, 2
+    if stored != "counts_match" or copied not in ("not_requested", "identical"):
+        return report, 1
+    return report, 0
+
+
+def main(argv=None):
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("recording", type=Path, help="private Android ZIP or iPhone share ZIP")
+    parser.add_argument("--copy", type=Path, help="compare a separate copy byte for byte")
+    parser.add_argument("--progress", action="store_true", help="report progress to stderr")
+    args = parser.parse_args(argv)
+    try:
+        report, code = verify(args.recording, args.copy, args.progress)
+    except KeyboardInterrupt:
+        print("Verification cancelled. No result.", file=sys.stderr)
+        return 130
+    print(json.dumps(report, sort_keys=True, allow_nan=False, indent=2))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
