@@ -24,15 +24,24 @@ final class Session {
         boolean strictlyIncreasing = true;
         long maxInterval = Long.MIN_VALUE, maxDelay = Long.MIN_VALUE;
         Stream(BufferedWriter writer) { this.writer = writer; }
+
+        Double measuredHz() {
+            if (count < 2 || !strictlyIncreasing) return null;
+            return (count - 1) * 1e9 / (previous - first);
+        }
     }
 
     Session(Path root, long start, Instant utc, boolean screenOff) throws IOException {
+        this(root, start, utc, screenOff, new CaptureProfile());
+    }
+
+    Session(Path root, long start, Instant utc, boolean screenOff, CaptureProfile profile) throws IOException {
         this.start = flushed = start;
         dir = Files.createDirectory(root.resolve("ski-session-" + id));
         write("metadata.json", "{\"schema\":1,\"session_id\":\"" + id
                 + "\",\"source\":\"Android SensorEvent\",\"clock\":\"elapsedRealtimeNanos\","
                 + "\"start_ns\":\"" + start + "\",\"start_utc\":\"" + utc
-                + "\",\"screen_off_enabled\":" + screenOff + ",\"requested_hz\":50}");
+                + "\",\"screen_off_enabled\":" + screenOff + "," + profile.metadataFields() + "}");
         write("events.csv", "session_elapsed_ns,event\n");
         write("device-status.csv", "session_elapsed_ns,interactive,battery_percent,power_save\n");
         write("time-anchors.csv", "session_elapsed_ns,received_utc,shift_ms\n0," + utc + ",0\n");
@@ -138,7 +147,9 @@ final class Session {
         Stream s = streams.get(name);
         if (s == null) return "登録失敗";
         if (!receiving(name, now)) return "受信なし · " + s.count;
-        return s.count + " 件" + (s.anomalies == 0 ? "" : " ・要確認 " + s.anomalies);
+        if (s.anomalies > 0) return s.count + " 件 ・要確認 " + s.anomalies;
+        Double measured = s.measuredHz();
+        return s.count + " 件" + (measured == null ? "" : String.format(Locale.ROOT, "  %.1f Hz", measured));
     }
 
     void finish(String reason, long now, Instant utc) throws IOException {
@@ -147,8 +158,7 @@ final class Session {
         for (Map.Entry<String, Stream> entry : streams.entrySet()) {
             Stream s = entry.getValue();
             try { s.writer.close(); } catch (IOException e) { error = e; }
-            String hz = s.count > 1 && s.strictlyIncreasing
-                    ? Double.toString((s.count - 1) * 1e9 / (s.previous - s.first)) : "null";
+            Double hz = s.measuredHz();
             quality.add("\"" + entry.getKey() + "\":{\"count\":" + s.count
                     + ",\"measured_hz\":" + hz + ",\"anomalies\":" + s.anomalies
                     + ",\"gaps\":" + s.gaps + ",\"early_receipts\":" + s.earlyReceipts
