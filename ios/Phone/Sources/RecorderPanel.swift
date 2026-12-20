@@ -7,6 +7,7 @@ extension SessionEnd {
         case .timeLimit: return "2時間で自動終了しました"
         case .interrupted: return "画面を離れたため中断しました"
         case .overloaded: return "保存が追いつかず中断しました"
+        case .lowStorage: return "空き容量が少ないため中断しました"
         case .error: return "センサーの記録に失敗しました"
         }
     }
@@ -49,7 +50,8 @@ struct RecorderPanel: View {
         guard model.available else { return "この端末では計測できません" }
         switch model.phase {
         case .idle:
-            if model.failedToStart { return "記録を開始できませんでした" }
+            if model.startFailure == .lowStorage { return "空き容量を増やしてから記録を開始してください" }
+            if model.startFailure != nil { return "記録を開始できませんでした" }
             guard let result = model.result else { return "記録できます" }
             return result.finalized ? result.reason.title : "保存を完了できませんでした"
         case .preparing: return "準備中"
@@ -59,7 +61,7 @@ struct RecorderPanel: View {
     }
 
     private var attention: Bool {
-        if !model.available || model.failedToStart { return true }
+        if !model.available || model.startFailure != nil { return true }
         guard let result = model.result else { return false }
         return !result.finalized || !result.reason.normal || result.timingWarnings > 0
     }

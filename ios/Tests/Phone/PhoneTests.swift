@@ -26,6 +26,13 @@ private final class TestSource: MotionSource, @unchecked Sendable {
     }
 }
 
+private final class TestSpace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes: Int64 = 0
+    func read() -> Int64 { lock.withLock { bytes } }
+    func set(_ value: Int64) { lock.withLock { bytes = value } }
+}
+
 @main
 @MainActor
 struct PhoneTests {
@@ -50,6 +57,55 @@ struct PhoneTests {
         guard let image = renderer.cgImage, let png = NSBitmapImageRep(cgImage: image)
             .representation(using: .png, properties: [:]) else { preconditionFailure("Missing render") }
         try png.write(to: URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(name + ".png"))
+    }
+
+    static func verifyStorage(_ store: SessionStore) async throws {
+        let source = TestSource()
+        let space = TestSpace()
+        let phone = PhoneModel(store: store, storage: RecordingStorage { _ in space.read() }) { source }
+        phone.setActive(true)
+        let before = try store.history().count
+        phone.start()
+        try await waitFor { phone.phase == .idle }
+        let after = try store.history().count
+        precondition(before == after && source.starts.isEmpty && phone.startFailure == .lowStorage)
+        try render(RecorderPanel(model: phone) {}, "storage-blocked", width: 320, size: .accessibility3)
+
+        space.set(RecordingStorage.startBytes)
+        phone.start()
+        try await waitFor { source.starts == [50] }
+        precondition(phone.startFailure == nil)
+        space.set(RecordingStorage.recordingBytes - 1)
+        for _ in 0..<450 where phone.phase == .recording {
+            source.send(0)
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        precondition(phone.phase != .recording)
+        try await waitFor { phone.phase == .idle }
+        guard let result = phone.result else { preconditionFailure("No completion") }
+        precondition(result.reason == .lowStorage, "Unexpected ending \(result.reason)")
+        precondition(result.finalized && result.frames > 0)
+        guard let saved = try store.history().first(where: {
+            $0.id.standardizedFileURL.path == result.directory.standardizedFileURL.path
+        }) else { preconditionFailure("Missing storage stop in history") }
+        precondition(saved.reason == .lowStorage && saved.canShare && saved.frames == result.frames)
+        try render(RecorderPanel(model: phone) {}, "storage-interrupted", width: 320, dark: true)
+        try render(SavedSessionRow(session: saved, busy: false, preparing: false, request: {}, cancel: {})
+                    .padding().background(Color.white), "storage-saved", width: 320)
+        let file = try store.export(saved)
+        file.discard()
+        let marker = saved.id.appendingPathComponent("end.json")
+        let original = try Data(contentsOf: marker)
+        var fields = try JSONSerialization.jsonObject(with: original) as! [String: Any]
+        fields["stop_detail"] = 1
+        try JSONSerialization.data(withJSONObject: fields).write(to: marker)
+        let legacy = SavedSession(directory: saved.id)
+        precondition(legacy.reason == .interrupted && legacy.canShare)
+        fields["stop_detail"] = "low_storage"
+        fields["reason"] = "stopped"
+        try JSONSerialization.data(withJSONObject: fields).write(to: marker)
+        precondition(SavedSession(directory: saved.id).reason == .stopped)
+        try original.write(to: marker)
     }
 
     static func main() async throws {
@@ -290,6 +346,7 @@ struct PhoneTests {
         history.closeShare()
         let remaining = try manager.contentsOfDirectory(atPath: store.temporary.path)
         precondition(remaining.isEmpty && manager.fileExists(atPath: channel.path))
-        print("Verified phone availability, foreground loss, stop races, rates, late callbacks, history and ZIP lifetime.")
+        try await verifyStorage(store)
+        print("Verified phone availability, foreground loss, storage, stop races, rates, late callbacks, history and ZIP lifetime.")
     }
 }

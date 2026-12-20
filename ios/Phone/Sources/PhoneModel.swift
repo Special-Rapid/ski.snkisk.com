@@ -10,6 +10,7 @@ final class PhoneModel: ObservableObject {
     let available: Bool
     let simulated: Bool
     private let makeSource: SourceBuilder
+    private let storage: RecordingStorage
     private var request: UUID?
     private var capture: MotionCapture?
     private var pendingEnd: SessionEnd?
@@ -18,10 +19,12 @@ final class PhoneModel: ObservableObject {
     @Published private(set) var phase = Phase.idle
     @Published private(set) var progress: CaptureProgress?
     @Published private(set) var result: CaptureResult?
-    @Published private(set) var failedToStart = false
+    @Published private(set) var startFailure: CaptureError?
     @Published private(set) var rate = 50
 
-    init(store: SessionStore, simulated: Bool = false, makeSource: @escaping SourceBuilder) {
+    init(store: SessionStore, simulated: Bool = false, storage: RecordingStorage = .device,
+         makeSource: @escaping SourceBuilder) {
+        self.storage = storage
         self.store = store
         self.makeSource = makeSource
         self.simulated = simulated
@@ -45,15 +48,15 @@ final class PhoneModel: ObservableObject {
         pendingEnd = nil
         result = nil
         progress = nil
-        failedToStart = false
+        startFailure = nil
         phase = .preparing
 
-        Task { [weak self, store, rate, makeSource] in
+        Task { [weak self, store, rate, makeSource, storage] in
             do {
                 let prepared = try await Task.detached(priority: .userInitiated) { [weak self] in
                     try store.prepare()
                     return try MotionCapture(parent: store.records, requestedHz: rate,
-                                             source: makeSource(), deferStart: true) { [weak self] result in
+                                             source: makeSource(), deferStart: true, storage: storage) { [weak self] result in
                         Task { @MainActor in self?.complete(result, for: id) }
                     }
                 }.value
@@ -75,7 +78,7 @@ final class PhoneModel: ObservableObject {
                 }
             } catch {
                 guard let self, self.request == id else { return }
-                self.failedToStart = true
+                self.startFailure = error as? CaptureError ?? .preparation
                 self.request = nil
                 self.phase = .idle
             }

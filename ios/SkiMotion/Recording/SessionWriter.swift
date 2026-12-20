@@ -25,6 +25,11 @@ enum AttitudeDirection: String {
 enum SessionEnd: String {
     case stopped, interrupted, overloaded, error
     case timeLimit = "time_limit"
+    case lowStorage = "low_storage"
+
+    // Keep the shared and legacy reason generic. Only local history reads the detail.
+    var markerReason: String { self == .lowStorage ? Self.interrupted.rawValue : rawValue }
+    var stopDetail: String? { self == .lowStorage ? rawValue : nil }
 }
 
 /// One timestamp pair covers all four values from the same device motion callback.
@@ -187,6 +192,7 @@ struct FrameTiming: Codable, Sendable {
 
 private struct EndMarker: Encodable {
     let reason, elapsedNs, endUtc: String
+    let stopDetail: String?
     let samples, frames, clockShifts, timingWarnings: Int
     let timing: FrameTiming
     let timingCheck: String
@@ -373,8 +379,9 @@ final class SessionWriter {
                 files.removeValue(forKey: stream)
             }
             try observeClock(end, utc)
-            let marker = EndMarker(reason: reason.rawValue, elapsedNs: String(end - start),
-                                   endUtc: formatter.string(from: utc), samples: frameCount * Stream.allCases.count,
+            let marker = EndMarker(reason: reason.markerReason, elapsedNs: String(end - start),
+                                   endUtc: formatter.string(from: utc), stopDetail: reason.stopDetail,
+                                   samples: frameCount * Stream.allCases.count,
                                    frames: frameCount, clockShifts: shifts, timingWarnings: timingWarnings,
                                    timing: timing,
                                    timingCheck: timing.check(session: id, elapsedNs: end - start, shifts: shifts))
