@@ -50,3 +50,9 @@ jobs:
           java-version: '17'
           cache: gradle
       - run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - name: Check a Kotlin motion-only export against the Python replay contract
+        run: |
+          recording=app/build/test-recordings/android-motion.zip
+          python3 -B analysis/verify_backup.py "$recording"
+          python3 -B analysis/replay.py "$recording" --order received
+          python3 -B analysis/waveform.py "$recording" --stream gyroscope --output "$RUNNER_TEMP/gyro-wave"

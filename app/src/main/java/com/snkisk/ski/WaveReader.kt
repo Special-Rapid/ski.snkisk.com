@@ -2,19 +2,13 @@ package com.snkisk.ski
 
 import org.json.JSONObject
 import java.io.File
-import java.io.FileInputStream
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.util.concurrent.CancellationException
 import kotlin.math.abs
 
 private const val CSV_LIMIT = 512L * 1024 * 1024
 private const val EVENT_LIMIT = 1024L * 1024
 private const val ROW_LIMIT = 2_000_000
-private const val HEADER = "session_id,stream_id,sequence,native_timestamp_ns,session_elapsed_ns," +
-    "received_elapsed_ns,received_utc,accuracy,status,values_native"
-
 internal val waveSensors = listOf(MotionSensors.ACCELERATION, MotionSensors.GYROSCOPE)
 
 internal fun SessionQuality.waveChoices() = streams.filter {
@@ -22,45 +16,11 @@ internal fun SessionQuality.waveChoices() = streams.filter {
         (it.count ?: 0L) > 0
 }.map { it.sensor }
 
-private fun checkRunning() {
-    if (Thread.currentThread().isInterrupted) throw CancellationException()
-}
-
 private fun size(file: File, maximum: Long): Long {
     require(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS))
     val length = Files.size(file.toPath())
     if (length > maximum) throw WaveLimit()
     return length
-}
-
-/** Seek only to validated row boundaries. The logger writes one short ASCII line per event. */
-private inline fun readLines(file: File, start: Long, end: Long, visit: (Long, String) -> Unit) {
-    val buffer = ByteArray(65536)
-    val line = ByteArray(1024)
-    FileInputStream(file).use { input ->
-        input.channel.position(start)
-        var from = start
-        var offset = start
-        var count = 0
-        while (offset < end) {
-            checkRunning()
-            val n = input.read(buffer, 0, minOf(buffer.size.toLong(), end - offset).toInt())
-            if (n <= 0) throw IOException()
-            for (i in 0 until n) {
-                val b = buffer[i]
-                if (b == 10.toByte()) {
-                    visit(from, String(line, 0, count, Charsets.US_ASCII))
-                    from = offset + i + 1
-                    count = 0
-                } else {
-                    require(count < line.size)
-                    line[count++] = b
-                }
-            }
-            offset += n
-        }
-        require(count == 0)
-    }
 }
 
 private fun readPauses(report: SessionQuality): List<TimeSpan> {
@@ -75,7 +35,7 @@ private fun readPauses(report: SessionQuality): List<TimeSpan> {
     var open: Long? = null
     val length = size(file, EVENT_LIMIT)
     require(length > 0)
-    readLines(file, 0, length) { offset, line ->
+    readRecordingLines(file, 0, length) { offset, line ->
         if (offset == 0L) {
             require(line == "session_elapsed_ns,event")
         } else {
@@ -166,11 +126,11 @@ internal class WaveIndex private constructor(
 
     fun page(number: Int): Wave {
         val (start, end) = bounds(number)
-        checkRunning()
+        checkReaderRunning()
         require(file.lastModified() == modified && size(file, CSV_LIMIT) == offsets.last())
         val trace = WaveBuilder(start, end, width, overview.pauses)
         val row = SensorRow(parser.session, parser.sensor, parser.origin, parser.duration)
-        readLines(file, offsets[number], offsets[number + 1]) { _, line ->
+        readRecordingLines(file, offsets[number], offsets[number + 1]) { _, line ->
             row.read(line)
             trace.add(row.measured, row.received, row.sequence, row.xyz)
         }
@@ -179,7 +139,7 @@ internal class WaveIndex private constructor(
 
     companion object {
         fun open(report: SessionQuality, sensor: MotionSensors, width: Int): WaveIndex {
-            checkRunning()
+            checkReaderRunning()
             require(sensor in report.waveChoices())
             val expected = requireNotNull(report.streams.single { it.sensor == sensor }.count)
             val saved = report.session
@@ -200,9 +160,9 @@ internal class WaveIndex private constructor(
             val pages = ((duration + PAGE_NS - 1) / PAGE_NS).toInt()
             val offsets = LongArray(pages + 1) { length }
             var next = 0
-            readLines(file, 0, length) { offset, line ->
+            readRecordingLines(file, 0, length) { offset, line ->
                 if (offset == 0L) {
-                    require(line == HEADER)
+                    require(line == RECORDING_HEADER)
                 } else {
                     parser.read(line)
                     trace.add(parser.measured, parser.received, parser.sequence, parser.xyz)
