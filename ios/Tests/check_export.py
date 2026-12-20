@@ -49,7 +49,7 @@ def read_export(path, source, expected):
         assert UUID(ident).version == 4 and ident != original["session_id"]
         end = json.loads(zip_file.read("end.json"))
         assert end["frames"] == expected and end["samples"] == expected * 4
-        assert "end_utc" not in end and "timing" not in end
+        assert "end_utc" not in end and "timing" not in end and "timing_check" not in end
         normalized = {}
         for member in zip_file.namelist():
             text = zip_file.read(member).decode()

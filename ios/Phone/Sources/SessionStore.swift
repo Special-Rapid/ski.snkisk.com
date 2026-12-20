@@ -24,6 +24,7 @@ struct SavedSession: Identifiable, Sendable {
 
     private struct Details: Decodable {
         let timing: FrameTiming
+        let timingCheck: String
         let clockShifts: Int
     }
 
@@ -70,7 +71,9 @@ struct SavedSession: Identifiable, Sendable {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         if let marker, let details = try? decoder.decode(Details.self, from: marker),
            (0...(frames + 1)).contains(details.clockShifts),
-           details.timing.matches(frames: frames, warnings: warnings, elapsedNs: elapsed) {
+           details.timing.matches(frames: frames, warnings: warnings, elapsedNs: elapsed),
+           details.timingCheck == details.timing.check(session: header.session_id, elapsedNs: elapsed,
+                                                       shifts: details.clockShifts) {
             timing = details.timing
             clockShifts = details.clockShifts
         } else {

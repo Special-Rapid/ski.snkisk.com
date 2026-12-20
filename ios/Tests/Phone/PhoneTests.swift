@@ -132,12 +132,66 @@ struct PhoneTests {
         let originalMarker = try Data(contentsOf: marker)
         var end = try JSONSerialization.jsonObject(with: originalMarker) as! [String: Any]
         var timing = end["timing"] as! [String: Any]
+        let stored = end
         timing["gaps"] = 10
         for value: Any? in [nil, "missing", timing] {
             end["timing"] = value
             try JSONSerialization.data(withJSONObject: end).write(to: marker)
             let loaded = SavedSession(directory: clean.id)
             precondition(loaded.frames == 3 && loaded.timing == nil && loaded.canShare)
+        }
+        // Exercise the arithmetic checks independently of accidental disk corruption.
+        func checked(_ fields: [String: Any], for directory: URL) throws -> Data {
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let raw = try JSONSerialization.data(withJSONObject: fields["timing"]!)
+            let summary = try decoder.decode(FrameTiming.self, from: raw)
+            let id = String(directory.lastPathComponent.dropFirst("ski-session-".count))
+            var result = fields
+            result["timing_check"] = summary.check(session: id, elapsedNs: Int64(fields["elapsed_ns"] as! String)!,
+                                                    shifts: fields["clock_shifts"] as! Int)
+            return try JSONSerialization.data(withJSONObject: result)
+        }
+        // A plausible maximum cannot be distinguished by arithmetic checks alone.
+        for change in ["timing_check", "clock_shifts", "max_delay_ns", "elapsed_ns"] {
+            var edited = stored
+            if change == "timing_check" { edited.removeValue(forKey: change) }
+            if change == "clock_shifts" { edited[change] = 1 }
+            if change == "elapsed_ns" { edited[change] = "700000000" }
+            if change == "max_delay_ns" {
+                var valid = stored["timing"] as! [String: Any]
+                valid[change] = 1
+                edited["timing"] = valid
+            }
+            try JSONSerialization.data(withJSONObject: edited).write(to: marker)
+            let loaded = SavedSession(directory: clean.id)
+            precondition(loaded.canShare && loaded.timing == nil && loaded.clockShifts == nil)
+        }
+
+        // Only the second frame can carry pairwise flags. A reversed receipt
+        // across a 100 ms rise requires more than 100 ms of delivery variation.
+        for (reversed, flagged, delay, valid) in [
+            (true, 2, 1_000_000, false), (true, 1, 1_000_000, true),
+            (false, 1, 1_000_000, false), (false, 1, 100_000_000, false),
+            (false, 1, 100_000_001, true)
+        ] {
+            var pair = stored
+            pair["frames"] = 2
+            pair["samples"] = 8
+            pair["elapsed_ns"] = "200000000"
+            pair["timing_warnings"] = flagged
+            var metrics = stored["timing"] as! [String: Any]
+            metrics["frames"] = 2
+            metrics["warnings"] = flagged
+            metrics["reversals"] = reversed ? 1 : 0
+            metrics["receipt_reversals"] = 1
+            metrics["max_delay_ns"] = delay
+            metrics["max_interval_ns"] = reversed ? nil : 100_000_000
+            metrics["span_ns"] = reversed ? nil : 100_000_000
+            pair["timing"] = metrics
+            try checked(pair, for: clean.id).write(to: marker)
+            let loaded = SavedSession(directory: clean.id)
+            precondition(loaded.canShare && (loaded.timing != nil) == valid)
         }
         // Three ordered frames give exactly two intervals. At least one is the reported maximum.
         end["elapsed_ns"] = "700000000"
@@ -154,7 +208,7 @@ struct PhoneTests {
             timing["max_interval_ns"] = 300_000_000
             timing["span_ns"] = span
             end["timing"] = timing
-            try JSONSerialization.data(withJSONObject: end).write(to: marker)
+            try checked(end, for: clean.id).write(to: marker)
             let loaded = SavedSession(directory: clean.id)
             precondition(loaded.canShare && (loaded.timing != nil) == valid)
         }
@@ -172,7 +226,7 @@ struct PhoneTests {
             receipt["max_delay_ns"] = early ? nil : 1_000_000_000
             receipt["max_early_ns"] = early ? 1_000_000_000 : nil
             markerFields["timing"] = receipt
-            try JSONSerialization.data(withJSONObject: markerFields).write(to: single)
+            try checked(markerFields, for: partial.id).write(to: single)
             let outOfRange = SavedSession(directory: partial.id)
             precondition(outOfRange.canShare && outOfRange.timing == nil)
         }
@@ -188,7 +242,7 @@ struct PhoneTests {
             receipt["max_delay_ns"] = early == 0 ? 0 : nil
             receipt["max_early_ns"] = early == 0 ? nil : 1
             markerFields["timing"] = receipt
-            try JSONSerialization.data(withJSONObject: markerFields).write(to: single)
+            try checked(markerFields, for: partial.id).write(to: single)
             let loaded = SavedSession(directory: partial.id)
             precondition(loaded.canShare && (loaded.timing != nil) == valid)
         }

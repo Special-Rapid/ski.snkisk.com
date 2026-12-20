@@ -33,7 +33,7 @@ The [replay tool](../analysis/README.md#replay-and-comparison) handles unit and 
 
 ## Timing in history
 
-Open 記録品質を見る in history after recording. All four channels share a Core Motion timestamp and receipt time. The writer updates one summary per frame and embeds it in the private `end.json` as `timing`. The phone checks the summary against the end marker without reopening the CSV files. If an older session lacks the summary or details fail validation, history still shows the available session data. The relative-time ZIP retains its existing seven members and excludes this local summary.
+Open 記録品質を見る in history after recording. All four channels share a Core Motion timestamp and receipt time. The writer updates one summary per frame and embeds it in the private `end.json` as `timing`. The phone checks time and count bounds and verifies a versioned CRC-32 over the session ID, counts and durations without reopening the CSV files. This detects accidental changes to the saved summary. It cannot detect incorrect measurements or establish that the CSV contents match the summary. If an older session lacks the summary or details fail validation, history still shows the available session data. The relative-time ZIP retains its existing seven members and excludes this local summary.
 
 - Measured Hz is the number of intervals divided by the seconds between the first and last measurement. It is unavailable with fewer than two frames, a measurement before recording started, a duplicate or a reversal. The live acceptance average on the recording screen measures callbacks per elapsed second.
 - A gap is a positive measurement interval over 250 ms. The gap count cannot determine the number of missing frames. The maximum interval uses positive intervals only.

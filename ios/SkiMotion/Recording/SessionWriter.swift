@@ -97,6 +97,28 @@ struct FrameTiming: Codable, Sendable {
         return issues.isEmpty ? "ok" : issues.joined(separator: "|")
     }
 
+    // The optional details are a cache. Bind them to this session so a damaged or
+    // misplaced summary can be ignored without reading every CSV during history load.
+    func check(session: String, elapsedNs: Int64, shifts: Int) -> String {
+        let counts = [frames, warnings, beforeStart, receiptBeforeStart, reversals,
+                      duplicates, receiptReversals, gaps, earlyReceipts, shifts]
+        let durations = [elapsedNs, spanNs ?? -1, maxIntervalNs ?? -1, maxDelayNs ?? -1, maxEarlyNs ?? -1]
+        // CRC-32/ISO-HDLC over the UUID and fixed-width little-endian integers.
+        // Durations are nonnegative. -1 denotes a missing value in version 1.
+        var bytes = Array(session.utf8)
+        for number in counts.map({ Int64($0) }) + durations {
+            withUnsafeBytes(of: number.littleEndian) { bytes.append(contentsOf: $0) }
+        }
+        var crc = UInt32.max
+        for byte in bytes {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 {
+                crc = (crc >> 1) ^ (crc & 1 == 0 ? 0 : 0xedb88320)
+            }
+        }
+        return "v1-" + String(~crc, radix: 16)
+    }
+
     func matches(frames expected: Int, warnings flagged: Int, elapsedNs: Int64) -> Bool {
         guard (0...(Int.max / 4)).contains(expected) else { return false }
         let pairs = max(0, expected - 1)
@@ -108,9 +130,9 @@ struct FrameTiming: Codable, Sendable {
               receiptBeforeStart <= beforeStart + earlyReceipts,
               beforeStart + earlyReceipts - receiptBeforeStart <= warnings,
               beforeStart <= receiptBeforeStart || (maxDelayNs ?? 0) > 0,
-              causes.reduce(0, { min(warnings, $0 + $1) }) == warnings,
               reversals + duplicates + gaps <= min(pairs, warnings), receiptReversals <= pairs,
-              earlyReceipts > 0 || maxDelayNs != 0 || receiptReversals == reversals,
+              // Pairwise flags can occupy only the frames after the first one.
+              warnings <= beforeStart + earlyReceipts + min(pairs, reversals + duplicates + gaps + receiptReversals),
               (maxDelayNs != nil) == (frames > earlyReceipts), (maxDelayNs ?? 0) >= 0,
               (maxEarlyNs != nil) == (earlyReceipts > 0), (maxEarlyNs ?? 1) > 0,
               beforeStart > 0 || (maxIntervalNs ?? 0) <= elapsedNs,
@@ -123,7 +145,27 @@ struct FrameTiming: Codable, Sendable {
             guard beforeStart > 0 || spanNs <= elapsedNs,
                   fits(span: spanNs, largest: maxIntervalNs, intervals: pairs) else { return false }
         }
-        return true
+        return fitsReceiptOrder(pairs: pairs)
+    }
+
+    private func fitsReceiptOrder(pairs: Int) -> Bool {
+        // For receipts to reverse, the measurement interval must be strictly
+        // smaller than the possible change in signed delivery delay.
+        let (range, overflow) = (maxDelayNs ?? 0).addingReportingOverflow(maxEarlyNs ?? 0)
+        if overflow { return true }
+        let spread = range - (maxDelayNs == nil && earlyReceipts > 0 ? 1 : 0)
+        if spread == 0 { return receiptReversals == reversals }
+        let rising = pairs - reversals - duplicates
+        let required = receiptReversals - reversals - duplicates
+        guard required > 0, let largest = maxIntervalNs else { return true }
+        guard spread > 1, largest < spread || required < rising,
+              spread > Self.gapNs + 1 || required <= rising - gaps else { return false }
+        guard let spanNs else { return true }
+        // A run of reversed receipts loses at least one ns per step.
+        if required == pairs { return spanNs <= spread - Int64(pairs) }
+        let (unrestricted, large) = Int64(pairs - required).multipliedReportingOverflow(by: largest)
+        if large || unrestricted >= spanNs { return true }
+        return (spanNs - unrestricted - 1) / (spread - 1) < Int64(required)
     }
 
     private func fits(span: Int64, largest: Int64, intervals: Int) -> Bool {
@@ -147,6 +189,7 @@ private struct EndMarker: Encodable {
     let reason, elapsedNs, endUtc: String
     let samples, frames, clockShifts, timingWarnings: Int
     let timing: FrameTiming
+    let timingCheck: String
 }
 
 private enum Stream: String, CaseIterable {
@@ -333,7 +376,8 @@ final class SessionWriter {
             let marker = EndMarker(reason: reason.rawValue, elapsedNs: String(end - start),
                                    endUtc: formatter.string(from: utc), samples: frameCount * Stream.allCases.count,
                                    frames: frameCount, clockShifts: shifts, timingWarnings: timingWarnings,
-                                   timing: timing)
+                                   timing: timing,
+                                   timingCheck: timing.check(session: id, elapsedNs: end - start, shifts: shifts))
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             encoder.keyEncodingStrategy = .convertToSnakeCase

@@ -122,6 +122,13 @@ struct RecordingTests {
                                     first: a.measured, previous: a)
                 try check(combined.matches(frames: 2, warnings: combined.warnings, elapsedNs: 250_000_001),
                           "Rejected a possible timing pair")
+                for c in pairs {
+                    var triple = combined
+                    _ = triple.append(measured: c.measured, received: c.received, start: 1,
+                                      first: a.measured, previous: b)
+                    try check(triple.matches(frames: 3, warnings: triple.warnings, elapsedNs: 250_000_001),
+                              "Rejected a possible timing triple")
+                }
             }
         }
 
