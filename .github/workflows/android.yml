@@ -20,6 +20,11 @@ jobs:
           xcrun --sdk iphonesimulator swiftc -swift-version 6 -warnings-as-errors \
             -target arm64-apple-ios16.0-simulator -parse-as-library -emit-library \
             ios/SkiMotion/Recording/*.swift -o "$RUNNER_TEMP/libSkiRecording.dylib"
+      - name: Compile the archive library for the iOS Simulator
+        working-directory: ios
+        run: |
+          xcodebuild -scheme SkiMotionArchive -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ArchiveBuild" CODE_SIGNING_ALLOWED=NO build
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -30,7 +35,9 @@ jobs:
       - name: Check synthetic session archives
         run: python3 -B -m unittest discover -s analysis -v
       - name: Check a Swift recording against the Python replay contract
-        run: python3 -B ios/Tests/check_archive.py
+        run: |
+          swift build --package-path ios --scratch-path "$RUNNER_TEMP/swift" -c release --product ArchiveChecks
+          python3 -B ios/Tests/check_archive.py --exporter "$RUNNER_TEMP/swift/release/ArchiveChecks"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

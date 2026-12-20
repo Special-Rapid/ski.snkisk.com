@@ -21,8 +21,8 @@ On Android 8 or later, open Ski Motion while stationary. Use 記録条件を変�
 
 In history, tap 区間を編集 on a completed session to label spans such as walking or standing still. Enter seconds from the start, leaving the end empty to include the exact recording end. The ZIP includes the edit history, including deleted labels.
 
-[Android implementation and format](app/README.md) · [iOS Core Motion capture](ios/README.md) · [Project](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
+[Android implementation and format](app/README.md) · [iOS capture and export](ios/README.md) · [Project](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
 
-Next steps include screen-off field validation, the iOS interface and export, and turn detection. The prototype does not score runs or support on-slope use.
+Next steps include screen-off field validation, the iOS interface and turn detection. The prototype does not score runs or support on-slope use.
 
 [Check and replay motion logs](analysis/README.md) locally. Cross-platform comparisons use synthetic iOS data.

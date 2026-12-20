@@ -20,7 +20,7 @@ Original archives stay local. An incomplete export may contain a partial final r
 
 ## Replay and comparison
 
-Use Python 3.9 or later. Only data from a normal stop or time limit is replayed. Check the archive first with the quality CLI above. Replay checks the selected streams and does not establish archive completeness, valid skiing movements or real phone alignment.
+Use Python 3.9 or later. Only data from a normal stop or time limit is replayed. For Android, check the archive first with the quality CLI above. Replay checks the selected streams and does not establish archive completeness, valid skiing movements or real phone alignment.
 
 ```sh
 python3 -B analysis/replay.py /path/to/session.zip --stream gravity --stream gyroscope
@@ -34,6 +34,16 @@ By default the tool prints a summary at full speed. The optional `--samples` fla
 - Speed 0 runs immediately. Speeds 0.1 through 1000 schedule events from a shared monotonic origin for up to three hours of recorded offsets. Timing depends on the host and the consumer.
 - Exit 0 means processing finished without timing or matching warnings. Exit 1 indicates missing sequences, measurement gaps, early receipts, unmatched times or incompatible attitude start times. Exit 2 indicates invalid input or an unsupported selection. Review `max_difference` independently of the exit code.
 - Comparison matches **exact relative measurement times**. It reports unmatched counts and the maximum Euclidean vector distance or shortest angular distance (radians). Different initial attitude times or no overlapping measurements yield a null difference. This is intended for paired synthetic inputs. Two independently started devices require separate synchronization.
+
+### Relative iOS exports
+
+The [Swift exporter](../ios/README.md#export-on-explicit-request) uses schema 2, a `sessionElapsed` clock and `start_ns` set to `"0"`. Measurements and receipts are relative integer ns. Native uptime and UTC columns are absent. A new session ID joins rows in this ZIP only. The end marker declares the emitted frames and samples, the number excluded before capture, and timing warnings in the source.
+
+Replay requires exactly the four motion CSVs, metadata, sensor capabilities and end marker. It checks the selected channels for matching frame counts, sequence and time. Unselected rows are not independently verified. For uncalibrated device data, run the following command.
+
+```sh
+python3 -B analysis/replay.py recording.zip --stream gravity --stream linear-acceleration --stream rotation-rate
+```
 
 ### Coordinate contract
 
