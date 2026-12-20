@@ -1,6 +1,7 @@
 package com.snkisk.ski
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.format.DateFormat
@@ -127,6 +128,18 @@ class QualityActivity : Activity() {
             if ((report.clockShifts ?: 0) > 0) {
                 label("端末の時計に1秒を超えるずれが ${report.clockShifts} 回ありました。", color = red)
             }
+        }
+        if (report.waveChoices().isNotEmpty()) {
+            page.addView(Button(this).apply {
+                text = "動きの波形を見る"
+                setTextColor(0xffffffff.toInt())
+                setBackgroundColor(teal)
+                minHeight = dp(48)
+                setOnClickListener {
+                    startActivity(Intent(this@QualityActivity, WaveActivity::class.java)
+                        .putExtra("session", saved.dir.name))
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
         recordingDetails(report, separator)
         label("センサー別の品質", 18f, title = true)
