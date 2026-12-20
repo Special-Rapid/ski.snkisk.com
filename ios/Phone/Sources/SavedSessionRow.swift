@@ -6,6 +6,7 @@ struct SavedSessionRow: View {
     let preparing: Bool
     let request: () -> Void
     let cancel: () -> Void
+    @State private var showingQuality = false
     @Environment(\.colorScheme) private var scheme
     private var colors: PhonePalette { PhonePalette(scheme) }
 
@@ -20,11 +21,33 @@ struct SavedSessionRow: View {
             if let reason = session.reason, let rate = session.rate {
                 Text(reason.title).font(.subheadline.weight(.semibold))
                     .foregroundStyle(reason.normal ? colors.teal : colors.warning)
-                Text("\(clockText(session.seconds))  ·  \(rate) Hz  ·  \(session.frames) フレーム")
+                Text("\(clockText(session.seconds))  ·  設定 \(rate) Hz  ·  \(session.frames) フレーム")
                     .font(.subheadline.monospacedDigit())
                 if session.warnings > 0 {
                     Text("時刻に注意が必要なフレームが \(session.warnings) 件あります。")
                         .foregroundStyle(colors.warning)
+                }
+                if let timing = session.timing, let shifts = session.clockShifts, session.frames > 0 {
+                    let hz = timing.measuredHz.map { String(format: "%.1f Hz", $0) } ?? "算出不可"
+                    Text(timing.frames > 1 ? "実測 \(hz)　250 ms超 \(timing.gaps) 回" : "実測頻度は2件以上で算出します。")
+                        .font(.subheadline.monospacedDigit())
+                        .accessibilityIdentifier("measuredRate")
+                    if shifts > 0 {
+                        Text("端末の時計にずれがあります。").foregroundStyle(colors.warning)
+                    }
+                    Button {
+                        showingQuality.toggle()
+                    } label: {
+                        Label(showingQuality ? "記録品質を閉じる" : "記録品質を見る",
+                              systemImage: showingQuality ? "chevron.up" : "chevron.down")
+                            .font(.headline).frame(minHeight: 44)
+                    }.buttonStyle(.plain).foregroundStyle(colors.teal)
+                        .accessibilityIdentifier("timing")
+                    if showingQuality {
+                        TimingDetails(timing: timing, shifts: shifts)
+                    }
+                } else if session.frames > 0 {
+                    Text("時刻の詳細は確認できません。").font(.subheadline)
                 }
                 if !session.canShare { Text("共有できるデータがありません。") }
             } else {
@@ -47,5 +70,42 @@ struct SavedSessionRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 12)
+    }
+}
+
+struct TimingDetails: View {
+    let timing: FrameTiming
+    let shifts: Int
+    @Environment(\.colorScheme) private var scheme
+
+    private func duration(_ ns: Int64?) -> String {
+        guard let ns else { return "算出不可" }
+        return String(format: "%.2f ms", Double(ns) / 1e6)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("4種類のデータに共通の測定時刻です。")
+                .accessibilityIdentifier("timingDetails")
+            Text("最大測定間隔　\(duration(timing.maxIntervalNs))")
+            Text("測定時刻の逆転 \(timing.reversals) 回　重複 \(timing.duplicates) 回")
+            Text("最大受信遅延　\(duration(timing.maxDelayNs))")
+            if timing.earlyReceipts > 0 {
+                Text("測定より早い受信 \(timing.earlyReceipts) 回　最大 \(duration(timing.maxEarlyNs))")
+            }
+            if timing.receiptReversals > 0 {
+                Text("受信時刻の逆転 \(timing.receiptReversals) 回")
+            }
+            if timing.beforeStart > 0 || timing.receiptBeforeStart > 0 {
+                Text("開始より前の測定 \(timing.beforeStart) 回　受信 \(timing.receiptBeforeStart) 回")
+            }
+            if shifts > 0 { Text("端末の時計のずれ \(shifts) 回") }
+            Text("250 ms超は測定間隔が長く空いた回数です。欠けたデータの件数は分かりません。")
+                .font(.footnote)
+        }
+        .font(.subheadline.monospacedDigit())
+        .foregroundStyle(PhonePalette(scheme).ink)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.bottom, 8)
     }
 }

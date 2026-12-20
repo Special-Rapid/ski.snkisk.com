@@ -88,7 +88,10 @@ struct PhoneTests {
         phone.start()
         phone.select(25)
         try await waitFor { source.starts == [100] }
-        for _ in 0..<3 { source.send(0) }
+        for _ in 0..<3 {
+            source.send(0)
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
         try await waitFor { phone.progress?.accepted == 3 }
         precondition(phone.phase == .recording && phone.rate == 100)
         try render(RecorderPanel(model: phone) {}, "recording", dark: true)
@@ -122,6 +125,140 @@ struct PhoneTests {
             preconditionFailure("Missing session state")
         }
         precondition(clean.rate == 100 && clean.frames == 3 && partial.rate == 25)
+        precondition(clean.timing?.frames == 3 && clean.timing?.maxDelayNs == 0)
+        precondition(partial.timing?.frames == 1 && partial.timing?.measuredHz == nil)
+        precondition(partial.timing?.maxIntervalNs == nil)
+        let marker = clean.id.appendingPathComponent("end.json")
+        let originalMarker = try Data(contentsOf: marker)
+        var end = try JSONSerialization.jsonObject(with: originalMarker) as! [String: Any]
+        var timing = end["timing"] as! [String: Any]
+        let stored = end
+        timing["gaps"] = 10
+        for value: Any? in [nil, "missing", timing] {
+            end["timing"] = value
+            try JSONSerialization.data(withJSONObject: end).write(to: marker)
+            let loaded = SavedSession(directory: clean.id)
+            precondition(loaded.frames == 3 && loaded.timing == nil && loaded.canShare)
+        }
+        // Exercise the arithmetic checks independently of accidental disk corruption.
+        func checked(_ fields: [String: Any], for directory: URL) throws -> Data {
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let raw = try JSONSerialization.data(withJSONObject: fields["timing"]!)
+            let summary = try decoder.decode(FrameTiming.self, from: raw)
+            let id = String(directory.lastPathComponent.dropFirst("ski-session-".count))
+            var result = fields
+            result["timing_check"] = summary.check(session: id, elapsedNs: Int64(fields["elapsed_ns"] as! String)!,
+                                                    shifts: fields["clock_shifts"] as! Int)
+            return try JSONSerialization.data(withJSONObject: result)
+        }
+        // A plausible maximum cannot be distinguished by arithmetic checks alone.
+        for change in ["timing_check", "clock_shifts", "max_delay_ns", "elapsed_ns"] {
+            var edited = stored
+            if change == "timing_check" { edited.removeValue(forKey: change) }
+            if change == "clock_shifts" { edited[change] = 1 }
+            if change == "elapsed_ns" { edited[change] = "700000000" }
+            if change == "max_delay_ns" {
+                var valid = stored["timing"] as! [String: Any]
+                valid[change] = 1
+                edited["timing"] = valid
+            }
+            try JSONSerialization.data(withJSONObject: edited).write(to: marker)
+            let loaded = SavedSession(directory: clean.id)
+            precondition(loaded.canShare && loaded.timing == nil && loaded.clockShifts == nil)
+        }
+
+        // Only the second frame can carry pairwise flags. A reversed receipt
+        // across a 100 ms rise requires more than 100 ms of delivery variation.
+        for (reversed, flagged, delay, valid) in [
+            (true, 2, 1_000_000, false), (true, 1, 1_000_000, true),
+            (false, 1, 1_000_000, false), (false, 1, 100_000_000, false),
+            (false, 1, 100_000_001, true)
+        ] {
+            var pair = stored
+            pair["frames"] = 2
+            pair["samples"] = 8
+            pair["elapsed_ns"] = "200000000"
+            pair["timing_warnings"] = flagged
+            var metrics = stored["timing"] as! [String: Any]
+            metrics["frames"] = 2
+            metrics["warnings"] = flagged
+            metrics["reversals"] = reversed ? 1 : 0
+            metrics["receipt_reversals"] = 1
+            metrics["max_delay_ns"] = delay
+            metrics["max_interval_ns"] = reversed ? nil : 100_000_000
+            metrics["span_ns"] = reversed ? nil : 100_000_000
+            pair["timing"] = metrics
+            try checked(pair, for: clean.id).write(to: marker)
+            let loaded = SavedSession(directory: clean.id)
+            precondition(loaded.canShare && (loaded.timing != nil) == valid)
+        }
+        // Three ordered frames give exactly two intervals. At least one is the reported maximum.
+        end["elapsed_ns"] = "700000000"
+        for (gaps, span, valid) in [
+            (2, 400_000_000, false), (2, 550_000_000, false), (2, 550_000_001, true),
+            (2, 600_000_000, true), (2, 600_000_001, false),
+            (1, 300_000_000, false), (1, 300_000_001, true), (1, 550_000_000, true),
+            (1, 550_000_001, false)
+        ] {
+            end["timing_warnings"] = gaps
+            timing["warnings"] = gaps
+            timing["gaps"] = gaps
+            timing["max_delay_ns"] = 0
+            timing["max_interval_ns"] = 300_000_000
+            timing["span_ns"] = span
+            end["timing"] = timing
+            try checked(end, for: clean.id).write(to: marker)
+            let loaded = SavedSession(directory: clean.id)
+            precondition(loaded.canShare && (loaded.timing != nil) == valid)
+        }
+        // Recreate a plausible end marker with a single receipt outside its declared duration.
+        let single = partial.id.appendingPathComponent("end.json")
+        let bytes = try Data(contentsOf: single)
+        var markerFields = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+        var receipt = markerFields["timing"] as! [String: Any]
+        markerFields["elapsed_ns"] = "80000000"
+        for early in [false, true] {
+            let warnings = early ? 1 : 0
+            markerFields["timing_warnings"] = warnings
+            receipt["warnings"] = warnings
+            receipt["early_receipts"] = warnings
+            receipt["max_delay_ns"] = early ? nil : 1_000_000_000
+            receipt["max_early_ns"] = early ? 1_000_000_000 : nil
+            markerFields["timing"] = receipt
+            try checked(markerFields, for: partial.id).write(to: single)
+            let outOfRange = SavedSession(directory: partial.id)
+            precondition(outOfRange.canShare && outOfRange.timing == nil)
+        }
+        for (measuredBefore, receivedBefore, early, valid) in [
+            (0, 1, 0, false), (1, 0, 0, false), (1, 0, 1, false),
+            (1, 1, 0, true), (0, 1, 1, true), (1, 1, 1, true)
+        ] {
+            markerFields["timing_warnings"] = 1
+            receipt["warnings"] = 1
+            receipt["before_start"] = measuredBefore
+            receipt["receipt_before_start"] = receivedBefore
+            receipt["early_receipts"] = early
+            receipt["max_delay_ns"] = early == 0 ? 0 : nil
+            receipt["max_early_ns"] = early == 0 ? nil : 1
+            markerFields["timing"] = receipt
+            try checked(markerFields, for: partial.id).write(to: single)
+            let loaded = SavedSession(directory: partial.id)
+            precondition(loaded.canShare && (loaded.timing != nil) == valid)
+        }
+        try bytes.write(to: single)
+        try originalMarker.write(to: marker)
+        if let valid = clean.timing {
+            try render(TimingDetails(timing: valid, shifts: 0).padding()
+                .background(PhonePalette(.dark).background), "quality-dark", width: 320, dark: true)
+        }
+        var uneven = FrameTiming()
+        _ = uneven.append(measured: 0, received: 3_000_000, start: 0, first: nil, previous: nil)
+        _ = uneven.append(measured: 278_000_000, received: 275_000_000, start: 0,
+                          first: 0, previous: (0, 3_000_000))
+        precondition(uneven.gaps == 1 && uneven.earlyReceipts == 1 && uneven.warnings == 1)
+        try render(TimingDetails(timing: uneven, shifts: 1).padding().background(Color.white),
+                   "quality-large-text", width: 320, size: .accessibility3)
         precondition(logs.filter(\.canShare).count == 2)
         try render(VStack(alignment: .leading) {
             ForEach(logs) { session in
