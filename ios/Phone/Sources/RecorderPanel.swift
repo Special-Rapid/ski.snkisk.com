@@ -38,6 +38,114 @@ struct PhonePalette {
     var onAccent: Color { dark ? background : .white }
 }
 
+extension Placement {
+    private static let positions: [Position: String] = [
+        .chest: "胸", .waist: "腰", .thigh: "太もも", .backpack: "バックパック"
+    ]
+    private static let edges: [TopEdge: String] = [
+        .up: "上向き", .down: "下向き", .left: "左向き", .right: "右向き"
+    ]
+    private static let attachments: [Attachment: String] = [.fixed: "固定", .loose: "固定なし"]
+
+    static func positionTitle(_ value: Position) -> String { positions[value] ?? "未指定" }
+    static func edgeTitle(_ value: TopEdge) -> String { edges[value] ?? "未指定" }
+    static func attachmentTitle(_ value: Attachment) -> String { attachments[value] ?? "未指定" }
+
+    var summary: String {
+        let parts = [Self.positions[position], Self.edges[topEdge], Self.attachments[attachment]]
+        return parts.compactMap { $0 }.joined(separator: "・")
+    }
+}
+
+struct PlacementControls: View {
+    @ObservedObject var model: PhoneModel
+    @State var expanded = false
+    @State var editing: String?
+    @Environment(\.colorScheme) private var scheme
+    private var colors: PhonePalette { PhonePalette(scheme) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                expanded.toggle()
+                editing = nil
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("端末の収納方法（任意）").font(.headline)
+                        if !model.placement.summary.isEmpty {
+                            Text(model.placement.summary).font(.subheadline).foregroundStyle(colors.ink)
+                        }
+                    }
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                }
+                .multilineTextAlignment(.leading)
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(colors.teal)
+            .accessibilityIdentifier("placement")
+            .accessibilityValue(expanded ? "展開中" : "閉じています")
+            if expanded {
+                Text("端末をどこに、どの向きで入れたかを履歴に残せます。ZIPには含まれません。")
+                    .font(.subheadline).lineSpacing(3)
+                choice("収納場所", id: "position", options: Placement.Position.allCases,
+                       key: \.position, title: Placement.positionTitle)
+                choice("端末の上辺", id: "topEdge", options: Placement.TopEdge.allCases,
+                       key: \.topEdge, title: Placement.edgeTitle)
+                choice("固定状態", id: "attachment", options: Placement.Attachment.allCases,
+                       key: \.attachment, title: Placement.attachmentTitle)
+            }
+        }
+    }
+
+    private func choice<T: Hashable>(_ name: String, id: String, options: [T],
+                                     key: WritableKeyPath<Placement, T>, title: @escaping (T) -> String) -> some View {
+        let selected = model.placement[keyPath: key]
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                editing = editing == id ? nil : id
+            } label: {
+                HStack {
+                    Text(name).foregroundStyle(colors.ink)
+                    Spacer()
+                    Text(title(selected)).fontWeight(.semibold)
+                    Image(systemName: editing == id ? "chevron.up" : "chevron.down").font(.caption)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityIdentifier(id)
+            .accessibilityLabel(name)
+            .accessibilityValue(title(selected) + (editing == id ? "、展開中" : ""))
+            if editing == id {
+                ForEach(options, id: \.self) { option in
+                    Button {
+                        var current = model.placement
+                        current[keyPath: key] = option
+                        model.place(current)
+                        editing = nil
+                    } label: {
+                        HStack {
+                            Text(title(option))
+                            Spacer()
+                            if selected == option { Image(systemName: "checkmark") }
+                        }
+                        .padding(.horizontal, 14).frame(minHeight: 44)
+                        .background(colors.teal.opacity(selected == option ? 0.13 : 0.05))
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(title(option))
+                    .accessibilityAddTraits(selected == option ? .isSelected : [])
+                }
+            }
+            Divider()
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(colors.teal)
+        .multilineTextAlignment(.leading)
+    }
+}
+
 struct RecorderPanel: View {
     @ObservedObject var model: PhoneModel
     var history: () -> Void
@@ -109,6 +217,7 @@ struct RecorderPanel: View {
             Divider()
             if idle {
                 rates
+                PlacementControls(model: model)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("記録頻度").font(.headline)

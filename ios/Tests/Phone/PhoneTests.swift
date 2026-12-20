@@ -108,6 +108,32 @@ struct PhoneTests {
         try original.write(to: marker)
     }
 
+    static func checkPlacementMetadata(_ session: SavedSession) throws {
+        let url = session.id.appendingPathComponent("metadata.json")
+        let original = try Data(contentsOf: url)
+        var meta = try JSONSerialization.jsonObject(with: original) as! [String: Any]
+        precondition(meta["placement"] as? [String: String] == [
+            "source": "self_reported", "position": "chest", "top_edge": "down", "attachment": "fixed"
+        ])
+        for key in ["placement", "app_version", "app_build"] { meta.removeValue(forKey: key) }
+        try JSONSerialization.data(withJSONObject: meta).write(to: url)
+        let legacy = SavedSession(directory: session.id)
+        precondition(legacy.placement == nil && legacy.recordingApp == RecordingApp(version: nil, build: nil))
+        precondition(legacy.canShare && legacy.timing != nil)
+        var values = Placement().fields
+        values["top_edge"] = "unsupported"
+        meta["placement"] = values
+        meta["app_version"] = "1.invalid.3"
+        meta["app_build"] = "42"
+        try JSONSerialization.data(withJSONObject: meta).write(to: url)
+        let edited = SavedSession(directory: session.id)
+        precondition(edited.placement == nil && edited.recordingApp == RecordingApp(version: nil, build: "42"))
+        precondition(edited.canShare && edited.frames == session.frames)
+        precondition(RecordingApp(version: "1.2.3", build: "4..5").build == nil)
+        precondition(Placement(fields: Placement().fields) == Placement())
+        try original.write(to: url)
+    }
+
     static func main() async throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -121,7 +147,9 @@ struct PhoneTests {
         precondition(missing.phase == .idle && !missing.available)
         try render(RecorderPanel(model: missing) {}, "unavailable", width: 320, dark: true)
         let source = TestSource()
-        let phone = PhoneModel(store: store) { source }
+        let app = RecordingApp(version: "1.2.3", build: "27")
+        let phone = PhoneModel(store: store, recordingApp: app) { source }
+        precondition(phone.placement == Placement() && phone.placement.summary.isEmpty)
         phone.start()
         precondition(phone.phase == .idle && phone.rate == 50)
         phone.setActive(true)
@@ -140,7 +168,16 @@ struct PhoneTests {
         precondition(phone.result?.reason == .error && source.starts.isEmpty)
         phone.select(100)
         phone.select(77)
+        let placement = Placement(position: .chest, topEdge: .down, attachment: .fixed)
+        phone.place(placement)
+        precondition(phone.placement.summary == "胸・下向き・固定")
+        try render(PlacementControls(model: phone, expanded: true).padding().background(Color.white),
+                   "placement", width: 320)
+        try render(PlacementControls(model: phone, expanded: true, editing: "position").padding().background(Color.black),
+                   "placement-large", width: 320, dark: true, size: .accessibility3)
         phone.start()
+        phone.place(Placement())
+        precondition(phone.phase == .preparing && phone.placement == placement)
         phone.start()
         phone.select(25)
         try await waitFor { source.starts == [100] }
@@ -150,8 +187,12 @@ struct PhoneTests {
         }
         try await waitFor { phone.progress?.accepted == 3 }
         precondition(phone.phase == .recording && phone.rate == 100)
+        phone.place(Placement())
+        precondition(phone.placement == placement)
         try render(RecorderPanel(model: phone) {}, "recording", dark: true)
         phone.stop()
+        phone.place(Placement())
+        precondition(phone.phase == .finishing && phone.placement == placement)
         phone.setActive(false)
         try await waitFor { phone.phase == .idle }
         precondition(phone.result?.reason == .stopped && phone.result?.frames == 3)
@@ -159,6 +200,9 @@ struct PhoneTests {
         try render(RecorderPanel(model: phone) {}, "saved")
         phone.setActive(true)
         phone.select(25)
+        let next = Placement(position: .backpack, topEdge: .right, attachment: .loose)
+        phone.place(next)
+        try render(RecorderPanel(model: phone) {}, "placement-selected", width: 320, size: .accessibility3)
         phone.start()
         try await waitFor { source.starts == [100, 25] }
         source.send(0)
@@ -181,6 +225,12 @@ struct PhoneTests {
             preconditionFailure("Missing session state")
         }
         precondition(clean.rate == 100 && clean.frames == 3 && partial.rate == 25)
+        precondition(clean.placement == placement && partial.placement == next)
+        precondition(clean.recordingApp == app && partial.recordingApp == app)
+        precondition(unfinished.placement == nil && unfinished.recordingApp.version == nil)
+        try render(SavedSessionRow(session: partial, busy: false, preparing: false, request: {}, cancel: {})
+            .padding().background(Color.black), "placement-history", width: 320, dark: true, size: .accessibility3)
+        try checkPlacementMetadata(clean)
         precondition(clean.timing?.frames == 3 && clean.timing?.maxDelayNs == 0)
         precondition(partial.timing?.frames == 1 && partial.timing?.measuredHz == nil)
         precondition(partial.timing?.maxIntervalNs == nil)

@@ -84,7 +84,7 @@ final class MotionCapture: @unchecked Sendable {
 
     init(parent: URL, requestedHz: Int, source: MotionSource, limit: Int = 512,
          target: DispatchQueue? = nil, deferStart: Bool = false,
-         storage: RecordingStorage = .device,
+         storage: RecordingStorage = .device, placement: Placement? = nil, app: RecordingApp? = nil,
          now: @escaping @Sendable () -> MotionTime = { MotionTime.now() },
          completion: @escaping @Sendable (CaptureResult) -> Void) throws {
         guard source.available else { throw CaptureError.unavailable }
@@ -103,7 +103,8 @@ final class MotionCapture: @unchecked Sendable {
         self.limit = limit
         self.completion = completion
         writer = try SessionWriter(parent: parent, uptime: initial.uptime, utc: initial.utc,
-                                   requestedHz: requestedHz, attitudeDirection: .unknown)
+                                   requestedHz: requestedHz, attitudeDirection: .unknown,
+                                   placement: placement, app: app)
         timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
         timer.setEventHandler { [weak self] in self?.checkDeadline() }
         timer.resume()

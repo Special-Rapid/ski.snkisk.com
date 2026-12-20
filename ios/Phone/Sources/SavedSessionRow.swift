@@ -23,6 +23,16 @@ struct SavedSessionRow: View {
                     .foregroundStyle(reason.normal ? colors.teal : colors.warning)
                 Text("\(clockText(session.seconds))  ·  設定 \(rate) Hz  ·  \(session.frames) フレーム")
                     .font(.subheadline.monospacedDigit())
+                if let placement = session.placement {
+                    let summary = placement.summary
+                    Text("収納方法　\(summary.isEmpty ? "未指定" : summary)")
+                        .font(.subheadline).accessibilityIdentifier("savedPlacement")
+                } else {
+                    Text("収納方法　記録なし").font(.subheadline)
+                }
+                let app = session.recordingApp
+                Text("アプリ \(app.version ?? "記録なし")　ビルド \(app.build ?? "記録なし")")
+                    .font(.subheadline.monospacedDigit()).accessibilityIdentifier("recordingApp")
                 if session.warnings > 0 {
                     Text("時刻に注意が必要なフレームが \(session.warnings) 件あります。")
                         .foregroundStyle(colors.warning)

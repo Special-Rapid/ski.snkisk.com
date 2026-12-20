@@ -22,6 +22,60 @@ enum AttitudeDirection: String {
     case referenceToDevice = "reference_to_device"
 }
 
+/// Self-reported placement uses the Android recording vocabulary. No location is inferred.
+struct Placement: Sendable, Equatable {
+    enum Position: String, CaseIterable, Sendable { case unknown, chest, waist, thigh, backpack }
+    enum TopEdge: String, CaseIterable, Sendable { case unknown, up, down, left, right }
+    enum Attachment: String, CaseIterable, Sendable { case unknown, fixed, loose }
+
+    var position: Position = .unknown
+    var topEdge: TopEdge = .unknown
+    var attachment: Attachment = .unknown
+
+    var fields: [String: String] {
+        ["source": "self_reported", "position": position.rawValue,
+         "top_edge": topEdge.rawValue, "attachment": attachment.rawValue]
+    }
+
+    init(position: Position = .unknown, topEdge: TopEdge = .unknown, attachment: Attachment = .unknown) {
+        self.position = position
+        self.topEdge = topEdge
+        self.attachment = attachment
+    }
+
+    init?(fields: [String: String]?) {
+        guard let fields, fields["source"] == "self_reported",
+              let position = Position(rawValue: fields["position"] ?? ""),
+              let edge = TopEdge(rawValue: fields["top_edge"] ?? ""),
+              let attachment = Attachment(rawValue: fields["attachment"] ?? "") else { return nil }
+        self.init(position: position, topEdge: edge, attachment: attachment)
+    }
+}
+
+/// Stored only in local metadata. A missing field is never filled from a later build.
+struct RecordingApp: Equatable, Sendable {
+    let version: String?
+    let build: String?
+
+    init(version: String?, build: String?) {
+        func numeric(_ text: String?, parts: ClosedRange<Int>) -> String? {
+            guard let text, (1...32).contains(text.utf8.count) else { return nil }
+            let numbers = text.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.contains(numbers.count),
+                  numbers.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } })
+            else { return nil }
+            return text
+        }
+        self.version = numeric(version, parts: 3...3)
+        self.build = numeric(build, parts: 1...3)
+    }
+
+    static var current: RecordingApp {
+        RecordingApp(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                     build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+    }
+}
+
 enum SessionEnd: String {
     case stopped, interrupted, overloaded, error
     case timeLimit = "time_limit"
@@ -246,7 +300,7 @@ final class SessionWriter {
     var timingWarnings: Int { timing.warnings }
 
     init(parent: URL, uptime: Double, utc: Date, requestedHz: Int,
-         attitudeDirection: AttitudeDirection) throws {
+         attitudeDirection: AttitudeDirection, placement: Placement? = nil, app: RecordingApp? = nil) throws {
         guard [25, 50, 100].contains(requestedHz) else { throw RecordingError.invalidRate }
         guard utc.timeIntervalSince1970.isFinite else { throw RecordingError.invalidTimestamp }
         start = try Self.nanoseconds(uptime)
@@ -257,12 +311,16 @@ final class SessionWriter {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         do {
-            try writeJSON("metadata.json", [
+            var metadata: [String: Any] = [
                 "schema": 1, "source": "iOS Core Motion", "session_id": id,
                 "clock": "systemUptime", "start_ns": String(start),
                 "start_utc": formatter.string(from: utc), "requested_hz": requestedHz,
                 "attitude_frame": "xArbitraryZVertical", "attitude_direction": attitudeDirection.rawValue
-            ])
+            ]
+            metadata["placement"] = placement?.fields
+            metadata["app_version"] = app?.version
+            metadata["app_build"] = app?.build
+            try writeJSON("metadata.json", metadata)
             let header = "session_id,stream_id,sequence,native_timestamp_ns,session_elapsed_ns,"
                 + "received_elapsed_ns,received_utc,accuracy,status,values_native,native_time_s\n"
             for stream in Stream.allCases {
