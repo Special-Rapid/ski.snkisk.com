@@ -214,7 +214,7 @@ struct CaptureTests {
         }
     }
 
-    private static func verifyAcceleration(_ parent: URL) throws {
+    private static func verifyAcceleration(_ parent: URL) throws -> URL {
         let manager = FileManager.default
         func check(_ test: Fixture, _ status: AccelerationStatus, _ frames: Int, _ extra: Int,
                    reason: SessionEnd = .stopped) throws -> URL {
@@ -350,6 +350,7 @@ struct CaptureTests {
             from: Data(contentsOf: writer.directory.appendingPathComponent("acceleration.json")))
         precondition(summary.timing.frames == 2 && summary.status == .overloaded)
         precondition(source.accelerationStops.access { $0 } == 1)
+        return saved
     }
 
     static func main() throws {
@@ -366,7 +367,7 @@ struct CaptureTests {
 
         let extra = parent.appendingPathComponent("acceleration-tests", isDirectory: true)
         try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: false)
-        try verifyAcceleration(extra)
+        let acceleration = try verifyAcceleration(extra)
         try verifyStorage(parent)
         let clean = try Fixture(parent)
         clean.target.suspend()
@@ -433,5 +434,6 @@ struct CaptureTests {
         for i in 1...4800 { deadline.send(Double(i) * 1.5) }
         try deadline.expect(.timeLimit, 4799)
         print(playable.lastPathComponent)
+        print(extra.lastPathComponent + "/" + acceleration.lastPathComponent)
     }
 }

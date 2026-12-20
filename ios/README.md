@@ -80,6 +80,12 @@ Call `SessionArchive.write(session:in:)` away from the UI thread, with the close
 - The exporter requires final metadata, consistent counts and four channels with the same sequence and timing. It skips an entire frame if its measurement or receipt predates the start and reports that count. A malformed row or mismatched stream aborts the export. A non-successful terminal reason stays visible and prevents normal replay.
 - The work directory holds the projected CSVs and ZIP, so allow enough free space for both. The operation checks cancellation between batches and during compression. Errors or cancellation before the final move discard the scratch directory. The caller can retry using the original recording. A process kill can leave temporary files for the OS or caller to clean up.
 
+### Separate iPhone accelerometer export
+
+Use `SessionArchive.writeAcceleration(session:in:)` only when the user chooses this separate export. A normal stop or time limit, the private opt-in and a finished auxiliary summary with the same session ID and rate are required. Each sample retains the three Core Motion values in g including gravity. The conversion checks the independent sequence, timestamps, total count and warning count. Measurements or receipts before the start are omitted, counted and the remaining sequence is renumbered. The other four CSVs are not read or matched by index.
+
+The [schema 3 ZIP](../analysis/README.md#separate-iphone-accelerometer-export) contains only `accelerometer.csv`, `metadata.json`, `sensor-capabilities.json` and `end.json`. It receives a new ID each time. The only shared time base is elapsed time. Keep track of matching files locally. Standalone exports cannot establish that two files belong to one recording. Failed auxiliary writes and unavailable sensors leave the normal export path unchanged.
+
 ## Verify
 
 With a Swift 6 compiler and Python 3.9 or later, run from the repository root.

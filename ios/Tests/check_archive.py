@@ -100,7 +100,14 @@ if __name__ == "__main__":
                             str(ios / "Tests" / harness), "-o", str(executable)], check=True)
             result = subprocess.run([str(executable), folder], check=True, text=True,
                                     stdout=subprocess.PIPE, timeout=60)
-            session = Path(folder) / result.stdout.strip()
+            paths = [Path(folder) / line for line in result.stdout.splitlines()]
+            if harness == "CaptureTests.swift":
+                session, acceleration = paths
+                if exporter:
+                    from check_export import verify_acceleration_export
+                    verify_acceleration_export(exporter, acceleration)
+            else:
+                session, = paths
             check(session)
             sessions.append(session)
         if exporter:

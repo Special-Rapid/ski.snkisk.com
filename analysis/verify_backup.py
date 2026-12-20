@@ -134,7 +134,7 @@ def shared_rows(archive, session_id, name, duration):
 
 def iphone(archive, progress):
     metadata, end, duration, active, frames = checked_session(archive, allow_interrupted_ios=True)
-    require(metadata["schema"] == 2)
+    require(metadata["schema"] in (2, 3))
     limit(frames * len(active) <= MAX_ROWS)
     sources = [shared_rows(archive, metadata["session_id"], name, duration) for name in sorted(active)]
     excluded = end.get("excluded_before_start", 0)
