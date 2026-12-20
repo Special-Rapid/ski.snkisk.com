@@ -153,6 +153,35 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
+    func testAccelerationIsASeparateChoiceAndShare() {
+        let app = launch(synthetic: true)
+        let option = app.buttons["accelerationOption"]
+        XCTAssertFalse(option.isSelected)
+        option.tap()
+        XCTAssertTrue(option.isSelected)
+        app.buttons["capture"].tap()
+        expectStatus("記録中", in: app)
+        let stream = app.staticTexts["accelerationLive"]
+        let receiving = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "受信中"),
+                                                 object: stream)
+        XCTAssertEqual(XCTWaiter.wait(for: [receiving], timeout: 8), .completed)
+        app.buttons["capture"].tap()
+        expectStatus("記録を保存しました", in: app)
+        XCTAssertTrue(option.waitForExistence(timeout: 5))
+        XCTAssertFalse(option.isSelected)
+        app.buttons["history"].tap()
+        let extra = app.buttons["exportAcceleration"]
+        XCTAssertTrue(extra.waitForExistence(timeout: 8))
+        extra.tap()
+        XCTAssertTrue(app.alerts["加速度だけのZIPを作成しますか？"].waitForExistence(timeout: 6))
+        app.alerts.buttons["キャンセル"].tap()
+        app.buttons["export"].tap()
+        XCTAssertTrue(app.alerts["記録のZIPを作成しますか？"].waitForExistence(timeout: 6))
+        app.alerts.buttons["キャンセル"].tap()
+        closeHistory(in: app)
+    }
+
+    @MainActor
     func testLeavingTheAppInterruptsRecording() {
         let app = launch(synthetic: true)
         app.buttons["rate-25"].tap()

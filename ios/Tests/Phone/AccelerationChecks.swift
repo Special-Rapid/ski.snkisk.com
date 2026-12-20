@@ -1,0 +1,157 @@
+import Foundation
+import SwiftUI
+
+private final class PairedSource: MotionSource, AccelerationSource, @unchecked Sendable {
+    let available = true
+    let accelerationAvailable = true
+    private let lock = NSLock()
+    private var processed: (@Sendable (MotionFrame?) -> Void)?
+    private var raw: (@Sendable (AccelerationReading?) -> Void)?
+    private var requests = 0
+
+    var started: Bool { lock.withLock { processed != nil } }
+    var extraStarts: Int { lock.withLock { requests } }
+
+    func start(hz: Int, receive: @escaping @Sendable (MotionFrame?) -> Void) {
+        lock.withLock { processed = receive }
+    }
+
+    func startAcceleration(hz: Int, receive: @escaping @Sendable (AccelerationReading?) -> Void) {
+        lock.withLock {
+            precondition(hz == 50)
+            requests += 1
+            raw = receive
+        }
+    }
+
+    func emit() {
+        let stamp = MotionTime.now()
+        lock.withLock { processed }?(MotionFrame(
+            uptime: stamp.uptime, receivedUptime: stamp.uptime, receivedUTC: stamp.utc,
+            attitude: [0, 0, 0, 1], rotationRate: [0, 0, 1], gravity: [0, 0, -1], userAcceleration: [0, 0, 0]))
+    }
+
+    func emitAcceleration(failed: Bool = false) {
+        let stamp = MotionTime.now()
+        lock.withLock { raw }?(failed ? nil : AccelerationReading(
+            measured: stamp.uptime, receipt: stamp, x: 0, y: 0, z: -1))
+    }
+
+    func stop() { lock.withLock { processed = nil } }
+    func stopAcceleration() { lock.withLock { raw = nil } }
+}
+
+extension PhoneTests {
+    static func checkAcceleration(_ store: SessionStore) async throws {
+        let source = PairedSource()
+        let phone = PhoneModel(store: store) { source }
+        let manager = FileManager.default
+        phone.chooseAcceleration(true)
+        precondition(!phone.includeAcceleration)
+        phone.setActive(true)
+        precondition(phone.hasAccelerometer)
+        try render(RecorderPanel(model: phone) {}, "extra-default")
+        phone.chooseAcceleration(true)
+        try render(RecorderPanel(model: phone) {}, "extra-enabled")
+        try render(RecorderPanel(model: phone) {}, "extra-large", width: 320, dark: true, size: .accessibility3)
+        phone.setActive(false)
+        precondition(!phone.includeAcceleration)
+        phone.setActive(true)
+        phone.chooseAcceleration(true)
+        phone.startTrial()
+        try await waitFor { source.started }
+        phone.chooseAcceleration(false)
+        precondition(phone.includeAcceleration && source.extraStarts == 0)
+        phone.stopTrial()
+        try await waitFor { !phone.testing }
+        phone.closeTrial()
+        phone.start()
+        phone.chooseAcceleration(false)
+        precondition(phone.includeAcceleration)
+        try await waitFor { source.extraStarts == 1 }
+        source.emit()
+        for _ in 0..<3 {
+            source.emitAcceleration()
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        try await waitFor { phone.progress?.acceleration == .receiving }
+        try render(RecorderPanel(model: phone) {}, "extra-active", dark: true)
+        source.emit()
+        phone.stop()
+        try await waitFor { phone.phase == .idle }
+        precondition(!phone.includeAcceleration && phone.result?.frames == 2)
+        let first = SavedSession(directory: phone.result!.directory)
+        precondition(first.canShare && first.canShareAcceleration && first.acceleration?.timing.frames == 3)
+        try render(SavedSessionRow(session: first, busy: false, preparing: false,
+                                   request: {}, cancel: {}, requestAcceleration: {}).padding().background(PhonePalette(.light).background),
+                   "extra-saved", width: 320)
+
+        let history = HistoryModel(store: store)
+        history.export(first, acceleration: true)
+        precondition(history.preparing?.acceleration == true)
+        history.cancel()
+        history.export(first)
+        precondition(history.preparing?.acceleration == false)
+        try await waitFor { history.share != nil || history.error != nil }
+        let standard = history.share!.id
+        precondition(!standard.lastPathComponent.contains("Acceleration"))
+        history.closeShare()
+        history.export(first, acceleration: true)
+        try await waitFor { history.share != nil || history.error != nil }
+        let extra = history.share!.id
+        precondition(extra.lastPathComponent.hasPrefix("SkiMotion-Acceleration-"))
+        precondition(manager.fileExists(atPath: extra.path))
+        history.closeShare()
+        try await waitFor { (try? manager.contentsOfDirectory(atPath: store.temporary.path).isEmpty) == true }
+
+        phone.start()
+        try await waitFor { source.started }
+        source.emit()
+        phone.stop()
+        try await waitFor { phone.phase == .idle }
+        let next = SavedSession(directory: phone.result!.directory)
+        precondition(source.extraStarts == 1 && !next.requestedAcceleration && !next.canShareAcceleration)
+        history.export(next, acceleration: true)
+        precondition(history.preparing == nil)
+
+        for outcome in ["failed", "silent", "interrupted"] {
+            let count = source.extraStarts
+            phone.chooseAcceleration(true)
+            phone.start()
+            try await waitFor { source.extraStarts == count + 1 }
+            source.emit()
+            if outcome != "silent" { source.emitAcceleration(failed: outcome == "failed") }
+            if outcome == "failed" {
+                try await waitFor { phone.progress?.acceleration == .sensorError }
+                try render(RecorderPanel(model: phone) {}, "extra-stopped", width: 320)
+            }
+            if outcome == "interrupted" { phone.setActive(false) }
+            else { phone.stop() }
+            try await waitFor { phone.phase == .idle }
+            let item = SavedSession(directory: phone.result!.directory)
+            precondition(!phone.includeAcceleration && item.canShare && !item.canShareAcceleration)
+            let expected: AccelerationStatus = outcome == "failed" ? .sensorError
+                : outcome == "silent" ? .silent : .finished
+            precondition(item.acceleration?.status == expected)
+            try render(SavedSessionRow(session: item, busy: false, preparing: false, request: {}, cancel: {})
+                .padding().background(PhonePalette(.light).background), "extra-" + outcome, width: 320)
+            history.export(item, acceleration: true)
+            precondition(history.preparing == nil)
+            let file = try store.export(item)
+            file.discard()
+        }
+
+        let summary = first.id.appendingPathComponent("acceleration.json")
+        let saved = try Data(contentsOf: summary)
+        try Data("{}".utf8).write(to: summary, options: .atomic)
+        let broken = SavedSession(directory: first.id)
+        precondition(broken.canShare && broken.requestedAcceleration && !broken.canShareAcceleration)
+        history.export(first, acceleration: true)
+        try await waitFor { history.error != nil }
+        precondition(history.share == nil)
+        let fallback = try store.export(broken)
+        fallback.discard()
+        try saved.write(to: summary, options: .atomic)
+        print("Verified acceleration opt-in, independent state, cancellation, both exports, interruption and missing data.")
+    }
+}

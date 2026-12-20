@@ -8,6 +8,7 @@ final class PhoneModel: ObservableObject {
 
     let store: SessionStore
     let available: Bool
+    let hasAccelerometer: Bool
     let simulated: Bool
     private let makeSource: SourceBuilder
     private let storage: RecordingStorage
@@ -24,6 +25,7 @@ final class PhoneModel: ObservableObject {
     private let setIdleTimerDisabled: @MainActor (Bool) -> Void
     private var holdingDisplay = false
 
+    @Published private(set) var includeAcceleration = false
     @Published private(set) var keepDisplayOn = false
     @Published private(set) var phase = Phase.idle {
         didSet {
@@ -32,7 +34,10 @@ final class PhoneModel: ObservableObject {
                 holdingDisplay = hold
                 setIdleTimerDisabled(hold)
             }
-            if phase == .idle || phase == .finishing { keepDisplayOn = false }
+            if phase == .idle || phase == .finishing {
+                keepDisplayOn = false
+                includeAcceleration = false
+            }
         }
     }
     @Published private(set) var progress: CaptureProgress?
@@ -51,7 +56,9 @@ final class PhoneModel: ObservableObject {
         self.store = store
         self.makeSource = makeSource
         self.simulated = simulated
-        available = makeSource().available
+        let source = makeSource()
+        available = source.available
+        hasAccelerometer = (source as? AccelerationSource)?.accelerationAvailable == true
     }
 
     func select(_ hz: Int) {
@@ -62,6 +69,11 @@ final class PhoneModel: ObservableObject {
     func place(_ selection: Placement) {
         guard !testing, phase == .idle else { return }
         placement = selection
+    }
+
+    func chooseAcceleration(_ enabled: Bool) {
+        guard !testing, foreground, available, hasAccelerometer, phase == .idle else { return }
+        includeAcceleration = enabled
     }
 
     func chooseDisplay(_ enabled: Bool) {
@@ -75,6 +87,7 @@ final class PhoneModel: ObservableObject {
             trial?.stop(.interrupted)
             end(.interrupted)
             keepDisplayOn = false
+            includeAcceleration = false
         }
     }
 
@@ -110,12 +123,13 @@ final class PhoneModel: ObservableObject {
         startFailure = nil
         phase = .preparing
 
-        Task { [weak self, store, rate, makeSource, storage, placement, recordingApp] in
+        Task { [weak self, store, rate, makeSource, storage, placement, recordingApp, includeAcceleration] in
             do {
                 let prepared = try await Task.detached(priority: .userInitiated) { [weak self] in
                     try store.prepare()
                     return try MotionCapture(parent: store.records, requestedHz: rate,
-                                             source: makeSource(), deferStart: true, storage: storage,
+                                             source: makeSource(), deferStart: true,
+                                             recordAcceleration: includeAcceleration, storage: storage,
                                              placement: placement, app: recordingApp) { [weak self] result in
                         Task { @MainActor in self?.complete(result, for: id) }
                     }
@@ -173,7 +187,7 @@ final class HistoryModel: ObservableObject {
     @Published private(set) var sessions: [SavedSession]?
     @Published private(set) var notes = [URL: SessionNote]()
     private var loading: UUID?
-    @Published private(set) var preparing: URL?
+    @Published private(set) var preparing: ShareRequest?
     @Published private(set) var share: SharedLog?
     @Published private(set) var error: String?
     private let store: SessionStore
@@ -206,13 +220,16 @@ final class HistoryModel: ObservableObject {
         notes[session.id] = saved
     }
 
-    func export(_ session: SavedSession) {
-        guard session.canShare, preparing == nil, share == nil else { return }
+    func export(_ session: SavedSession, acceleration: Bool = false) {
+        guard session.canShare, !acceleration || session.canShareAcceleration,
+              preparing == nil, share == nil else { return }
         let id = UUID()
         request = id
         error = nil
-        preparing = session.id
-        let worker = Task.detached(priority: .userInitiated) { [store] in try store.export(session) }
+        preparing = ShareRequest(session: session, acceleration: acceleration)
+        let worker = Task.detached(priority: .userInitiated) { [store] in
+            try store.export(session, acceleration: acceleration)
+        }
         job = worker
         Task { [weak self] in
             let result = await worker.result

@@ -4,7 +4,7 @@ import UIKit
 
 struct HistoryView: View {
     @StateObject private var model: HistoryModel
-    @State private var selected: SavedSession?
+    @State private var selected: ShareRequest?
     @State private var sharing = false
     @State private var editing: SavedSession?
     @Environment(\.dismiss) private var dismiss
@@ -29,9 +29,13 @@ struct HistoryView: View {
                         }
                         ForEach(sessions) { session in
                             SavedSessionRow(session: session, busy: model.preparing != nil,
-                                            preparing: model.preparing == session.id,
-                                            request: { selected = session }, cancel: model.cancel,
-                                            note: model.notes[session.id], editNote: { editing = session })
+                                            preparing: model.preparing?.session.id == session.id,
+                                            request: { selected = ShareRequest(session: session, acceleration: false) },
+                                            cancel: model.cancel, note: model.notes[session.id],
+                                            editNote: { editing = session },
+                                            requestAcceleration: {
+                                                selected = ShareRequest(session: session, acceleration: true)
+                                            }, preparingAcceleration: model.preparing?.acceleration == true)
                             Divider()
                         }
                     } else {
@@ -49,13 +53,19 @@ struct HistoryView: View {
         }
         .tint(PhonePalette(scheme).teal)
         .task { await model.reload() }
-        .alert("記録のZIPを作成しますか？",
+        .alert(selected?.acceleration == true ? "加速度だけのZIPを作成しますか？" : "記録のZIPを作成しますか？",
                isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
                presenting: selected) { entry in
-            Button("ZIPを作成") { if phase == .active { model.export(entry) } }
+            Button("ZIPを作成") {
+                if phase == .active { model.export(entry.session, acceleration: entry.acceleration) }
+            }
             Button("キャンセル", role: .cancel) {}
-        } message: { _ in
-            Text("動きのデータと経過時間が含まれます。日時と端末の起動時刻は含みません。共有先を確認してください。")
+        } message: { entry in
+            if entry.acceleration {
+                Text("重力を含む3軸の加速度と経過時間を共有します。通常の4種類、日時、メモは含みません。共有先を確認してください。")
+            } else {
+                Text("通常の動きのデータと経過時間を共有します。追加の加速度、日時、端末の起動時刻、メモは含みません。共有先を確認してください。")
+            }
         }
         .onChange(of: model.share?.id) { value in
             guard value != nil else { return }

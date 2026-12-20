@@ -40,9 +40,27 @@ struct SkiMotionApp: App {
 
 #if DEBUG && targetEnvironment(simulator)
 /// UI automation only. Never linked into a physical-device build.
-private final class SimulatorFixture: MotionSource, @unchecked Sendable {
+private final class SimulatorFixture: MotionSource, AccelerationSource, @unchecked Sendable {
     let available = true
     private var timer: DispatchSourceTimer?
+    private var accelerationTimer: DispatchSourceTimer?
+    let accelerationAvailable = true
+
+    func startAcceleration(hz: Int, receive: @escaping @Sendable (AccelerationReading?) -> Void) {
+        let timer = DispatchSource.makeTimerSource()
+        timer.schedule(deadline: .now(), repeating: 1 / Double(hz))
+        timer.setEventHandler {
+            let time = MotionTime.now()
+            receive(AccelerationReading(measured: time.uptime, receipt: time, x: 0, y: 0, z: -1))
+        }
+        accelerationTimer = timer
+        timer.resume()
+    }
+
+    func stopAcceleration() {
+        accelerationTimer?.cancel()
+        accelerationTimer = nil
+    }
 
     func start(hz: Int, receive: @escaping @Sendable (MotionFrame?) -> Void) {
         let timer = DispatchSource.makeTimerSource()

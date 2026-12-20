@@ -437,6 +437,7 @@ struct PhoneTests {
         try await checkNotes(store, clean: clean, partial: partial)
         try await verifyStorage(store)
         try await checkTrials(store)
+        try await checkAcceleration(store)
         print("Verified phone availability, foreground loss, storage, stop races, rates, late callbacks, history and ZIP lifetime.")
     }
 }
