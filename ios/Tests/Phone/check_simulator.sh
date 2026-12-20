@@ -24,3 +24,5 @@ test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 1
 test -n "$(plutil -extract NSMotionUsageDescription raw "$app/Info.plist")"
 plutil -lint "$app/PrivacyInfo.xcprivacy"
 test -s "$app/ThirdPartyNotices.txt"
+test -s "$app/Assets.car"
+test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$app/Info.plist")" = AppIcon

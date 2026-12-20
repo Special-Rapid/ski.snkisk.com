@@ -109,7 +109,7 @@ The app queues reads, edits and exports on one executor. A save rechecks the com
 
 ## Verification
 
-Run the root verification command. Regenerate the monochrome notification vector from [recording.svg](artwork/recording.svg) with `python3 app/artwork/generate.py` and check it with `python3 app/artwork/generate.py --check`. The 24 dp vector maps the SVG view box directly to the Android viewport.
+Run the verification command from the root README. The two editable icons live in [artwork](artwork). Follow [the generation steps](artwork/README.md) to update Android launcher layers and the iPhone catalog together. The notification continues to use the separate 24 dp recording vector.
 
 1. In a safe stationary setting, try each rate. Set placement, rotate the screen and check that canceling changes keeps the last confirmed values. Compare the requested rate and placement in metadata with the selection. Check counts and measured rates, turn the screen off and verify a recording notification after wake. End from that notification, reopen the app and compare the displayed counts with the archived CSV files.
 2. Start again. Return from Home, check that elapsed time advances and stop from the app. Confirm the notification and wake lock are gone.
