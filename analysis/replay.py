@@ -11,7 +11,7 @@ from zipfile import BadZipFile, ZipFile
 import zlib
 
 from session_quality import (CLEAN_ENDS, COLUMNS, GAP, SECOND, checked_members,
-                             number, read_csv, read_json, require)
+                             Pauses, number, read_csv, read_json, require, timeline)
 
 
 G = 9.80665
@@ -71,9 +71,11 @@ class Sample:
     unit: str
     missing: int
     gap: bool
+    segment: int = 0
+    interval_ns: int = None
 
 
-def decode_stream(archive, metadata, name, duration, frames=None):
+def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses()):
     start = number(metadata["start_ns"])
     require(start >= 0)
     previous, sequence, origin, last_rotation = None, 0, None, None
@@ -119,8 +121,13 @@ def decode_stream(archive, metadata, name, duration, frames=None):
                 # Common device convention: positive Z for a stationary face-up phone.
                 factor = -G if metadata["source"] == IOS else 1
                 values, unit = tuple(v * factor for v in raw), "m/s^2"
-        gap = previous is not None and t - previous.measured_ns > GAP
-        previous = Sample(name, t, receipt, sample, values, unit, sample - sequence - 1, gap)
+        segment = pauses.segment(t, receipt)
+        if segment is None:
+            raise TimelineError("A measurement or its delivery conflicts with a pause.")
+        interval = (pauses.span(None, 0, t, segment) if previous is None else
+                    pauses.span(previous.measured_ns, previous.segment, t, segment))
+        gap = interval is not None and interval > GAP
+        previous = Sample(name, t, receipt, sample, values, unit, sample - sequence - 1, gap, segment, interval)
         sequence = sample
         yield previous
     require(previous is not None and (frames is None or sequence == frames))
@@ -158,7 +165,13 @@ def replay(source, streams=None, order="measured"):
                     {"metadata.json", "sensor-capabilities.json", "end.json"})
         selected = set(streams) if streams is not None else active
         require(selected and selected <= active)
-        sources = [decode_stream(archive, metadata, name, duration, frames) for name in sorted(selected)]
+        pauses = Pauses()
+        if platform == ANDROID:
+            issues = set()
+            _, pauses = timeline(archive, end, issues)
+            if issues & {"invalid_pause_transitions", "pause_summary_mismatch", "invalid_event_order"}:
+                raise TimelineError("Invalid recording timeline.")
+        sources = [decode_stream(archive, metadata, name, duration, frames, pauses) for name in sorted(selected)]
         if schema == 2:
             # A processed frame has a shared sequence and both timestamps across channels.
             for index in range(1, frames + 1):
@@ -212,6 +225,8 @@ def compare(first, second, left_name, right_name):
             missing_left += 1
             b = next(right, None)
         else:
+            if a.segment != b.segment:
+                timing_warning = True
             if rotation:
                 delta = multiply(inverse(a.values), b.values)
                 distance = 2 * math.atan2(math.hypot(*delta[:3]), abs(delta[3]))
@@ -234,6 +249,7 @@ def summarize(events, write=None):
         })
         item["count"] += 1
         item["last_ns"] = sample.measured_ns
+        item["segment"] = sample.segment
         item["missing_sequences"] += sample.missing
         item["gaps"] += int(sample.gap)
         item["early_receipts"] += int(sample.received_ns < sample.measured_ns)

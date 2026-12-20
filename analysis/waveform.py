@@ -13,7 +13,7 @@ from zipfile import BadZipFile, ZipFile
 import zlib
 
 from replay import ANDROID, IOS, SUPPORTED, TimelineError, replay
-from session_quality import SECOND, checked_members, number, read_json, require
+from session_quality import SECOND, checked_members, number, read_json, require, timeline
 from waveform_svg import render
 
 
@@ -56,6 +56,7 @@ class Column:
     low: tuple
     high: tuple
     last: tuple
+    warning: bool
 
     def add(self, point):
         self.last = point
@@ -74,7 +75,8 @@ class Trace:
         self.unit = None
         self.samples = self.in_view = self.gaps = self.missing = self.early = self.cuts = 0
         self.first = self.last = None
-        self.previous = self.max_interval = self.min_delay = self.max_delay = None
+        self.segment = 0
+        self.max_interval = self.min_delay = self.max_delay = None
 
     def add(self, sample, start, end, width):
         self.unit = sample.unit
@@ -84,15 +86,17 @@ class Trace:
         self.early += int(sample.received_ns < sample.measured_ns)
         t = sample.measured_ns
         delay = sample.received_ns - t
-        if self.previous is not None:
-            self.max_interval = max(self.max_interval or 0, t - self.previous)
-        self.previous = t
+        if sample.interval_ns is not None:
+            self.max_interval = max(self.max_interval or 0, sample.interval_ns)
+        resumed = sample.segment != self.segment
+        self.segment = sample.segment
         self.min_delay = delay if self.min_delay is None else min(self.min_delay, delay)
         self.max_delay = delay if self.max_delay is None else max(self.max_delay, delay)
         if not start <= t <= end:
             return
         # Do not merge either side of a discontinuity, even within one display column.
-        cut = self.in_view > 0 and (sample.gap or sample.missing > 0)
+        warning = sample.gap or sample.missing > 0
+        cut = self.in_view > 0 and (warning or resumed)
         if cut:
             self.cuts += 1
             limit(self.cuts <= MAX_BREAKS)
@@ -105,7 +109,7 @@ class Trace:
         for axis, value in zip(self.columns, sample.values):
             point = (t, value)
             if cut or not axis or axis[-1].index != index:
-                axis.append(Column(index, cut, point, point, point, point))
+                axis.append(Column(index, cut, point, point, point, point, warning))
             else:
                 axis[-1].add(point)
 
@@ -115,6 +119,7 @@ class Trace:
                    for name, axis in zip("xyzw", self.columns)}
         return {"unit": self.unit, "samples": self.samples, "gaps": self.gaps,
                 "missing_sequences": self.missing, "early_receipts": self.early,
+                "segment": self.segment,
                 "min_delay_ns": self.min_delay, "max_delay_ns": self.max_delay,
                 "max_interval_ns": self.max_interval,
                 "window": {"samples": self.in_view, "first_ns": self.first,
@@ -154,7 +159,11 @@ def select(source, requested, deadline):
         require(names and set(names) <= active and len(names) == len(set(names)))
         end = read_json(archive, "end.json")
         duration = number(end["elapsed_ns"]) if "elapsed_ns" in end else None
-        return platform, names, duration
+        windows = []
+        if platform == ANDROID:
+            _, pauses = timeline(archive, end, set())
+            windows = list(pauses.windows(duration))
+        return platform, names, duration, windows
 
 
 def analyze(source, streams=None, start=0, span=None, width=1000):
@@ -162,7 +171,7 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
     deadline = time.monotonic() + MAX_RUNTIME
     require(0 <= start < MAX_SPAN and 1 <= width <= 2048)
     require(span is None or 0 < span <= MAX_SPAN)
-    platform, names, duration = select(source, streams, deadline)
+    platform, names, duration, windows = select(source, streams, deadline)
     if span is None and duration is None:
         raise TimelineError("The recording has no duration. Provide --seconds.")
     end = duration if span is None else start + span
@@ -180,6 +189,8 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
         raise TimelineError("No measurements in this window.")
     report = {"format": 1, "platform": "Android" if platform == ANDROID else "iOS",
               "start_ns": start, "end_ns": end, "columns": width,
+              "visible_pauses_ns": [[max(a, start), min(b, end)] for a, b in windows
+                                    if max(a, start) < min(b, end)],
               "streams": {name: trace.summary() for name, trace in traces.items()},
               "review": any(t.gaps or t.early or t.missing or not t.in_view for t in traces.values())}
     svg = render(report, traces)
