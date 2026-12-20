@@ -136,6 +136,23 @@ The **synthetic iOS contract** uses source `iOS Core Motion`, clock `systemUptim
 
 The conversion fixtures use the [Android motion sensor conventions](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion), [Apple acceleration example](https://developer.apple.com/tutorials/sample-apps/bubblelevel) and [Apple attitude reference frames](https://developer.apple.com/documentation/coremotion/cmattitudereferenceframe).
 
+### Compare a short Android and iPhone recording
+
+Secure both phones in the same orientation on a rigid support indoors. Identify one common physical event independently in both recordings and read each measurement time in seconds from that session's start. Do not use wall time, delivery time or two unrelated button taps as a common event.
+
+```sh
+python3 -B analysis/compare_motion.py android.zip iphone.zip \
+  --stream gyroscope --aligned-axes --android-at 4.502 --iphone-at 3.905 \
+  --before 2 --after 3 --tolerance-ms 5
+```
+
+The anchors set a constant offset. Times accept up to nine decimal places. Pick a nonempty window of at most 60 seconds including both endpoints and an integer tolerance from 0 to 20 ms. Both sessions must have a verified end time for the window, a normal stop or time limit and a complete selected channel. The Android window must avoid pauses. Check the Android ZIP and the [relative iPhone export](#relative-ios-exports) first. This tool validates the selected files through their last row. It does not check unselected streams.
+
+- Use `gyroscope` to compare Android's gyro with the iPhone's processed rotation rate in rad/s. Use `gravity` or `linear-acceleration` for the respective channels in m/s² under the [coordinate contract](#coordinate-contract). It never reads attitude. Device filters, placement and distance to the rotation axis can affect the results.
+- It matches measured times within tolerance in order, without reuse. First it maximizes the count, then minimizes total absolute time difference. There is no interpolation, automatic alignment, axis adjustment or clock drift correction. The absolute time differences are for matched pairs after subtracting the anchors. The 95th percentile uses the nearest rank.
+- Per axis, the mean is signed Android minus iPhone and RMSE is the root mean square of the same differences. Both are null as a group with fewer than two pairs. Check unmatched fractions, time offsets and timing warnings first. Different rates can leave many unmatched measurements. Missing sequence counts refer to the number skipped immediately before each included row. The longest interval includes both window edges. Small differences do not establish measurement accuracy.
+- Exit 0 means at least two matches, no unmatched rows and no timing warnings. Exit 1 asks for review, including intervals over 250 ms, skipped sequences, early receipts or insufficient matches. Exit 2 means invalid or unsupported input, a paused window or an exceeded limit. Each ZIP may contain up to 64 entries with a 64 KiB directory in 2 GiB. Scan up to 2 million rows and 512 MiB for each selected stream, keeping up to 20,000 per window with 250,000 candidate pairs, three hours of recording and 120 seconds of processing. Keep these aggregate results private.
+
 ### Compare iPhone attitude conventions
 
 ```sh
