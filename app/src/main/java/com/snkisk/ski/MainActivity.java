@@ -3,6 +3,9 @@ package com.snkisk.ski;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.hardware.*;
 import android.os.*;
 import android.view.*;
@@ -246,12 +249,25 @@ public final class MainActivity extends Activity implements SensorEventListener 
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (code != 1 || result != RESULT_OK || selected == null || data == null || data.getData() == null) return;
-        Path dir = getFilesDir().toPath().resolve(selected);
+        if (code != 1) return;
+        String source = selected;
+        selected = null;
+        if (result != RESULT_OK || source == null || data == null || data.getData() == null) return;
+        Uri target = data.getData();
+        Path dir = getFilesDir().toPath().resolve(source);
         IO.execute(() -> {
-            try (OutputStream out = getContentResolver().openOutputStream(data.getData(), "wt")) {
-                if (out == null) throw new IOException();
-                Session.export(dir, out);
+            try {
+                boolean writable = checkUriPermission(target, android.os.Process.myPid(),
+                        android.os.Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                        == PackageManager.PERMISSION_GRANTED;
+                if (!ExportTarget.accepts(target.getScheme(), target.getAuthority(),
+                        DocumentsContract.isDocumentUri(this, target), writable)) {
+                    throw new IOException("Expected a writable document");
+                }
+                try (OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
+                    if (out == null) throw new IOException();
+                    Session.export(dir, out);
+                }
                 ui.post(() -> message.setText("ZIPを保存しました"));
             } catch (IOException | RuntimeException e) {
                 ui.post(() -> message.setText("ZIP保存失敗。元の記録は端末に残っています"));
