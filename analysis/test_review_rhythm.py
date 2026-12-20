@@ -145,6 +145,15 @@ class RhythmTests(unittest.TestCase):
         self.marks([0])
         self.run_cli(expected=2)
 
+    def test_argument_parse_errors_never_echo_paths_or_unexpected_values(self):
+        for args in [("--origins", self.anchors), ("PrivateValue",), ("--anc", self.anchors), ("--beats",)]:
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as failure:
+                rhythm.main(list(map(str, [self.windows, self.reference, *args])))
+            self.assertEqual(failure.exception.code, 2)
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(err.getvalue(), "Invalid arguments. Use --help to check the command format.\n")
+
     def test_reject_misalignment_and_invalid_values(self):
         self.windows.write_text("start_ns,end_ns,kind\n0,1000000000,turns\n1000000000,2000000000,lift\n")
         for times in [[SECOND], [2 * SECOND], [1, 1], [1, 0]]:

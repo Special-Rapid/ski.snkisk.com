@@ -10,6 +10,7 @@ from statistics import median
 import sys
 
 from evaluate_turns import KINDS, MINUTE, events, rows, timeline
+from private_args import PrivateParser
 from waveform import seconds
 
 
@@ -123,7 +124,7 @@ def review(windows, reference, bpm=None, beats=None, anchors=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("windows", type=Path, help="contiguous review windows in nanoseconds")
     parser.add_argument("reference", type=Path, help="manual transitions in nanoseconds")
     parser.add_argument("--bpm", help="fixed tempo from 1 to 400 with up to three decimal places")
