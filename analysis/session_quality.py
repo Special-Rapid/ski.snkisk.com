@@ -8,6 +8,7 @@ import zlib
 from datetime import datetime
 from bisect import bisect_right
 from dataclasses import dataclass
+from functools import cached_property
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 SECOND = 1_000_000_000
@@ -92,6 +93,18 @@ class Pauses:
             return None
         return index
 
+    @cached_property
+    def _maxima(self):
+        # Each level holds maxima over 1, 2, 4, ... complete active periods.
+        # Build once per timeline, only if a pair spans multiple pauses.
+        levels = [tuple(end - start for start, end in zip(self.resumes, self.starts[1:]))]
+        width = 1
+        while 2 * width <= len(levels[0]):
+            row = levels[-1]
+            levels.append(tuple(max(a, b) for a, b in zip(row, row[width:])))
+            width *= 2
+        return levels
+
     def span(self, before, left, now, right):
         """Longest active part of the interval between two measurements."""
         if before is None:
@@ -99,8 +112,12 @@ class Pauses:
         if left == right:
             return now - before
         longest = max(self.starts[left] - before, now - self.resumes[right - 1])
-        for i in range(left + 1, right):
-            longest = max(longest, self.starts[i] - self.resumes[i - 1])
+        interior = right - left - 1
+        if interior > 0:
+            # Two overlapping blocks cover the interior without walking across it.
+            level = interior.bit_length() - 1
+            row = self._maxima[level]
+            longest = max(longest, row[left], row[right - 1 - (1 << level)])
         return longest
 
     def active_gap(self, before, now):
