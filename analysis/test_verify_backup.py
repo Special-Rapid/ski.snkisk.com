@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from replay import ANDROID
+from replay import ANDROID, replay
 from test_replay import elapsed_fixture
 from test_session_quality import NAME, PRIVATE, session
 from test_turn_candidates import data, relative_ios
@@ -145,6 +145,22 @@ class BackupTests(unittest.TestCase):
             result = self.run_cli(code=2)
             self.assertEqual(result["archive"]["status"], "crc_checked")
             self.assertEqual(result["recording"]["status"], "invalid_or_unsupported")
+
+    def test_iphone_interrupted_exports_preserve_verified_counts_without_enabling_replay(self):
+        for reason in ("interrupted", "overloaded", "error"):
+            with ZipFile(elapsed_fixture()) as source, ZipFile(self.path, "w") as target:
+                for name in source.namelist():
+                    data = source.read(name)
+                    if name == "end.json":
+                        data = json.dumps(dict(json.loads(data), reason=reason))
+                    target.writestr(name, data)
+            result = self.run_cli(code=1)
+            self.assertEqual(result["archive"]["status"], "crc_checked")
+            stored = result["recording"]
+            self.assertEqual((stored["reason"], stored["status"]), (reason, "interrupted"))
+            self.assertEqual((stored["frames"], stored["motion_rows"]), (1, 4))
+            with self.assertRaises(ValueError):
+                list(replay(self.path, ["gravity"]))
 
     def test_reject_missing_channel_and_unrecognized_zip(self):
         self.path.write_bytes(android(lambda r, f: f["sensor-capabilities.json"].update(gravity="active")).getvalue())

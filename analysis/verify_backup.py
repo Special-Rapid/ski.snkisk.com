@@ -109,7 +109,7 @@ def android(source, names, end, progress):
 
 
 def iphone(archive, progress):
-    metadata, end, duration, active, frames = checked_session(archive)
+    metadata, end, duration, active, frames = checked_session(archive, allow_interrupted_ios=True)
     require(metadata["schema"] == 2)
     limit(frames * len(active) <= MAX_ROWS)
     sources = [decode_stream(archive, metadata, name, duration, frames, diagnose_ios=True)
@@ -134,7 +134,8 @@ def iphone(archive, progress):
             progress.motion(2048 * len(active))
     progress.motion((frames % 2048) * len(active))
     return {
-        "status": "counts_match", "reason": end["reason"], "motion_rows": progress.total_rows,
+        "status": "counts_match" if end["reason"] in quality.CLEAN_ENDS else "interrupted",
+        "reason": end["reason"], "motion_rows": progress.total_rows,
         "frames": frames, "excluded_before_start": excluded, "quality_warnings": sorted(warnings),
     }
 
