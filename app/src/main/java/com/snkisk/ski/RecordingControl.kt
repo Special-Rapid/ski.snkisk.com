@@ -46,9 +46,11 @@ data class RecordingState(
     val currentRate: Rate = profile.rate,
     val nextRate: Rate = currentRate,
     val markers: MarkerState = MarkerState(),
-    val removing: Boolean = false
+    val removing: Boolean = false,
+    val savingMotion: Boolean = false
 ) {
     val active get() = phase != Phase.IDLE && phase != Phase.FINISHED
+    val filesBusy get() = removing || savingMotion
 }
 
 /** Main-thread only. A late notification must never stop a subsequent run. */
@@ -68,8 +70,18 @@ class RecordingControl {
 
     fun remove(callback: Consumer<RecordingState>) { observers.remove(callback) }
 
+    fun beginMotionSave(): Boolean {
+        if (state.active || state.filesBusy) return false
+        state = state.copy(savingMotion = true)
+        return true
+    }
+
+    fun finishMotionSave() {
+        if (state.savingMotion) state = state.copy(savingMotion = false)
+    }
+
     fun beginRemoval(): Boolean {
-        if (state.active || state.removing) return false
+        if (state.active || state.filesBusy) return false
         state = state.copy(removing = true)
         return true
     }
@@ -82,7 +94,7 @@ class RecordingControl {
 
     fun begin(screenOff: Boolean, profile: CaptureProfile = CaptureProfile(),
               travelRequested: Boolean = false): String? {
-        if (state.active || state.removing) return null
+        if (state.active || state.filesBusy) return null
         writeMarker = null
         val id = UUID.randomUUID().toString()
         state = RecordingState(id, screenOff, Phase.STARTING, profile = profile, travelRequested = travelRequested)

@@ -1,0 +1,137 @@
+package com.snkisk.ski
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Process
+import android.provider.DocumentsContract
+import android.text.format.DateFormat
+import android.widget.Button
+import com.snkisk.ski.MotionSave.Stage
+import java.io.IOException
+import java.io.OutputStream
+import java.util.Locale
+import java.util.UUID
+
+internal class MotionSaveDialog(private val activity: QualityActivity, private val job: MotionSave) {
+    private var dialog: AlertDialog? = null
+    private var shown: Stage? = null
+
+    fun action(saved: SavedSession) = Button(activity).apply {
+        setText(R.string.motion_export)
+        setTextColor(0xff00665f.toInt())
+        setBackgroundColor(0xffd9eeec.toInt())
+        minHeight = (48 * resources.displayMetrics.density).toInt()
+        setOnClickListener { job.inspect(saved) }
+    }
+
+    fun start() { job.observe(::render) }
+
+    fun detach() {
+        job.observe(null)
+        dialog?.dismiss()
+        dialog = null
+        shown = null
+    }
+
+    private fun details(plan: MotionOnlyPlan): String {
+        val stamp = DateFormat.format("yyyy/MM/dd HH:mm:ss", plan.session.startMs)
+        val duration = plan.session.durationNs / 1_000_000_000
+        val length = when {
+            duration == 0L -> "1秒未満"
+            duration < 60 -> duration.toString() + "秒"
+            duration < 3600 -> String.format(Locale.JAPAN, "%d分%02d秒", duration / 60, duration % 60)
+            else -> String.format(Locale.JAPAN, "%d時間%02d分%02d秒", duration / 3600, duration / 60 % 60, duration % 60)
+        }
+        val sensors = plan.counts.entries.joinToString("\n") { (sensor, count) ->
+            sensor.label + String.format(Locale.JAPAN, "　%,d 件", count)
+        }
+        return "$stamp\n記録時間　$length\n\n$sensors\n\n" +
+            "測定値と経過時間、精度、一時停止や頻度の変更を保存します。\n\n" +
+            "記録日時、元のID、GPS、磁場、気圧、端末情報、区間、目印、タイトル、メモは含めません。\n\n" +
+            "動きから行動が分かることがあります。保存先には作成日時が残る場合があります。"
+    }
+
+    private fun progress(): String {
+        val total = requireNotNull(job.plan).samples
+        if (job.completed == total) return "保存先への書き込みを終えています。"
+        return String.format(Locale.JAPAN, "変換済み　%,d / %,d 件\n\n中止すると、保存先に不完全なファイルが残ることがあります。",
+            job.completed, total)
+    }
+
+    private fun render() {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val stage = job.stage
+        if (shown == stage) {
+            if (stage == Stage.WRITING) dialog?.setMessage(progress())
+            return
+        }
+        shown = stage
+        dialog?.dismiss()
+        dialog = null
+        val builder = AlertDialog.Builder(activity)
+        val partial = "元の記録は端末に残っています。保存先に不完全なファイルが残っていないか確認してください。"
+        when (stage) {
+            Stage.IDLE, Stage.PICKING -> return
+            Stage.CHECKING -> builder.setTitle("記録を確認中")
+                .setNegativeButton("キャンセル") { _, _ -> job.dismiss() }
+            Stage.CONFIRM -> builder.setTitle("保存する動きのデータ")
+                .setMessage(details(requireNotNull(job.plan)))
+                .setNegativeButton("キャンセル") { _, _ -> job.dismiss() }
+                .setPositiveButton("保存先を選ぶ") { _, _ -> choose() }
+            Stage.WRITING -> builder.setTitle("動きのZIPを保存中").setMessage(progress())
+                .setCancelable(false).setNegativeButton("保存を中止") { _, _ -> job.stop() }
+            Stage.STOPPING -> builder.setTitle("保存を中止しています").setCancelable(false)
+            Stage.SAVED -> builder.setTitle("動きのZIPを保存しました")
+                .setMessage("元の記録は端末に残っています。記録日時や区間も保管するには、履歴から標準のZIPを保存してください。")
+            Stage.CANCELLED -> builder.setTitle("保存を中止しました").setMessage(partial)
+            Stage.UNAVAILABLE -> builder.setTitle("動きのZIPを作れません")
+                .setMessage("記録の終了状態、件数、時刻を確認できませんでした。履歴で記録を確認し、必要なら標準のZIPを保存してください。")
+            Stage.CHANGED -> builder.setTitle("記録を再確認できませんでした")
+                .setMessage("書き込みを始める前に中止しました。保存先に空のファイルが残っていないか確認し、履歴から記録を選び直してください。")
+            Stage.FAILED -> builder.setTitle("動きのZIPを保存できませんでした")
+                .setMessage("記録の内容と保存先の空き容量を確認してください。\n\n$partial")
+            Stage.INTERRUPTED -> builder.setTitle("保存結果を確認できません").setMessage(partial)
+        }
+        if (stage !in setOf(Stage.CHECKING, Stage.CONFIRM, Stage.WRITING, Stage.STOPPING)) {
+            builder.setPositiveButton("閉じる") { _, _ -> job.dismiss() }
+        }
+        builder.setOnCancelListener { job.dismiss() }
+        dialog = builder.show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun choose() {
+        if (!job.pick()) return
+        try {
+            val filename = "ski-motion-" + UUID.randomUUID() + ".zip"
+            activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+                .putExtra(Intent.EXTRA_TITLE, filename), REQUEST)
+        } catch (_: RuntimeException) {
+            job.pickerFailed()
+        }
+    }
+
+    fun result(result: Int, data: Intent?) {
+        if (job.stage != Stage.PICKING) return
+        if (result != Activity.RESULT_OK) return job.dismiss()
+        val target = data?.data ?: return job.pickerFailed()
+        val app = activity.applicationContext
+        job.write { open(app, target) }
+    }
+
+    companion object {
+        const val REQUEST = 41
+        private fun open(app: Context, target: Uri): OutputStream {
+            val granted = app.checkUriPermission(target, Process.myPid(), Process.myUid(),
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+            require(ExportTarget.accepts(target.scheme, target.authority,
+                DocumentsContract.isDocumentUri(app, target), granted))
+            return app.contentResolver.openOutputStream(target, "wt") ?: throw IOException()
+        }
+    }
+}

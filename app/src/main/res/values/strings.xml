@@ -1,5 +1,7 @@
 <resources>
     <string name="export_action">ZIPを保存</string>
+    <string name="motion_export">動きだけをZIPで保存</string>
+    <string name="motion_writing">動きのZIPを保存しています</string>
     <string name="export_available">履歴からZIPを保存できます</string>
     <string name="export_writing">ZIPを書き出しています</string>
     <string name="export_saved">ZIPを保存しました</string>

@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.format.DateFormat
 import android.view.View
 import android.widget.Button
@@ -22,6 +24,8 @@ class QualityActivity : Activity() {
     private val leave = Consumer<RecordingState> { if (it.active) finish() }
     private lateinit var page: LinearLayout
     private var removal: ConfirmRemoval? = null
+    private lateinit var transfer: MotionSave
+    private lateinit var save: MotionSaveDialog
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
 
@@ -38,6 +42,11 @@ class QualityActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        val retained = lastNonConfigurationInstance as? MotionSave
+        val main = Handler(Looper.getMainLooper())
+        transfer = retained ?: MotionSave(RecordingService.control, SessionHistory.io) { main.post(it) }
+        if (retained == null && state?.getBoolean("externalPending") == true) transfer.lostRequest()
+        save = MotionSaveDialog(this, transfer)
         page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(10), dp(22), dp(28))
@@ -84,6 +93,29 @@ class QualityActivity : Activity() {
         RecordingService.control.observe(leave)
     }
 
+    override fun onResume() {
+        super.onResume()
+        save.start()
+    }
+
+    override fun onPause() {
+        save.detach()
+        super.onPause()
+    }
+
+    override fun onRetainNonConfigurationInstance(): Any = transfer
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) transfer.stop()
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == MotionSaveDialog.REQUEST) save.result(resultCode, data)
+    }
+
     override fun onStop() {
         removal?.dismiss()
         RecordingService.control.remove(leave)
@@ -91,6 +123,7 @@ class QualityActivity : Activity() {
     }
 
     override fun onSaveInstanceState(out: Bundle) {
+        out.putBoolean("externalPending", transfer.externalPending)
         out.putInt("scroll", (page.parent as ScrollView).scrollY)
         super.onSaveInstanceState(out)
     }
@@ -142,6 +175,9 @@ class QualityActivity : Activity() {
                         .putExtra("session", saved.dir.name))
                 }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        }
+        if (saved.editable) {
+            page.addView(save.action(saved), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
         recordingDetails(report, separator)
         if (saved.sessionId != null) {
