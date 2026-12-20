@@ -220,11 +220,7 @@ struct RecorderPanel: View {
                 if let result = model.result {
                     Text(result.finalized ? "\(result.frames) フレームを保存" : "履歴で状態を確認してください")
                         .font(.subheadline.bold())
-                    if let extra = result.acceleration {
-                        Text("追加の加速度　\(extra.label)")
-                            .font(.subheadline).foregroundStyle(extra.failed ? colors.warning : colors.ink)
-                            .accessibilityIdentifier("accelerationResult")
-                    }
+                    sensorStates(result.sensors, live: false)
                     if result.timingWarnings > 0 {
                         Text("時刻に注意が必要なフレームが \(result.timingWarnings) 件あります。")
                             .font(.subheadline).foregroundStyle(colors.warning)
@@ -245,11 +241,13 @@ struct RecorderPanel: View {
                 PlacementControls(model: model)
                 if model.available {
                     VStack(alignment: .leading, spacing: 8) {
-                        accelerationOption
+                        sensorOptions
+                        Divider()
                         displayOption
                     }
                 }
             } else {
+                captureButton
                 VStack(alignment: .leading, spacing: 10) {
                     Text("記録頻度").font(.headline)
                     HStack(spacing: 0) {
@@ -258,11 +256,11 @@ struct RecorderPanel: View {
                         metric("平均受付数", average)
                     }.fixedSize(horizontal: false, vertical: true)
                     Text("開始からの1秒あたりの平均です。").font(.subheadline)
-                    if model.phase == .recording, let extra = model.progress?.acceleration {
-                        Text("追加の加速度　\(extra.label)")
-                            .font(.subheadline).foregroundStyle(extra.failed ? colors.warning : colors.ink)
-                            .accessibilityIdentifier("accelerationLive")
-                        if extra.failed { Text("通常の記録は続いています。").font(.subheadline) }
+                    if model.phase == .recording, let states = model.progress?.sensors {
+                        sensorStates(states, live: true)
+                        if states.values.contains(where: \.failed) {
+                            Text("通常の記録は続いています。").font(.subheadline)
+                        }
                     }
                     if model.phase == .recording && model.keepDisplayOn {
                         Label("画面の自動消灯を一時的にオフにしています", systemImage: "sun.max")
@@ -271,19 +269,7 @@ struct RecorderPanel: View {
                 }
             }
             VStack(alignment: .leading, spacing: 15) {
-                Button {
-                    if idle { model.start() } else { model.stop() }
-                } label: {
-                    Label(idle ? "記録を開始" : (model.phase == .finishing ? "保存中" : "記録を終了"),
-                          systemImage: idle ? "record.circle" : "stop.fill")
-                        .font(.title3.bold())
-                        .frame(maxWidth: .infinity, minHeight: 58)
-                        .foregroundStyle(colors.onAccent)
-                        .background(idle ? colors.teal : colors.warning, in: RoundedRectangle(cornerRadius: 15))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("capture")
-                .disabled(!model.available || model.phase == .finishing)
+                if idle { captureButton }
                 Text(model.available
                      ? "室内で停止中に操作してください。画面を消すかアプリを離れると中断します。最長2時間です。"
                      : "モーションセンサーが必要です。保存済みの記録は履歴から確認できます。")
@@ -300,55 +286,90 @@ struct RecorderPanel: View {
         }
     }
 
-    private var accelerationOption: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if model.hasAccelerometer {
-                Button {
-                    model.chooseAcceleration(!model.includeAcceleration)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: model.includeAcceleration ? "checkmark.square.fill" : "square")
-                            .font(.title2).foregroundStyle(colors.teal)
-                        Text("重力を含む加速度も記録").font(.headline)
-                            .multilineTextAlignment(.leading)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("accelerationOption")
-                .accessibilityLabel("重力を含む加速度も記録")
-                .accessibilityValue(model.includeAcceleration ? "オン" : "オフ")
-                .accessibilityAddTraits(model.includeAcceleration ? .isSelected : [])
-                if model.includeAcceleration {
-                    Text("通常の4種類に加えて保存します。電池と容量を多く使います。5秒間の確認には含まれません。")
-                        .font(.subheadline).lineSpacing(3)
-                }
-            } else {
-                Text("重力を含む加速度は追加できません。").font(.subheadline)
+    private var captureButton: some View {
+        Button {
+            if idle { model.start() } else { model.stop() }
+        } label: {
+            Label(idle ? "記録を開始" : (model.phase == .finishing ? "保存中" : "記録を終了"),
+                  systemImage: idle ? "record.circle" : "stop.fill")
+                .font(.title3.bold())
+                .frame(maxWidth: .infinity, minHeight: 58)
+                .foregroundStyle(colors.onAccent)
+                .background(idle ? colors.teal : colors.warning, in: RoundedRectangle(cornerRadius: 15))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("capture")
+        .disabled(!model.available || model.phase == .finishing)
+        .id("capture")
+    }
+
+    private func sensorStates(_ states: [RawSensor: SensorStatus], live: Bool) -> some View {
+        ForEach(RawSensor.allCases, id: \.self) { sensor in
+            if let state = states[sensor] {
+                Text("追加の\(sensor.title)　\(state.label)")
+                    .font(.subheadline).foregroundStyle(state.failed ? colors.warning : colors.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(sensor.summaryName + (live ? "Live" : "Result"))
             }
         }
     }
 
+    private var sensorOptions: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("今回だけ追加する測定").font(.headline).accessibilityAddTraits(.isHeader)
+            ForEach(RawSensor.allCases, id: \.self) { sensor in
+                let label = switch sensor {
+                case .accelerometer: "加速度（重力を含む）"
+                case .gyroscope: "角速度（ジャイロ）"
+                case .magnetometer: "磁場"
+                }
+                if model.supportedSensors.contains(sensor) {
+                    let selected = model.selectedSensors.contains(sensor)
+                    option(label, id: sensor.summaryName + "Option", selected: selected) {
+                        model.choose(sensor, enabled: !selected)
+                    }
+                } else {
+                    Text(label + "は追加できません。").font(.subheadline).padding(.vertical, 4)
+                }
+            }
+            if !model.selectedSensors.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("電池と容量を多く使います。5秒間の確認では追加分は測りません。")
+                    if model.selectedSensors.contains(.gyroscope) {
+                        Text("通常の角速度とは別に、ジャイロの値も保存します。")
+                    }
+                    if model.selectedSensors.contains(.magnetometer) {
+                        Text("磁場から周囲の環境が推測されることがあります。")
+                            .foregroundStyle(colors.warning).accessibilityIdentifier("magneticNotice")
+                    }
+                }
+                .font(.subheadline).lineSpacing(3)
+            }
+        }
+    }
+
+    private func option(_ label: String, id: String, selected: Bool, toggle: @escaping () -> Void) -> some View {
+        Button(action: toggle) {
+            HStack(spacing: 12) {
+                Image(systemName: selected ? "checkmark.square.fill" : "square")
+                    .font(.title2).foregroundStyle(colors.teal)
+                Text(label).font(.headline).multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
+        .accessibilityLabel(label)
+        .accessibilityValue(selected ? "オン" : "オフ")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private var displayOption: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Button {
+            option("今回の記録中は画面をつけておく", id: "displayOption", selected: model.keepDisplayOn) {
                 model.chooseDisplay(!model.keepDisplayOn)
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: model.keepDisplayOn ? "checkmark.square.fill" : "square")
-                        .font(.title2).foregroundStyle(colors.teal)
-                    Text("今回の記録中は画面をつけておく").font(.headline)
-                        .multilineTextAlignment(.leading)
-                }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("displayOption")
-            .accessibilityLabel("今回の記録中は画面をつけておく")
-            .accessibilityValue(model.keepDisplayOn ? "オン" : "オフ")
-            .accessibilityAddTraits(model.keepDisplayOn ? .isSelected : [])
             Text("電池の消費が増えます。手動でロックすると記録は中断します。")
                 .font(.subheadline).lineSpacing(3)
         }

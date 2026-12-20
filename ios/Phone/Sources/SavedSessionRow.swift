@@ -4,23 +4,22 @@ struct SavedSessionRow: View {
     let session: SavedSession
     let busy: Bool
     let preparing: Bool
-    let request: () -> Void
+    let request: (RawSensor?) -> Void
     let cancel: () -> Void
     var note: SessionNote? = nil
     var editNote: (() -> Void)? = nil
-    var requestAcceleration: (() -> Void)? = nil
-    var preparingAcceleration = false
+    var preparingSensor: RawSensor?
     var inspect: (() -> Void)? = nil
     var inspecting = false
     @State private var showingQuality = false
     @Environment(\.colorScheme) private var scheme
     private var colors: PhonePalette { PhonePalette(scheme) }
 
-    @ViewBuilder private var accelerationDetails: some View {
-        if let extra = session.acceleration {
+    @ViewBuilder private func sensorDetails(_ sensor: RawSensor) -> some View {
+        if let extra = session.summaries[sensor] {
             let timing = extra.timing
             VStack(alignment: .leading, spacing: 3) {
-                Text("追加の加速度　\(extra.status.label)").fontWeight(.semibold)
+                Text("追加の\(sensor.title)　\(extra.status.label)").fontWeight(.semibold)
                     .foregroundStyle(extra.status.failed ? colors.warning : colors.ink)
                 if timing.frames > 0 {
                     let hz = timing.measuredHz.map { String(format: "%.1f Hz", $0) } ?? "算出不可"
@@ -31,13 +30,13 @@ struct SavedSessionRow: View {
                 }
                 if session.reason?.normal != true {
                     Text("通常の記録が完了しなかったため、追加分は共有できません。")
-                } else if !session.canShareAcceleration {
-                    Text("追加の加速度は共有できません。")
+                } else if !session.canShare(sensor) {
+                    Text("追加の\(sensor.title)は共有できません。")
                 }
             }
             .font(.subheadline)
         } else {
-            Text("追加の加速度の保存を確認できません。").font(.subheadline).foregroundStyle(colors.warning)
+            Text("追加の\(sensor.title)の保存を確認できません。").font(.subheadline).foregroundStyle(colors.warning)
         }
     }
 
@@ -95,8 +94,10 @@ struct SavedSessionRow: View {
                 } else if session.frames > 0 {
                     Text("時刻の詳細は確認できません。").font(.subheadline)
                 }
-                if session.requestedAcceleration {
-                    accelerationDetails
+                ForEach(session.requestedSensors, id: \.self) { sensor in
+                    sensorDetails(sensor)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier(sensor.summaryName + "Details")
                 }
                 if !session.canShare { Text("共有できるデータがありません。") }
             } else {
@@ -116,22 +117,25 @@ struct SavedSessionRow: View {
             if preparing {
                 HStack {
                     ProgressView()
-                    Text(preparingAcceleration ? "加速度のZIPを作成中" : "ZIPを作成中")
+                    Text(preparingSensor.map { $0.title + "のZIPを作成中" } ?? "ZIPを作成中")
                 }
                 Button("作成を取り消す", action: cancel).frame(minHeight: 44)
             } else if session.canShare {
-                Button(action: request) {
-                    Label("ZIPを共有", systemImage: "square.and.arrow.up")
+                Button { request(nil) } label: {
+                    Label(session.requestedSensors.isEmpty ? "ZIPを共有" : "通常の4種類を共有", systemImage: "square.and.arrow.up")
                         .font(.headline)
                         .frame(minHeight: 44)
                 }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
                     .accessibilityIdentifier("export")
-                if session.canShareAcceleration, let requestAcceleration {
-                    Button(action: requestAcceleration) {
-                        Label("追加の加速度だけを共有", systemImage: "waveform.path.ecg")
-                            .font(.headline).frame(minHeight: 44)
-                    }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
-                        .accessibilityIdentifier("exportAcceleration")
+                ForEach(session.requestedSensors, id: \.self) { sensor in
+                    if session.canShare(sensor) {
+                        Button { request(sensor) } label: {
+                            Label("追加の\(sensor.title)だけを共有", systemImage: "waveform.path.ecg")
+                                .font(.headline).frame(minHeight: 44)
+                                .multilineTextAlignment(.leading)
+                        }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
+                            .accessibilityIdentifier("export" + sensor.summaryName.capitalized)
+                    }
                 }
             }
             if session.date != nil, let inspect {

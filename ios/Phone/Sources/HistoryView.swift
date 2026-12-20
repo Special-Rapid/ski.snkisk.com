@@ -26,12 +26,10 @@ struct HistoryView: View {
                         ForEach(sessions) { session in
                             SavedSessionRow(session: session, busy: model.busy,
                                             preparing: model.preparing?.session.id == session.id,
-                                            request: { selected = ShareRequest(session: session, acceleration: false) },
+                                            request: { selected = ShareRequest(session: session, sensor: $0) },
                                             cancel: model.cancel, note: model.notes[session.id],
                                             editNote: { if model.beginEditing() { editing = session } },
-                                            requestAcceleration: {
-                                                selected = ShareRequest(session: session, acceleration: true)
-                                            }, preparingAcceleration: model.preparing?.acceleration == true,
+                                            preparingSensor: model.preparing?.sensor,
                                             inspect: { Task { await model.inspect(session) } },
                                             inspecting: model.inspecting == session.id)
                             Divider()
@@ -68,19 +66,15 @@ struct HistoryView: View {
         }
         .tint(PhonePalette(scheme).teal)
         .task { await model.reload() }
-        .alert(selected?.acceleration == true ? "加速度だけのZIPを作成しますか？" : "記録のZIPを作成しますか？",
+        .alert(selected?.title ?? "",
                isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
                presenting: selected) { entry in
             Button("ZIPを作成") {
-                if phase == .active { model.export(entry.session, acceleration: entry.acceleration) }
+                if phase == .active { model.export(entry.session, sensor: entry.sensor) }
             }
             Button("キャンセル", role: .cancel) {}
         } message: { entry in
-            if entry.acceleration {
-                Text("重力を含む3軸の加速度と経過時間を共有します。通常の4種類、日時、メモは含みません。共有先を確認してください。")
-            } else {
-                Text("通常の動きのデータと経過時間を共有します。追加の加速度、日時、端末の起動時刻、メモは含みません。共有先を確認してください。")
-            }
+            Text(entry.message)
         }
         .onChange(of: model.share?.id) { value in
             guard value != nil else { return }
@@ -108,6 +102,7 @@ struct HistoryView: View {
         }
         .onChange(of: phase) {
             if $0 != .active {
+                selected = nil
                 model.cancel()
                 model.cancelRemoval()
             }

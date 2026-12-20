@@ -3,10 +3,12 @@ import SwiftUI
 
 final class PairedSource: MotionSource, SensorSource, @unchecked Sendable {
     let available = true
-    func supports(_ sensor: RawSensor) -> Bool { sensor == .accelerometer }
+    private let supported: Set<RawSensor>
+    init(_ supported: Set<RawSensor> = [.accelerometer]) { self.supported = supported }
+    func supports(_ sensor: RawSensor) -> Bool { supported.contains(sensor) }
     private let lock = NSLock()
     private var processed: (@Sendable (MotionFrame?) -> Void)?
-    private var raw: (@Sendable (SensorReading?) -> Void)?
+    private var raw = [RawSensor: @Sendable (SensorReading?) -> Void]()
     private var requests = 0
 
     var started: Bool { lock.withLock { processed != nil } }
@@ -20,7 +22,8 @@ final class PairedSource: MotionSource, SensorSource, @unchecked Sendable {
         lock.withLock {
             precondition(hz == 50)
             requests += 1
-            raw = receive
+            precondition(supported.contains(sensor) && raw[sensor] == nil)
+            raw[sensor] = receive
         }
     }
 
@@ -31,14 +34,17 @@ final class PairedSource: MotionSource, SensorSource, @unchecked Sendable {
             attitude: [0, 0, 0, 1], rotationRate: [0, 0, 1], gravity: [0, 0, -1], userAcceleration: [0, 0, 0]))
     }
 
-    func emitAcceleration(failed: Bool = false) {
+    func emitAcceleration(failed: Bool = false) { emit(.accelerometer, failed: failed) }
+
+    func emit(_ sensor: RawSensor, failed: Bool = false) {
         let stamp = MotionTime.now()
-        lock.withLock { raw }?(failed ? nil : SensorReading(
-            measured: stamp.uptime, receipt: stamp, x: 0, y: 0, z: -1))
+        let z: Double = switch sensor { case .accelerometer: -1; case .gyroscope: 2; case .magnetometer: 3 }
+        lock.withLock { raw[sensor] }?(failed ? nil : SensorReading(
+            measured: stamp.uptime, receipt: stamp, x: 0, y: 0, z: z))
     }
 
     func stop() { lock.withLock { processed = nil } }
-    func stopSensor(_ sensor: RawSensor) { lock.withLock { raw = nil } }
+    func stopSensor(_ sensor: RawSensor) { lock.withLock { raw[sensor] = nil } }
 }
 
 extension PhoneTests {
@@ -46,28 +52,30 @@ extension PhoneTests {
         let source = PairedSource()
         let phone = PhoneModel(store: store) { source }
         let manager = FileManager.default
-        phone.chooseAcceleration(true)
-        precondition(!phone.includeAcceleration)
+        phone.choose(.accelerometer, enabled: true)
+        precondition(!phone.selectedSensors.contains(.accelerometer))
         phone.setActive(true)
-        precondition(phone.hasAccelerometer)
+        phone.choose(.gyroscope, enabled: true)
+        phone.choose(.magnetometer, enabled: true)
+        precondition(phone.selectedSensors.isEmpty && phone.supportedSensors == [.accelerometer])
         try render(RecorderPanel(model: phone) {}, "extra-default")
-        phone.chooseAcceleration(true)
+        phone.choose(.accelerometer, enabled: true)
         try render(RecorderPanel(model: phone) {}, "extra-enabled")
         try render(RecorderPanel(model: phone) {}, "extra-large", width: 320, dark: true, size: .accessibility3)
         phone.setActive(false)
-        precondition(!phone.includeAcceleration)
+        precondition(!phone.selectedSensors.contains(.accelerometer))
         phone.setActive(true)
-        phone.chooseAcceleration(true)
+        phone.choose(.accelerometer, enabled: true)
         phone.startTrial()
         try await waitFor { source.started }
-        phone.chooseAcceleration(false)
-        precondition(phone.includeAcceleration && source.extraStarts == 0)
+        phone.choose(.accelerometer, enabled: false)
+        precondition(phone.selectedSensors.contains(.accelerometer) && source.extraStarts == 0)
         phone.stopTrial()
         try await waitFor { !phone.testing }
         phone.closeTrial()
         phone.start()
-        phone.chooseAcceleration(false)
-        precondition(phone.includeAcceleration)
+        phone.choose(.accelerometer, enabled: false)
+        precondition(phone.selectedSensors.contains(.accelerometer))
         try await waitFor { source.extraStarts == 1 }
         source.emit()
         for _ in 0..<3 {
@@ -79,24 +87,24 @@ extension PhoneTests {
         source.emit()
         phone.stop()
         try await waitFor { phone.phase == .idle }
-        precondition(!phone.includeAcceleration && phone.result?.frames == 2)
+        precondition(!phone.selectedSensors.contains(.accelerometer) && phone.result?.frames == 2)
         let first = SavedSession(directory: phone.result!.directory)
-        precondition(first.canShare && first.canShareAcceleration && first.acceleration?.timing.frames == 3)
+        precondition(first.canShare && first.canShare(.accelerometer) && first.summaries[.accelerometer]?.timing.frames == 3)
         try render(SavedSessionRow(session: first, busy: false, preparing: false,
-                                   request: {}, cancel: {}, requestAcceleration: {}).padding().background(PhonePalette(.light).background),
+                                   request: { _ in }, cancel: {}).padding().background(PhonePalette(.light).background),
                    "extra-saved", width: 320)
 
         let history = HistoryModel(store: store)
-        history.export(first, acceleration: true)
-        precondition(history.preparing?.acceleration == true)
+        history.export(first, sensor: .accelerometer)
+        precondition(history.preparing?.sensor == .accelerometer)
         history.cancel()
         history.export(first)
-        precondition(history.preparing?.acceleration == false)
+        precondition(history.preparing != nil && history.preparing?.sensor == nil)
         try await waitFor { history.share != nil || history.error != nil }
         let standard = history.share!.id
         precondition(!standard.lastPathComponent.contains("Acceleration"))
         history.closeShare()
-        history.export(first, acceleration: true)
+        history.export(first, sensor: .accelerometer)
         try await waitFor { history.share != nil || history.error != nil }
         let extra = history.share!.id
         precondition(extra.lastPathComponent.hasPrefix("SkiMotion-Acceleration-"))
@@ -110,25 +118,25 @@ extension PhoneTests {
         phone.stop()
         try await waitFor { phone.phase == .idle }
         let next = SavedSession(directory: phone.result!.directory)
-        precondition(source.extraStarts == 1 && !next.requestedAcceleration && !next.canShareAcceleration)
-        history.export(next, acceleration: true)
+        precondition(source.extraStarts == 1 && !next.requestedSensors.contains(.accelerometer) && !next.canShare(.accelerometer))
+        history.export(next, sensor: .accelerometer)
         precondition(history.preparing == nil)
 
         let before = source.extraStarts
-        phone.chooseAcceleration(true)
+        phone.choose(.accelerometer, enabled: true)
         phone.start()
         phone.setActive(false)
         try await waitFor { phone.phase == .idle }
         precondition(source.extraStarts == before && phone.result?.reason == .interrupted)
         precondition(phone.result?.acceleration == .notStarted)
         let unstarted = SavedSession(directory: phone.result!.directory)
-        precondition(unstarted.acceleration?.status == .notStarted && !unstarted.canShareAcceleration)
+        precondition(unstarted.summaries[.accelerometer]?.status == .notStarted && !unstarted.canShare(.accelerometer))
         try render(RecorderPanel(model: phone) {}, "extra-not-started", width: 320)
         phone.setActive(true)
 
         for outcome in ["failed", "silent", "interrupted"] {
             let count = source.extraStarts
-            phone.chooseAcceleration(true)
+            phone.choose(.accelerometer, enabled: true)
             phone.start()
             try await waitFor { source.extraStarts == count + 1 }
             source.emit()
@@ -141,13 +149,13 @@ extension PhoneTests {
             else { phone.stop() }
             try await waitFor { phone.phase == .idle }
             let item = SavedSession(directory: phone.result!.directory)
-            precondition(!phone.includeAcceleration && item.canShare && !item.canShareAcceleration)
+            precondition(!phone.selectedSensors.contains(.accelerometer) && item.canShare && !item.canShare(.accelerometer))
             let expected: SensorStatus = outcome == "failed" ? .sensorError
                 : outcome == "silent" ? .silent : .finished
-            precondition(item.acceleration?.status == expected)
-            try render(SavedSessionRow(session: item, busy: false, preparing: false, request: {}, cancel: {})
+            precondition(item.summaries[.accelerometer]?.status == expected)
+            try render(SavedSessionRow(session: item, busy: false, preparing: false, request: { _ in }, cancel: {})
                 .padding().background(PhonePalette(.light).background), "extra-" + outcome, width: 320)
-            history.export(item, acceleration: true)
+            history.export(item, sensor: .accelerometer)
             precondition(history.preparing == nil)
             let file = try store.export(item)
             file.discard()
@@ -157,8 +165,8 @@ extension PhoneTests {
         let saved = try Data(contentsOf: summary)
         try Data("{}".utf8).write(to: summary, options: .atomic)
         let broken = SavedSession(directory: first.id)
-        precondition(broken.canShare && broken.requestedAcceleration && !broken.canShareAcceleration)
-        history.export(first, acceleration: true)
+        precondition(broken.canShare && broken.requestedSensors.contains(.accelerometer) && !broken.canShare(.accelerometer))
+        history.export(first, sensor: .accelerometer)
         try await waitFor { history.error != nil }
         precondition(history.share == nil)
         let fallback = try store.export(broken)

@@ -3,11 +3,12 @@ import XCTest
 
 final class SkiMotionUITests: XCTestCase {
     @MainActor
-    private func launch(synthetic: Bool) -> XCUIApplication {
+    private func launch(synthetic: Bool, large: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
         if synthetic { app.launchArguments.append("-ski-synthetic-fixture") }
+        if large { app.launchArguments.append("-ski-large-fixture") }
         app.launch()
         XCTAssertTrue(app.buttons["capture"].waitForExistence(timeout: 15))
         return app
@@ -15,10 +16,10 @@ final class SkiMotionUITests: XCTestCase {
 
     @MainActor
     private func expectStatus(_ title: String, in app: XCUIApplication) {
-        let value = app.descendants(matching: .any).matching(identifier: "status").firstMatch
-        let matches = NSPredicate(format: "label CONTAINS %@", title)
-        let ready = XCTNSPredicateExpectation(predicate: matches, object: value)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed, app.debugDescription)
+        // Query the final label and identifier together, including across view replacement at stop.
+        let match = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "status", title)
+        let status = app.descendants(matching: .any).matching(match).firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 20), app.debugDescription)
         let image = XCTAttachment(screenshot: app.screenshot())
         image.name = title
         image.lifetime = .keepAlways
@@ -161,6 +162,20 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
+    private func expectSensor(_ identifier: String, text: String, in app: XCUIApplication) {
+        let match = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", identifier, text)
+        XCTAssertTrue(app.staticTexts.matching(match).firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+    }
+
+    @MainActor
+    private func openSensorHistory(in app: XCUIApplication) {
+        app.buttons["history"].tap()
+        // Distinguish sheet presentation from the subsequent asynchronous history read.
+        XCTAssertTrue(app.buttons["closeHistory"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["export"].waitForExistence(timeout: 15), app.debugDescription)
+    }
+
+    @MainActor
     func testAccelerationIsASeparateChoiceAndShare() {
         let app = launch(synthetic: true)
         let option = app.buttons["accelerationOption"]
@@ -174,15 +189,65 @@ final class SkiMotionUITests: XCTestCase {
         expectStatus("記録を保存しました", in: app)
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         XCTAssertFalse(option.isSelected)
-        app.buttons["history"].tap()
+        expectSensor("accelerationResult", text: "保存しました", in: app)
+        openSensorHistory(in: app)
         let extra = app.buttons["exportAcceleration"]
-        XCTAssertTrue(extra.waitForExistence(timeout: 8))
+        XCTAssertTrue(extra.waitForExistence(timeout: 8), app.debugDescription)
         extra.tap()
         XCTAssertTrue(app.alerts["加速度だけのZIPを作成しますか？"].waitForExistence(timeout: 6))
         app.alerts.buttons["キャンセル"].tap()
         app.buttons["export"].tap()
         XCTAssertTrue(app.alerts["記録のZIPを作成しますか？"].waitForExistence(timeout: 6))
         app.alerts.buttons["キャンセル"].tap()
+        closeHistory(in: app)
+    }
+
+    @MainActor
+    func testMultipleSensorsWithLargeText() {
+        let app = launch(synthetic: true, large: true)
+        let sensors = [("acceleration", "加速度"), ("gyroscope", "角速度"), ("magnetometer", "磁場")]
+        for (key, _) in sensors {
+            let option = app.buttons[key + "Option"]
+            XCTAssertFalse(option.isSelected)
+            option.tap()
+            XCTAssertTrue(option.isSelected)
+        }
+        XCTAssertTrue(app.staticTexts["magneticNotice"].exists)
+        app.buttons["capture"].tap()
+        expectStatus("記録中", in: app)
+        let stop = app.buttons["capture"]
+        XCTAssertTrue(stop.isHittable, app.debugDescription)
+        for (key, _) in sensors {
+            expectSensor(key + "Live", text: "受信中", in: app)
+        }
+        stop.tap()
+        expectStatus("記録を保存しました", in: app)
+        for (key, _) in sensors {
+            expectSensor(key + "Result", text: "保存しました", in: app)
+            XCTAssertFalse(app.buttons[key + "Option"].isSelected)
+        }
+        openSensorHistory(in: app)
+        for (key, label) in sensors {
+            let export = app.buttons["export" + key.capitalized]
+            XCTAssertTrue(export.waitForExistence(timeout: 8), app.debugDescription)
+            export.tap()
+            let alert = app.alerts[label + "だけのZIPを作成しますか？"]
+            XCTAssertTrue(alert.waitForExistence(timeout: 8))
+            if key == "magnetometer" {
+                let warning = NSPredicate(format: "label CONTAINS %@", "周囲の環境")
+                XCTAssertTrue(alert.staticTexts.matching(warning).firstMatch.exists)
+            }
+            alert.buttons["キャンセル"].tap()
+        }
+        app.buttons["inspectRecording"].tap()
+        let contents = app.staticTexts["removalContents"]
+        XCTAssertTrue(contents.waitForExistence(timeout: 8))
+        for (_, label) in sensors { XCTAssertTrue(contents.label.contains("追加の" + label)) }
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "追加3種類の削除確認"
+        image.lifetime = .keepAlways
+        add(image)
+        app.buttons["cancelRemoval"].tap()
         closeHistory(in: app)
     }
 

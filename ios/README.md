@@ -26,7 +26,7 @@ On an explicit start, create one `MotionCapture` off the main thread. Use a sing
 
 ### Optional accelerometer in the recording engine
 
-The engine can request [accelerometer measurements](https://developer.apple.com/documentation/coremotion/cmacceleration) in g, including gravity. Enable 重力を含む加速度も記録 before starting. It is off for each new session. The five-second check covers the processed channels only. During capture and in history, the extra stream shows its own status. Share it separately with 追加の加速度だけを共有 after a clean stop and a confirmed auxiliary finish. The same Core Motion manager requests the selected rate. The accelerometer has a separate serial delivery queue and a separate writer. It shares the session start, with independent measurement and receipt times, sequence numbers and timing statistics. There is no resampling or pairing with processed motion.
+The engine can request [accelerometer measurements](https://developer.apple.com/documentation/coremotion/cmacceleration) in g, including gravity. Select 加速度（重力を含む） before starting. It is off for each new session. The five-second check covers the processed channels only. During capture and in history, the extra stream shows its own status. Share it separately with 追加の加速度だけを共有 after a clean stop and a confirmed auxiliary finish. The same Core Motion manager requests the selected rate. The accelerometer has a separate serial delivery queue and a separate writer. It shares the session start, with independent measurement and receipt times, sequence numbers and timing statistics. There is no resampling or pairing with processed motion.
 
 - Ending before the accelerometer request records `notStarted` locally. An empty stream after a request reports `silent`. Neither can be exported as a completed acceleration recording.
 - Only an opted-in session sets `record_acceleration` in its private metadata. The first valid sample creates `accelerometer.csv`. An independent `acceleration.json` records the terminal state and timing. A missing summary or a write failure leaves the auxiliary count unverified. A finished accelerometer does not imply a successful main recording.
@@ -35,7 +35,11 @@ The engine can request [accelerometer measurements](https://developer.apple.com/
 
 ### Independent sensor capture
 
-The engine accepts a set of optional sensors. The phone currently offers the accelerometer. The other two inputs are exercised by the [simultaneous capture tests](Tests/SensorChecks.swift). They share one Core Motion manager with the processed channels. For each requested sensor, only its own serial callback queue stamps receipt and only its own writer touches the CSV. Each writer admits at most 256 outstanding readings, up to 768 across all three. Delivery starts and stops on a common control queue.
+Under 今回だけ追加する測定, select any combination of supported inputs. These settings reset on stop, start failure or leaving the active scene. Additional channels use more storage and power. Nearby objects can affect magnetic measurements and the readings may reveal details about the surroundings. The [phone tests](Tests/Phone/SensorOptionsChecks.swift) cover concurrent selection and partial failure.
+
+During recording, the stop button appears above the individual reception states. History shows counts, measured rates and warnings beside the selected channels. A share request holds one recording and either the processed set or exactly one additional sensor. The phone checks each stored choice separately. An unreadable summary disables sharing for the affected channel. A failed export leaves the private recording intact.
+
+The [simultaneous capture tests](Tests/SensorChecks.swift) exercise the engine. All inputs share one Core Motion manager with the processed channels. For each requested sensor, only its own serial callback queue stamps receipt and only its own writer touches the CSV. Each writer admits at most 256 outstanding readings, up to 768 across all three. Delivery starts and stops on a common control queue.
 
 | Input | Native values | Private metadata flag | Local files |
 | --- | --- | --- | --- |
@@ -90,7 +94,7 @@ The app stores notes under `notes/<session UUID>.json` in the backup-excluded pr
 
 ## Removing one recording
 
-Open 容量と削除 in history. Check the title, date, size before compression and the data listed. Save any needed copies first. The standard ZIP omits notes and optional acceleration. Choosing この記録を削除する permanently removes the private recording, any optional acceleration and the corresponding note. Exported copies remain at their destinations. Canceling keeps the source unchanged.
+Open 容量と削除 in history. Check the title, date, size before compression and the data listed. Save any needed copies first. The standard ZIP omits notes and optional sensors. Choosing この記録を削除する permanently removes the private recording, all these sensor files and the corresponding note. Exported copies remain at their destinations. Canceling keeps the source unchanged.
 
 The history actor serializes edits and removal. Recording and finalization, note editing, ZIP creation and a presented share sheet hold the store in use. An old confirmation cannot remove a different or changed session. A recording with a valid header can be removed even if its end marker is missing. Removal lists each optional sensor with a CSV or summary on disk, including partial streams. Unknown members prevent removal.
 
@@ -112,7 +116,7 @@ The [schema 3 ZIP](../analysis/README.md#separate-iphone-accelerometer-export) c
 
 ### Independent gyroscope and magnetometer exports
 
-Call `SessionArchive.writeSensor` with exactly one of `.gyroscope` or `.magnetometer` to build a [schema 5 ZIP](../analysis/README.md#independent-iphone-gyroscope-or-magnetic-field). This library entry point is exercised by the synthetic harness. It checks that the session opted into the chosen channel, the main recording ended normally or at its time limit, and the named summary and CSV agree. The export uses a fresh ID, fixed ZIP timestamps, relative nanoseconds and the original three-axis values in rad/s or µT. A selection or failure in another channel does not add its rows to the chosen export.
+Call `SessionArchive.writeSensor` with exactly one of `.gyroscope` or `.magnetometer` to build a [schema 5 ZIP](../analysis/README.md#independent-iphone-gyroscope-or-magnetic-field). History uses this entry point after the user confirms the selected channel. It checks that the session opted into the chosen channel, the main recording ended normally or at its time limit, and the named summary and CSV agree. The export uses a fresh ID, fixed ZIP timestamps, relative nanoseconds and the original three-axis values in rad/s or µT. A selection or failure in another channel does not add its rows to the chosen export.
 
 The four ZIP entries include one CSV, metadata, the active capability and a terminal count. Pre-start samples are excluded from the CSV and counted in the end marker. The writer checks timing flags against the original measurements before projecting. The standard ZIP still contains the four processed channels. The accelerometer uses its existing schema 3. Keep magnetic readings and derived files on trusted storage.
 

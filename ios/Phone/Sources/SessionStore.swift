@@ -2,6 +2,14 @@ import Foundation
 import SkiMotionArchive
 
 extension RawSensor {
+    var archiveSensor: SessionArchive.Sensor {
+        switch self {
+        case .accelerometer: .accelerometer
+        case .gyroscope: .gyroscope
+        case .magnetometer: .magnetometer
+        }
+    }
+
     var title: String {
         switch self {
         case .accelerometer: "加速度"
@@ -13,7 +21,20 @@ extension RawSensor {
 
 struct ShareRequest: Sendable {
     let session: SavedSession
-    let acceleration: Bool
+    let sensor: RawSensor?
+
+    var title: String { sensor.map { $0.title + "だけのZIPを作成しますか？" } ?? "記録のZIPを作成しますか？" }
+
+    var message: String {
+        let contents = switch sensor {
+        case nil: "通常の4種類の動きだけ"
+        case .accelerometer: "重力を含む3軸の加速度だけ"
+        case .gyroscope: "ジャイロで別に測った3軸の角速度だけ"
+        case .magnetometer: "3軸の磁場だけ"
+        }
+        let caution = sensor == .magnetometer ? "磁場から周囲の環境が推測されることがあります。" : ""
+        return contents + "を経過時間とともに共有します。ほかの測定値、日時、メモは含みません。" + caution + "共有先を確認してください。"
+    }
 }
 
 struct SavedSession: Identifiable, Sendable {
@@ -28,13 +49,16 @@ struct SavedSession: Identifiable, Sendable {
     let warnings: Int
     let timing: FrameTiming?
     let clockShifts: Int?
-    let requestedAcceleration: Bool
-    let acceleration: SensorSummary?
-    var canShareAcceleration: Bool {
-        guard canShare, reason?.normal == true, requestedAcceleration, let acceleration else { return false }
-        return acceleration.status == .finished && acceleration.timing.frames > 0
-    }
+    let requestedSensors: [RawSensor]
+    let summaries: [RawSensor: SensorSummary]
     var canShare: Bool { reason != nil && frames > 0 }
+
+    func canShare(_ sensor: RawSensor?) -> Bool {
+        guard let sensor else { return canShare }
+        guard canShare, reason?.normal == true, let summary = summaries[sensor] else { return false }
+        return summary.status == .finished && (1...2_000_000).contains(summary.timing.frames)
+            && (sensor == .accelerometer || seconds <= 10_800)
+    }
 
     private struct Header: Decodable {
         let schema, requested_hz: Int
@@ -44,8 +68,6 @@ struct SavedSession: Identifiable, Sendable {
         let reason, elapsed_ns: String
         let frames, samples, timing_warnings: Int
     }
-
-    private struct Choice: Decodable { let record_acceleration: Bool }
 
     private struct LocalStop: Decodable { let stop_detail: String }
 
@@ -69,9 +91,8 @@ struct SavedSession: Identifiable, Sendable {
         let data = try? read("metadata.json")
         let header = data.flatMap { try? JSONDecoder().decode(Header.self, from: $0) }
         let fields = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        requestedAcceleration = data.flatMap {
-            try? JSONDecoder().decode(Choice.self, from: $0)
-        }?.record_acceleration == true
+        let choices = data.flatMap { try? JSONDecoder().decode(SessionArchive.SensorChoice.self, from: $0) }
+        requestedSensors = RawSensor.allCases.filter { choices?.includes($0.archiveSensor) == true }
         placement = Placement(fields: fields?["placement"] as? [String: String])
         recordingApp = RecordingApp(version: fields?["app_version"] as? String, build: fields?["app_build"] as? String)
         let marker = try? read("end.json")
@@ -95,24 +116,28 @@ struct SavedSession: Identifiable, Sendable {
             warnings = 0
             timing = nil
             clockShifts = nil
-            acceleration = nil
+            summaries = [:]
             return
         }
         let detail = marker.flatMap { try? JSONDecoder().decode(LocalStop.self, from: $0) }
         reason = status == .interrupted && detail?.stop_detail == SessionEnd.lowStorage.rawValue
             ? .lowStorage : status
-        if requestedAcceleration, let bytes = try? read("acceleration.json"),
-           let summary = try? JSONDecoder().decode(SensorSummary.self, from: bytes),
-           summary.schema == 1, summary.sensor == nil, summary.unit == nil,
-           summary.sessionID == header.session_id, summary.requestedHz == header.requested_hz,
-           summary.status != .waiting, summary.status != .receiving,
-           summary.status != .finished || summary.timing.frames > 0,
-           summary.status != .notStarted || summary.timing.frames == 0,
-           summary.timing.matches(frames: summary.timing.frames, warnings: summary.timing.warnings, elapsedNs: elapsed) {
-            acceleration = summary
-        } else {
-            acceleration = nil
+        var valid = [RawSensor: SensorSummary]()
+        for sensor in requestedSensors {
+            guard let bytes = try? read(sensor.summaryName + ".json"),
+                  let summary = try? JSONDecoder().decode(SensorSummary.self, from: bytes),
+                  summary.schema == 1,
+                  summary.sensor == (sensor == .accelerometer ? nil : sensor),
+                  summary.unit == (sensor == .accelerometer ? nil : sensor.unit),
+                  summary.sessionID == header.session_id, summary.requestedHz == header.requested_hz,
+                  summary.status != .waiting, summary.status != .receiving,
+                  summary.status != .finished || summary.timing.frames > 0,
+                  summary.status != .notStarted || summary.timing.frames == 0,
+                  summary.timing.matches(frames: summary.timing.frames, warnings: summary.timing.warnings,
+                                         elapsedNs: elapsed) else { continue }
+            valid[sensor] = summary
         }
+        summaries = valid
         seconds = Double(elapsed) / 1e9
         frames = end.frames
         warnings = end.timing_warnings
@@ -167,17 +192,20 @@ struct SessionStore: Sendable {
         }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
-    func export(_ session: SavedSession, acceleration: Bool = false) throws -> SharedLog {
+    func export(_ session: SavedSession, sensor: RawSensor? = nil) throws -> SharedLog {
         try Task.checkCancellation()
-        guard let use = SessionUse(self), session.canShare, !acceleration || session.canShareAcceleration,
+        guard let use = SessionUse(self), session.canShare(sensor),
               session.id.deletingLastPathComponent().standardizedFileURL.path == records.standardizedFileURL.path
         else { throw ArchiveFailure.incompleteSession }
         let folder = temporary.appendingPathComponent("ski-share-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         do {
-            let url = acceleration
-                ? try SessionArchive.writeAcceleration(session: session.id, in: folder)
-                : try SessionArchive.write(session: session.id, in: folder)
+            let url: URL
+            if let sensor {
+                url = try SessionArchive.writeSensor(sensor.archiveSensor, session: session.id, in: folder)
+            } else {
+                url = try SessionArchive.write(session: session.id, in: folder)
+            }
             try Task.checkCancellation()
             return SharedLog(id: url, use: use)
         } catch {
