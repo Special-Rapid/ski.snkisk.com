@@ -150,9 +150,9 @@ public final class MainActivity extends Activity {
     }
 
     private void showMode() {
-        hint.setText(screenOff.isChecked()
-                ? "通知からも終了できます。最長2時間で自動終了します。"
-                : "画面を離れると終了します。最長2時間です。");
+        if (!screenOff.isChecked()) hint.setText("画面を離れると終了します。最長2時間です。");
+        else if (Build.VERSION.SDK_INT >= 34) hint.setText("通知を消すと記録も終了します。最長2時間です。");
+        else hint.setText("通知からも終了できます。最長2時間で自動終了します。");
         settings.setVisibility(notificationDenied && !control.getState().getActive() ? View.VISIBLE : View.GONE);
     }
 

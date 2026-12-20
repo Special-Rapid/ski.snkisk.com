@@ -20,6 +20,8 @@ internal class MotionCapture(
     private val onProgress: (Progress) -> Unit,
     private val onFinished: (String, Progress) -> Unit
 ) : SensorEventListener {
+    val window = RecordingWindow(elapsedRealtimeNanos())
+    private val startedAt = Instant.now()
     private val root = context.filesDir.toPath()
     private val sensors = context.getSystemService(SensorManager::class.java)
     private val battery = context.getSystemService(BatteryManager::class.java)
@@ -38,7 +40,7 @@ internal class MotionCapture(
     fun start() {
         writer.post {
             guard {
-                val log = Session(root, elapsedRealtimeNanos(), Instant.now(), screenOff)
+                val log = Session(root, window.startNs, startedAt, screenOff)
                 session = log
                 for (motion in MotionSensors.entries) {
                     val sensor = sensors.getDefaultSensor(motion.type)
@@ -63,6 +65,8 @@ internal class MotionCapture(
 
     override fun onSensorChanged(event: SensorEvent) {
         val received = elapsedRealtimeNanos()
+        // A delivery may arrive immediately on wake, before the main-thread timer.
+        if (window.expired(received)) return
         val utc = Instant.now()
         val stream = MotionSensors.byType[event.sensor.type]?.stream ?: return
         val measured = event.timestamp

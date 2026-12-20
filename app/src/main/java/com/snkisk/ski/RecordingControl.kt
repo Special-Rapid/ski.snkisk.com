@@ -5,6 +5,12 @@ import java.util.function.Consumer
 
 enum class Phase { IDLE, STARTING, RECORDING, STOPPING, FINISHED }
 
+/** All timestamps are elapsedRealtimeNanos, including time spent in deep sleep. */
+internal class RecordingWindow(val startNs: Long) {
+    companion object { const val LIMIT_MS = 2 * 60 * 60 * 1000L }
+    fun expired(nowNs: Long) = nowNs - startNs >= LIMIT_MS * 1_000_000L
+}
+
 data class Progress(
     val seconds: Long = 0,
     val streams: Map<Int, String> = emptyMap(),

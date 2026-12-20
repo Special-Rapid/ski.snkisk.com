@@ -7,6 +7,16 @@ import org.junit.Test
 class RecordingControlTest {
     private val control = RecordingControl()
 
+    @Test fun deadlineIncludesSleepEvenWhenHandlerHasNotFired() {
+        val start = 9_900_000_000_000_001L
+        val window = RecordingWindow(start)
+        val limit = start + 7_200_000_000_000L
+        assertFalse(window.expired(start))
+        assertFalse(window.expired(limit - 1))
+        assertTrue(window.expired(limit))
+        assertTrue(window.expired(limit + 3_600_000_000_000L))
+    }
+
     @Test fun onlyFirstStopCanFinalizeTheSession() {
         val phases = mutableListOf<Phase>()
         control.observe { phases.add(it.phase) }

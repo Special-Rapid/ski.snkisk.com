@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock.elapsedRealtimeNanos
 import java.util.function.Consumer
 
 /** User-started exercise capture. No boot receiver or automatic restart. */
@@ -21,7 +22,6 @@ class RecordingService : Service() {
         private const val NOTIFICATION = 1
         private const val RUN = "run"
         private const val STOP = "com.snkisk.ski.STOP"
-        private const val LIMIT_MS = 2 * 60 * 60 * 1000L
         @JvmField val control = RecordingControl()
 
         @JvmStatic fun notificationsEnabled(context: Context): Boolean {
@@ -63,6 +63,7 @@ class RecordingService : Service() {
         } else if (id == state.id && state.active && capture == null) {
             runId = id
             background = state.screenOff
+            lastMessage = null
             try {
                 if (background) startVisibleRecording()
                 val engine = MotionCapture(this, background,
@@ -71,7 +72,7 @@ class RecordingService : Service() {
                 capture = engine
                 engine.start()
                 control.observe(stopObserver)
-                main.postDelayed(deadline, LIMIT_MS)
+                main.postDelayed(deadline, RecordingWindow.LIMIT_MS)
             } catch (_: RuntimeException) {
                 complete(id, "start_failed", Progress())
             }
@@ -89,7 +90,7 @@ class RecordingService : Service() {
         check(notificationsEnabled(this))
         val power = getSystemService(PowerManager::class.java)
         lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SkiMotion:Exercise")
-        lock?.acquire(LIMIT_MS + 30_000L)
+        lock?.acquire(RecordingWindow.LIMIT_MS + 30_000L)
     }
 
     private fun notification(message: String): Notification {
@@ -104,6 +105,7 @@ class RecordingService : Service() {
             .setContentTitle("Ski Motion ・ 運動を記録中")
             .setContentText(message)
             .setContentIntent(openApp)
+            .setDeleteIntent(end)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -114,7 +116,13 @@ class RecordingService : Service() {
     }
 
     private fun publish(id: String, progress: Progress) {
-        if (id != runId || capture == null) return
+        val engine = capture ?: return
+        if (id != runId) return
+        // Handler deadlines pause in deep sleep. Check elapsed time on every progress report.
+        if (engine.window.expired(elapsedRealtimeNanos())) {
+            control.stop(id, "time_limit")
+            return
+        }
         control.update(id, progress)
         if (!background || control.state.phase != Phase.RECORDING) return
         if (!notificationsEnabled(this)) {
