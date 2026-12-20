@@ -17,3 +17,37 @@ The input is the Android [schema-1 export](../app/README.md). A report contains 
 - Exit 0 means no issues were detected under the chosen checks. Legacy files can return 0 with unknown screen state unless the minimum is requested. Exit 1 means review the reported anomalies or insufficient evidence. Exit 2 means unreadable or unsupported input. None of these results validates the physical device, operating system or skiing performance.
 
 Original archives stay local. An incomplete export may contain a partial final row. Only stored and DEFLATE-compressed members are supported. CSV records must fit on one physical line of at most 8192 bytes with at most 32 fields. Truncated CSVs that cannot be parsed are rejected. The report trusts the device's declaration of which sensors were active. Battery, thermal behavior and sensor accuracy need separate field checks.
+
+## Replay and comparison
+
+Use Python 3.9 or later. Only data from a normal stop or time limit is replayed. Check the archive first with the quality CLI above. Replay checks the selected streams and does not establish archive completeness, valid skiing movements or real phone alignment.
+
+```sh
+python3 -B analysis/replay.py /path/to/session.zip --stream gravity --stream gyroscope
+python3 -B analysis/replay.py /path/to/session.zip --order received --speed 1 --samples
+python3 -B analysis/replay.py /path/to/android.zip --stream game-rotation-vector --compare /path/to/ios.zip --against attitude
+```
+
+By default the tool prints a summary at full speed. The optional `--samples` flag writes **private normalized motion data** as JSON lines to stdout, with the summary on stderr. Keep it local. A streaming consumer must discard partial output on exit 2. Never use these rows to overwrite the native recordings.
+
+- `--order measured` is the default. Use `received` to replay batches in receipt order. Equal times across streams use stream name, then sequence. Offsets stay in integer ns relative to session start, including per-stream startup delay. Time reversals and duplicate measurement times stop replay. Missing sequences and intervals over 250 ms are flagged. There is no interpolation.
+- Speed 0 runs immediately. Speeds 0.1 through 1000 schedule events from a shared monotonic origin for up to three hours of recorded offsets. Timing depends on the host and the consumer.
+- Exit 0 means processing finished without timing or matching warnings. Exit 1 indicates missing sequences, measurement gaps, early receipts, unmatched times or incompatible attitude start times. Exit 2 indicates invalid input or an unsupported selection. Review `max_difference` independently of the exit code.
+- Comparison matches **exact relative measurement times**. It reports unmatched counts and the maximum Euclidean vector distance or shortest angular distance (radians). Different initial attitude times or no overlapping measurements yield a null difference. This is intended for paired synthetic inputs. Two independently started devices require separate synchronization.
+
+### Coordinate contract
+
+Both readers use the schema-1 sensor CSV columns. Native values stay in the source ZIP. Axes follow the physical device, with positive Z out of the screen. No body alignment, slope transformation or compass alignment is assumed.
+
+| Channel | Android SensorEvent | iOS Core Motion fixture | Common value |
+| --- | --- | --- | --- |
+| accelerometer, gravity, linear-acceleration | m/s² | g | m/s² with positive Z for face-up stationary gravity. Multiply fixture values by −9.80665 |
+| gyroscope | rad/s | rad/s | Raw gyro in rad/s |
+| rotation-rate | unavailable | rad/s | Processed rate, kept separate |
+| rotation-vector, game-rotation-vector, attitude | Native rotation vector, optional scalar and heading accuracy | Explicitly directed xyzw attitude | Relative xyzw rotation from the first sample of this stream |
+
+For relative attitude, express each normalized rotation as device to reference and compute `inverse(q_initial) × q_current`. Pick the equivalent sign nearest to the previous result. Keep Android magnetic and relative streams separate. The replay command skips pressure and magnetic field streams by default.
+
+The **synthetic iOS contract** uses source `iOS Core Motion`, clock `systemUptime` and native timestamps converted to integer ns. Attitude requires `attitude_frame=xArbitraryZVertical` and `attitude_direction=device_to_reference` or `reference_to_device`. Synthetic checks cover the declared conversion conventions. Confirm direction, acceleration signs and timing on actual devices before relying on cross-platform results.
+
+The conversion fixtures use the [Android motion sensor conventions](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion), [Apple acceleration example](https://developer.apple.com/tutorials/sample-apps/bubblelevel) and [Apple attitude reference frames](https://developer.apple.com/documentation/coremotion/cmattitudereferenceframe).

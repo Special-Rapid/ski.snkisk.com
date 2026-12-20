@@ -17,6 +17,6 @@ Android 8以降で、安全な場所に停止した状態でSki Motionを開き�
 
 [Androidの設計と保存形式](app/README.md) · [開発計画](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
 
-今後は画面消灯中の実機検証、iOSでの収集、ログ再生とターン検出を進めます。滑走中の使用と採点は未対応です。
+今後は画面消灯中の実機検証、iOSでの収集とターン検出を進めます。滑走中の使用と採点は未対応です。
 
-[記録の品質チェック](analysis/README.md)で、保存したZIPから取得頻度や受信の遅れを端末外で確認できます。
+[記録の検証・再生ツール](analysis/README.md)で、取得頻度と受信の遅れを調べ、センサーごとにログを再生できます。iOSとの比較には合成データを使っています。
