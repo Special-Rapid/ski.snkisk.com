@@ -17,6 +17,8 @@ internal class MotionCapture(
     private val context: Context,
     private val screenOff: Boolean,
     private val profile: CaptureProfile,
+    travelRequested: Boolean,
+    private val travelBlocked: TravelState?,
     private val onProgress: (Progress) -> Unit,
     private val onFinished: (String, Progress) -> Unit
 ) : SensorEventListener {
@@ -29,6 +31,7 @@ internal class MotionCapture(
     private val input = Handler(inputThread.looper)
     private val writerThread = HandlerThread("motion-writer").apply { start() }
     private val writer = Handler(writerThread.looper)
+    private val travel = if (travelRequested) TravelCapture(context, input, writer, window) else null
     private val pending = AtomicInteger()
     private var session: Session? = null
     private val capabilities = mutableMapOf<String, String>()
@@ -51,6 +54,7 @@ internal class MotionCapture(
                 }
                 log.configure(capabilities)
                 log.event(elapsedRealtimeNanos(), "start")
+                travel?.start(log.dir.toFile(), travelBlocked)
                 tick.run()
             }
         }
@@ -92,6 +96,7 @@ internal class MotionCapture(
                 val now = elapsedRealtimeNanos()
                 log.checkpoint(now)
                 recordDeviceState(log, now)
+                travel?.tick(now)
                 onProgress(snapshot(log, now))
                 writer.postDelayed(this, 500)
             }
@@ -120,13 +125,16 @@ internal class MotionCapture(
             motion.type to state
         }
         return Progress((now - log.start) / 1_000_000_000L, states,
-            capabilities.keys.any { log.receiving(it, now) }, log.sampleCount(), log.clockWarning())
+            capabilities.keys.any { log.receiving(it, now) }, log.sampleCount(), log.clockWarning(),
+            travel?.message, travel?.active == true)
     }
 
     /** Registration completes on the writer before input is drained, even on an immediate stop. */
     fun stop(reason: String) {
+        travel?.cancel()
         writer.post {
             if (!closed) {
+                travel?.stop()
                 writer.removeCallbacks(tick)
                 sensors.unregisterListener(this)
                 input.post { writer.post { finish(reason) } }
@@ -142,6 +150,7 @@ internal class MotionCapture(
     private fun finish(reason: String) {
         if (closed) return
         closed = true
+        travel?.stop()
         writer.removeCallbacks(tick)
         sensors.unregisterListener(this)
         inputThread.quitSafely()

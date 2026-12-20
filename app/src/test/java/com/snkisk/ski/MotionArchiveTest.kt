@@ -13,9 +13,10 @@ import java.util.zip.ZipInputStream
 class MotionArchiveTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private fun export(dir: File): Map<String, String> {
+    private fun export(dir: File, withTravel: Boolean = false): Map<String, String> {
         val output = ByteArrayOutputStream()
-        Session.export(dir.toPath(), output)
+        if (withTravel) MotionArchive.write(dir.toPath(), output, includeTravel = true)
+        else Session.export(dir.toPath(), output)
         val files = mutableMapOf<String, String>()
         ZipInputStream(output.toByteArray().inputStream()).use { zip ->
             while (true) {
@@ -57,6 +58,36 @@ class MotionArchiveTest {
         val end = """{"reason":"stopped"}"""
         File(dir, "end.json").writeText(end)
         assertEquals(data + ("end.json" to end), export(dir))
+    }
+
+    @Test fun onlyThisExportCanAddTravelToAnInterruptedRecording() {
+        val dir = folder.newFolder()
+        File(dir, "events.csv").writeText("events")
+        val standard = export(dir)
+        assertFalse(SavedSession.read(dir).hasTravel)
+        val log = TravelLog(dir, 300L)
+        log.record(TravelSample(400, 401, 3.45f, 0.2f, 5f, 2f))
+        File(dir, "travel.csv").writeText("legacy name")
+        File(dir, "travel/gps-location.json").writeText("other")
+        assertTrue(SavedSession.read(dir).hasTravel)
+        assertEquals(standard, export(dir))
+        val selected = export(dir, withTravel = true)
+        assertEquals(standard.keys + setOf("travel.csv", "travel-events.csv"), selected.keys)
+        assertEquals(File(dir, "travel/travel.csv").readText(), selected["travel.csv"])
+        assertEquals(File(dir, "travel/travel-events.csv").readText(), selected["travel-events.csv"])
+        assertEquals(standard, export(dir))
+        assertTrue(File(dir, "travel/travel.csv").isFile)
+    }
+
+    @Test fun travelFailureDoesNotAffectTheStandardArchive() {
+        val dir = folder.newFolder()
+        val baseline = export(dir)
+        assertTrue(File(dir, "travel").mkdir())
+        File(dir, "travel/travel-events.csv").writeText("waiting")
+        assertTrue(File(dir, "travel/travel.csv").mkdir())
+        assertTrue(SavedSession.read(dir).hasTravel)
+        assertThrows(IOException::class.java) { export(dir, withTravel = true) }
+        assertEquals(baseline, export(dir))
     }
 
     @Test fun invalidExpectedMemberDoesNotSilentlyDisappear() {

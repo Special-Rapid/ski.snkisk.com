@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -30,8 +31,8 @@ class RecordingService : Service() {
                 manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
         }
 
-        @JvmStatic fun start(context: Context, screenOff: Boolean, profile: CaptureProfile) {
-            val id = control.begin(screenOff, profile) ?: return
+        @JvmStatic fun start(context: Context, screenOff: Boolean, profile: CaptureProfile, travelRequested: Boolean) {
+            val id = control.begin(screenOff, profile, travelRequested) ?: return
             val intent = Intent(context, RecordingService::class.java).putExtra(RUN, id)
             try {
                 if (screenOff) context.startForegroundService(intent)
@@ -65,8 +66,9 @@ class RecordingService : Service() {
             background = state.screenOff
             lastMessage = null
             try {
-                if (background) startVisibleRecording()
-                val engine = MotionCapture(this, background, state.profile,
+                val useGps = state.travelRequested && state.phase == Phase.STARTING
+                val blocked = if (background) startVisibleRecording(useGps) else null
+                val engine = MotionCapture(this, background, state.profile, useGps, blocked,
                     { progress -> main.post { publish(id, progress) } },
                     { reason, progress -> main.post { complete(id, reason, progress) } })
                 capture = engine
@@ -81,16 +83,32 @@ class RecordingService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startVisibleRecording() {
+    private fun startVisibleRecording(requested: Boolean): TravelState? {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(
             CHANNEL, "運動の記録", NotificationManager.IMPORTANCE_LOW
         ))
-        startForeground(NOTIFICATION, notification("センサーの受信を待っています"))
+        var blocked = if (requested) TravelCapture.unavailable(this) else null
+        val prepare = "センサーの受信を待っています"
+        val useGps = requested && blocked == null
+        if (Build.VERSION.SDK_INT >= 29) {
+            // Never inherit all manifest types on a motion-only start.
+            val base = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH else 0
+            if (useGps) {
+                try {
+                    startForeground(NOTIFICATION, notification("GPSとセンサーの受信を待っています"),
+                        base or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                } catch (_: SecurityException) {
+                    blocked = TravelState.DENIED
+                    startForeground(NOTIFICATION, notification(prepare), base)
+                }
+            } else startForeground(NOTIFICATION, notification(prepare), base)
+        } else startForeground(NOTIFICATION, notification(if (useGps) "GPSとセンサーの受信を待っています" else prepare))
         check(notificationsEnabled(this))
         val power = getSystemService(PowerManager::class.java)
         lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SkiMotion:Exercise")
         lock?.acquire(RecordingWindow.LIMIT_MS + 30_000L)
+        return blocked
     }
 
     private fun notification(message: String): Notification {
@@ -128,11 +146,12 @@ class RecordingService : Service() {
         if (!notificationsEnabled(this)) {
             control.stop(id, "notifications_disabled")
         } else {
-            val text = when {
+            val status = when {
                 !progress.receiving -> "センサーのデータが届いていません"
                 progress.clockWarning -> getString(R.string.clock_warning)
                 else -> "センサーのデータを端末に保存しています"
             }
+            val text = if (progress.usingGps) "GPS使用中　$status" else status
             if (lastMessage == text) return
             try {
                 getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(text))
