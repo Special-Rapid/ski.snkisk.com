@@ -110,6 +110,21 @@ struct RecordingTests {
         try check(outside.maxDelayNs == 700_000_000 && outside.maxEarlyNs == 910_000_000,
                   "Pre-start durations preserved")
 
+        // Cross all orderings around the start and the gap threshold for two complete frames.
+        let stamps: [Int64] = [0, 1, 2, 250_000_001, 250_000_002]
+        let pairs = stamps.flatMap { m in stamps.map { r in (measured: m, received: r) } }
+        for a in pairs {
+            for b in pairs {
+                var combined = FrameTiming()
+                _ = combined.append(measured: a.measured, received: a.received, start: 1,
+                                    first: nil, previous: nil)
+                _ = combined.append(measured: b.measured, received: b.received, start: 1,
+                                    first: a.measured, previous: a)
+                try check(combined.matches(frames: 2, warnings: combined.warnings, elapsedNs: 250_000_001),
+                          "Rejected a possible timing pair")
+            }
+        }
+
         let noFrames = try writer()
         try noFrames.finish(.error, uptime: start + 1, utc: utc.addingTimeInterval(1))
         let zero = try timing(noFrames)

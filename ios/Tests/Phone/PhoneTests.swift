@@ -157,6 +157,22 @@ struct PhoneTests {
             let outOfRange = SavedSession(directory: partial.id)
             precondition(outOfRange.canShare && outOfRange.timing == nil)
         }
+        for (measuredBefore, receivedBefore, early, valid) in [
+            (0, 1, 0, false), (1, 0, 0, false), (1, 0, 1, false),
+            (1, 1, 0, true), (0, 1, 1, true), (1, 1, 1, true)
+        ] {
+            markerFields["timing_warnings"] = 1
+            receipt["warnings"] = 1
+            receipt["before_start"] = measuredBefore
+            receipt["receipt_before_start"] = receivedBefore
+            receipt["early_receipts"] = early
+            receipt["max_delay_ns"] = early == 0 ? 0 : nil
+            receipt["max_early_ns"] = early == 0 ? nil : 1
+            markerFields["timing"] = receipt
+            try JSONSerialization.data(withJSONObject: markerFields).write(to: single)
+            let loaded = SavedSession(directory: partial.id)
+            precondition(loaded.canShare && (loaded.timing != nil) == valid)
+        }
         try bytes.write(to: single)
         try originalMarker.write(to: marker)
         if let valid = clean.timing {

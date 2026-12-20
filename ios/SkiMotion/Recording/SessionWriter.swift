@@ -100,11 +100,17 @@ struct FrameTiming: Codable, Sendable {
     func matches(frames expected: Int, warnings flagged: Int, elapsedNs: Int64) -> Bool {
         guard (0...(Int.max / 4)).contains(expected) else { return false }
         let pairs = max(0, expected - 1)
-        let counts = [beforeStart, receiptBeforeStart, reversals, duplicates, receiptReversals, gaps, earlyReceipts]
+        // A pre-start receipt always has a pre-start measurement or an early receipt.
+        // Conversely a pre-start measurement received after start must have positive delay.
+        let causes = [beforeStart, earlyReceipts, reversals, duplicates, receiptReversals, gaps]
         guard frames == expected, warnings == flagged, (0...frames).contains(warnings),
-              counts.allSatisfy({ (0...warnings).contains($0) }),
-              counts.reduce(0, { min(warnings, $0 + $1) }) == warnings,
-              reversals + duplicates + gaps <= pairs, receiptReversals <= pairs,
+              (0...warnings).contains(receiptBeforeStart), causes.allSatisfy({ (0...warnings).contains($0) }),
+              receiptBeforeStart <= beforeStart + earlyReceipts,
+              beforeStart + earlyReceipts - receiptBeforeStart <= warnings,
+              beforeStart <= receiptBeforeStart || (maxDelayNs ?? 0) > 0,
+              causes.reduce(0, { min(warnings, $0 + $1) }) == warnings,
+              reversals + duplicates + gaps <= min(pairs, warnings), receiptReversals <= pairs,
+              earlyReceipts > 0 || maxDelayNs != 0 || receiptReversals == reversals,
               (maxDelayNs != nil) == (frames > earlyReceipts), (maxDelayNs ?? 0) >= 0,
               (maxEarlyNs != nil) == (earlyReceipts > 0), (maxEarlyNs ?? 1) > 0,
               beforeStart > 0 || (maxIntervalNs ?? 0) <= elapsedNs,
