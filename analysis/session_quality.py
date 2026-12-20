@@ -1,5 +1,4 @@
 """Stream Ski Motion schema-1 ZIPs locally. Do not copy raw rows into reports."""
-import argparse
 import csv
 import json
 import math
@@ -10,6 +9,12 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from functools import cached_property
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
+
+if __package__:
+    from .private_args import PrivateParser
+else:
+    from private_args import PrivateParser
+
 
 SECOND = 1_000_000_000
 GAP = SECOND // 4
@@ -565,7 +570,7 @@ def display(report, segments=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("archive")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--segments", action="store_true", help="Show the initial interval and each resume in text output.")

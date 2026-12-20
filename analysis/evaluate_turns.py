@@ -1,5 +1,4 @@
 """Compare independently marked turn transitions with a versioned detector locally."""
-import argparse
 from bisect import bisect_left, bisect_right
 import csv
 from dataclasses import dataclass
@@ -7,6 +6,12 @@ import json
 from pathlib import Path
 import re
 import sys
+
+
+if __package__:
+    from .private_args import PrivateParser
+else:
+    from private_args import PrivateParser
 
 
 MS = 1_000_000
@@ -273,7 +278,7 @@ def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("windows", type=Path, help="independently reviewed, contiguous half-open windows")
     parser.add_argument("reference", type=Path, help="manual transition times and directions")
     parser.add_argument("predictions", type=Path, help="transitions from one detector")

@@ -1,5 +1,4 @@
 """Compare both iPhone quaternion conventions. No recording is changed or selected."""
-import argparse
 from array import array
 import csv
 import json
@@ -10,6 +9,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 import zlib
 
+from private_args import PrivateParser
 from replay import G, checked_frames, checked_session, decode_stream, inverse, multiply
 from session_quality import GAP, SECOND, require
 from waveform import (MAX_EXPANDED, MAX_ROWS, MAX_RUNTIME, MAX_SPAN,
@@ -188,7 +188,7 @@ def compare(source):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("archive", type=Path)
     args = parser.parse_args(argv)
     try:

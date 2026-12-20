@@ -1,5 +1,4 @@
 """Replay selected motion streams without resampling or exposing device identifiers."""
-import argparse
 import csv
 from dataclasses import dataclass
 import heapq
@@ -10,6 +9,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 import zlib
 
+from private_args import PrivateParser
 from session_quality import (CLEAN_ENDS, COLUMNS, GAP, SECOND, checked_members,
                              Pauses, number, read_csv, read_json, require, timeline)
 
@@ -346,7 +346,7 @@ def summarize(events, write=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("archive")
     parser.add_argument("--stream", action="append", help="Select one or more native stream names")
     parser.add_argument("--order", choices=("measured", "received"), default="measured")
