@@ -10,7 +10,7 @@ enum class TopEdge { UNKNOWN, UP, DOWN, LEFT, RIGHT }
 enum class Attachment { UNKNOWN, FIXED, LOOSE }
 
 /** Immutable in memory. Only stable stream names cross a persistence boundary. */
-data class MotionSelection(private val bits: Int = ALL) {
+data class MotionSelection(private val bits: Int = DEFAULT) {
     init { require(bits in 1..ALL) }
     fun includes(sensor: MotionSensors) = bits and (1 shl sensor.ordinal) != 0
     val sensors get() = MotionSensors.entries.filter(::includes)
@@ -19,8 +19,11 @@ data class MotionSelection(private val bits: Int = ALL) {
     companion object {
         private val ALL = (1 shl MotionSensors.entries.size) - 1
 
-        fun from(sensors: Iterable<MotionSensors>) =
-            MotionSelection(sensors.fold(0) { mask, sensor -> mask or (1 shl sensor.ordinal) })
+        private fun mask(sensors: Iterable<MotionSensors>) =
+            sensors.fold(0) { bits, sensor -> bits or (1 shl sensor.ordinal) }
+        private val DEFAULT = mask(MotionSensors.defaults)
+
+        fun from(sensors: Iterable<MotionSensors>) = MotionSelection(mask(sensors))
 
         fun decode(names: List<String>): MotionSelection? {
             if (names.isEmpty() || names.size > MotionSensors.entries.size || names.distinct() != names) return null
@@ -51,7 +54,7 @@ data class CaptureProfile(
         @JvmStatic fun decode(encoded: String?): CaptureProfile? {
             val parts = encoded?.split('|') ?: return null
             val selection = when (parts.size) {
-                4 -> MotionSelection() // The previous format always requested all streams.
+                4 -> MotionSelection() // Legacy profiles requested only the original eight sensors.
                 5 -> MotionSelection.decode(parts[4].split(',')) ?: return null
                 else -> return null
             }

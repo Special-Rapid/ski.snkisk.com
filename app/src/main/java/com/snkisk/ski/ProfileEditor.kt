@@ -47,7 +47,7 @@ class ProfileEditor(private val owner: Activity) {
             else -> R.string.profile_active
         })
         val count = profile.selection.sensors.size
-        val request = "$prefix　${rate.hz} Hz" + if (count == MotionSensors.entries.size) ""
+        val request = "$prefix　${rate.hz} Hz" + if (profile.selection == MotionSelection()) ""
             else "　" + owner.getString(R.string.sensors_selected, count)
         return if (placement.isEmpty()) request else "$request\n$placement"
     }
@@ -159,6 +159,15 @@ class ProfileEditor(private val owner: Activity) {
         }
         val equipped = MotionSensors.entries.filter(::available).toSet()
         val checks = MotionSensors.entries.associateWith { sensor ->
+            if (sensor == MotionSensors.RAW_ACCELERATION) {
+                heading(R.string.sensors_extra)
+                column.addView(TextView(owner).apply {
+                    setText(R.string.sensors_extra_hint)
+                    textSize = 14f
+                    setTextColor(ink)
+                    setPadding(dp(4), dp(4), dp(4), dp(6))
+                })
+            }
             CheckBox(owner).apply {
                 text = if (sensor in equipped) sensor.label else owner.getString(R.string.sensors_absent, sensor.label)
                 textSize = 16f

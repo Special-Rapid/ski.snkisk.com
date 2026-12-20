@@ -14,7 +14,9 @@ internal object MotionArchive {
         "metadata.json", "end.json", "sensor-capabilities.json", "recording-quality.json",
         "events.csv", "device-status.csv", "time-anchors.csv", "annotations.json",
         "accelerometer.csv", "gyroscope.csv", "rotation-vector.csv", "game-rotation-vector.csv",
-        "gravity.csv", "linear-acceleration.csv", "magnetometer.csv", "pressure.csv"
+        "gravity.csv", "linear-acceleration.csv", "magnetometer.csv", "pressure.csv",
+        "accelerometer-uncalibrated.csv", "gyroscope-uncalibrated.csv",
+        "magnetometer-uncalibrated.csv", "geomagnetic-rotation-vector.csv"
     )
 
     private val travelFiles = setOf("travel.csv", "travel-events.csv")

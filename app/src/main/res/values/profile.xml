@@ -13,6 +13,8 @@
     <string name="sensors_heading">記録するセンサー</string>
     <string name="sensors_hint">利用できるセンサーを1種類以上選んでください。選んでいないセンサーは記録しません。</string>
     <string name="sensors_last">%1$sを外すには、利用できる別のセンサーを先に選んでください。</string>
+    <string name="sensors_extra">追加のセンサー</string>
+    <string name="sensors_extra_hint">選んだ値は標準のZIPにも入ります。未校正の値には端末ごとの補正量が含まれることがあります。</string>
     <string name="sensors_selected">%1$d種類を選択</string>
     <string name="sensors_absent">%1$s（非搭載）</string>
     <string name="sensors_unavailable">選択したセンサーが使えません。記録条件を変更してください。</string>

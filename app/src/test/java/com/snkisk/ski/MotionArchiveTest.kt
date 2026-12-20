@@ -28,13 +28,14 @@ class MotionArchiveTest {
     }
 
     @Test fun keepsExistingStreamsAndExcludesUnselectedData() {
-        val log = Session(folder.root.toPath(), 0, Instant.EPOCH, false)
+        val log = Session(folder.root.toPath(), 0, Instant.EPOCH, false,
+            CaptureProfile(selection = MotionSelection.from(MotionSensors.entries)))
         log.configure(MotionSensors.entries.associate { it.stream to "active" })
         log.finish("interrupted", 1000, Instant.EPOCH)
         val dir = log.dir.toFile()
         File(dir, "annotations.json").writeText("""{"history":[]}""")
         val expected = dir.listFiles()!!.associate { it.name to it.readText() }
-        assertEquals(16, expected.size)
+        assertEquals(20, expected.size)
         for (name in listOf("location.csv", "location-status.json", "notes.json", "pending.csv",
                 "gravity.csv.tmp", "annotations.tmp", "backup.zip")) {
             File(dir, name).writeText("private test value")
@@ -45,6 +46,39 @@ class MotionArchiveTest {
         assertEquals(expected, export(dir))
         assertEquals("private test value", File(dir, "location.csv").readText())
         assertEquals(expected, export(dir))
+    }
+
+    @Test fun optionalChannelsKeepVariablePayloadsTimingAndAccuracyAcrossResume() {
+        val extra = MotionSensors.entries - MotionSensors.defaults.toSet()
+        val profile = CaptureProfile(selection = MotionSelection.from(extra))
+        val log = Session(folder.root.toPath(), 0L, Instant.EPOCH, true, profile)
+        log.configure(extra.associate { it.stream to "active" })
+        val samples = extra.associate { it.stream to if (it == MotionSensors.GEOMAGNETIC)
+            floatArrayOf(0f, 0f, 0f, 1f, 0.06f) else floatArrayOf(1f, -2f, 3f, -0.01f, 0f, 0.015f) }
+        for ((name, raw) in samples) {
+            log.sample(name, 1_000_000, 3_000_000, Instant.EPOCH.plusMillis(3), 3, raw)
+        }
+        log.pause(4_000_000)
+        log.resume(20_000_000, Rate.ECONOMY) { true }
+        for ((name, raw) in samples) {
+            log.sample(name, 30_000_000, 32_000_000, Instant.EPOCH.plusMillis(32), 1, raw + 7f)
+        }
+        log.finish("stopped", 50_000_000, Instant.EPOCH.plusMillis(50))
+        val dir = log.dir.toFile()
+        val entries = export(dir)
+        for ((name, raw) in samples) {
+            val rows = entries.getValue("$name.csv").trimEnd().lines()
+            assertEquals(3, rows.size)
+            assertTrue(rows[1].endsWith(",$name,1,1000000,1000000,3000000,1970-01-01T00:00:00.003Z,3,ok," +
+                raw.joinToString(" ")))
+            assertTrue(rows[2].endsWith(",1,ok," + (raw + 7f).joinToString(" ")))
+        }
+        assertTrue(MotionSensors.defaults.none { "${it.stream}.csv" in entries })
+        val summary = SessionQuality.read(dir)
+        assertTrue(summary.consistent)
+        assertEquals(4, summary.streams.count { it.count == 2L })
+        assertEquals(8, summary.streams.count { it.registration == "unselected" })
+        assertEquals(25, summary.finalRequestedHz)
     }
 
     @Test fun keepsLegacyLayoutAndRecoversOnlyKnownFiles() {
