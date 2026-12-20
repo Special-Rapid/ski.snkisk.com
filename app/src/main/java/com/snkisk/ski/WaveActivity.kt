@@ -193,8 +193,7 @@ class WaveActivity : Activity() {
         if (section < 0) return
         val position = graph.label("")
         fun update(n: Int) {
-            val start = n * PAGE_NS
-            val end = minOf(index.overview.end, start + PAGE_NS)
+            val (start, end) = index.bounds(n)
             position.text = getString(R.string.wave_section, n + 1, index.pageCount, seconds(start), seconds(end))
         }
         update(section)
@@ -228,6 +227,10 @@ class WaveActivity : Activity() {
         val unit = if (acceleration) "m/s²" else "rad/s"
         val scope = if (section < 0) "開始から ${seconds(wave.start)}〜${seconds(wave.end)} 秒" else "この区間"
         graph.label("$scope　${wave.samples} 件", 16, ink, true)
+        if (section == index.pageCount - 1 && index.emptyTailNs > 0) {
+            val tail = java.math.BigDecimal.valueOf(index.emptyTailNs, 6).stripTrailingZeros().toPlainString()
+            graph.label(getString(R.string.wave_empty_tail, tail), 14)
+        }
         if (wave.axes.isEmpty()) {
             graph.label(when (wave.pausedNs) {
                 wave.end - wave.start -> "この区間はすべて一時停止中です。"
