@@ -17,7 +17,20 @@ final class PhoneModel: ObservableObject {
     private var pendingEnd: SessionEnd?
     private var foreground = false
 
-    @Published private(set) var phase = Phase.idle
+    private let setIdleTimerDisabled: @MainActor (Bool) -> Void
+    private var holdingDisplay = false
+
+    @Published private(set) var keepDisplayOn = false
+    @Published private(set) var phase = Phase.idle {
+        didSet {
+            let hold = foreground && phase == .recording && keepDisplayOn
+            if hold != holdingDisplay {
+                holdingDisplay = hold
+                setIdleTimerDisabled(hold)
+            }
+            if phase == .idle || phase == .finishing { keepDisplayOn = false }
+        }
+    }
     @Published private(set) var progress: CaptureProgress?
     @Published private(set) var result: CaptureResult?
     @Published private(set) var startFailure: CaptureError?
@@ -25,7 +38,10 @@ final class PhoneModel: ObservableObject {
     @Published private(set) var placement = Placement()
 
     init(store: SessionStore, simulated: Bool = false, storage: RecordingStorage = .device,
-         recordingApp: RecordingApp = .current, makeSource: @escaping SourceBuilder) {
+         recordingApp: RecordingApp = .current,
+         setIdleTimerDisabled: @escaping @MainActor (Bool) -> Void = { _ in },
+         makeSource: @escaping SourceBuilder) {
+        self.setIdleTimerDisabled = setIdleTimerDisabled
         self.recordingApp = recordingApp
         self.storage = storage
         self.store = store
@@ -44,9 +60,17 @@ final class PhoneModel: ObservableObject {
         placement = selection
     }
 
+    func chooseDisplay(_ enabled: Bool) {
+        guard foreground, available, phase == .idle else { return }
+        keepDisplayOn = enabled
+    }
+
     func setActive(_ active: Bool) {
         foreground = active
-        if !active { end(.interrupted) }
+        if !active {
+            end(.interrupted)
+            keepDisplayOn = false
+        }
     }
 
     func start() {

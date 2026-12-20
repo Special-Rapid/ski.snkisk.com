@@ -218,6 +218,7 @@ struct RecorderPanel: View {
             if idle {
                 rates
                 PlacementControls(model: model)
+                if model.available { displayOption }
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("記録頻度").font(.headline)
@@ -227,6 +228,10 @@ struct RecorderPanel: View {
                         metric("平均受付数", average)
                     }.fixedSize(horizontal: false, vertical: true)
                     Text("開始からの1秒あたりの平均です。").font(.subheadline)
+                    if model.phase == .recording && model.keepDisplayOn {
+                        Label("画面の自動消灯を一時的にオフにしています", systemImage: "sun.max")
+                            .font(.subheadline).accessibilityIdentifier("displayHeld")
+                    }
                 }
             }
             VStack(alignment: .leading, spacing: 15) {
@@ -253,6 +258,30 @@ struct RecorderPanel: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 20)
         .background(colors.background)
+    }
+
+    private var displayOption: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button {
+                model.chooseDisplay(!model.keepDisplayOn)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: model.keepDisplayOn ? "checkmark.square.fill" : "square")
+                        .font(.title2).foregroundStyle(colors.teal)
+                    Text("今回の記録中は画面をつけておく").font(.headline)
+                        .multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("displayOption")
+            .accessibilityLabel("今回の記録中は画面をつけておく")
+            .accessibilityValue(model.keepDisplayOn ? "オン" : "オフ")
+            .accessibilityAddTraits(model.keepDisplayOn ? .isSelected : [])
+            Text("電池の消費が増えます。手動でロックすると記録は中断します。")
+                .font(.subheadline).lineSpacing(3)
+        }
     }
 
     private var average: String {
