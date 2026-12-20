@@ -88,6 +88,25 @@ The **synthetic iOS contract** uses source `iOS Core Motion`, clock `systemUptim
 
 The conversion fixtures use the [Android motion sensor conventions](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion), [Apple acceleration example](https://developer.apple.com/tutorials/sample-apps/bubblelevel) and [Apple attitude reference frames](https://developer.apple.com/documentation/coremotion/cmattitudereferenceframe).
 
+### Compare iPhone attitude conventions
+
+```sh
+python3 -B analysis/check_attitude.py /path/to/iphone.zip
+```
+
+Use a short, foreground, indoor recording. Start with the phone tilted. Turn slowly about one device axis and then a different axis. Pause briefly between motions and repeat in reverse. Keep an independent record of the starting pose, physical axes and directions. Export the schema-2 ZIP and compare it locally. The tool only prints aggregate JSON. It never selects a convention or changes the ZIP. Normal attitude replay still requires a verified direction.
+
+The two entries in `comparisons` interpret the native quaternion as either device to reference or its inverse. Compare the median, 95th percentile and root mean square of two errors. Smaller values mean closer agreement with that channel. A missing statistic is null.
+
+- `gravity_error_deg` measures the angle between reference +Z and the rotated unit vector opposite [gravity](https://developer.apple.com/documentation/coremotion/cmdevicemotion/gravity) in the [vertical-Z frame](https://developer.apple.com/documentation/coremotion/cmattitudereferenceframe/xarbitraryzvertical).
+- `moving_rate_error_rad_s` compares the shortest rotation vector of `inverse(q_previous) × q_current` divided by elapsed seconds with the mean of the two endpoint [rotation rates](https://developer.apple.com/documentation/coremotion/cmdevicemotion/rotationrate). This approximation is intended for short, slow steps. Changing the sign of all four quaternion components leaves the result unchanged.
+
+The following filters are experimental. Gravity must be 0.8–1.2 g and speed at most 8 rad/s. Reject steps above 1.2 rad or 8 rad/s. Do not bridge gaps over 250 ms, flagged intervals or early receipts. Count movement at a mean speed of at least 0.25 rad/s. Look for at least 0.6 s of movement, 0.8 rad of accumulated motion, 10° of tilt from either vertical and an axis spread of 0.15. Spread is one minus the squared Frobenius norm of the angle-weighted mean of the unit axis outer products. Turning back and forth on one axis gives zero.
+
+- Exit 0 means the input passed the sampling and motion checks. Inspect both sets of errors. The channels share a Core Motion estimate, so agreement alone cannot establish direction or accuracy.
+- Exit 1 flags timing, rejected samples, limited motion, insufficient axis variation or tilt, or numerically indistinguishable RMS errors. Check the recording and repeat the controlled movements.
+- Exit 2 indicates unsupported or inconsistent input or a processing limit. All four channels must have matching sequence, timestamps and status. Limits include 512 MiB compressed, 1.5 GiB expanded, five million channel rows, three hours of recorded time and a 180 s processing budget.
+
 ### Extra Android streams
 
 Select these channels explicitly with `--stream`. Default replay retains its original selections. An archive containing only extra channels needs at least one explicit selection. Android stores the [native sensor values](../app/README.md#additional-sensors) in the original CSV.

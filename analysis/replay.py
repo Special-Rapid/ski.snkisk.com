@@ -89,7 +89,13 @@ class GeomagneticSample(Sample):
     heading_accuracy_rad: float = None
 
 
-def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(), *, keep_reference=False):
+@dataclass(frozen=True)
+class NativeMotionSample(Sample):
+    status: str = ""
+
+
+def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(), *,
+                  keep_reference=False, diagnose_ios=False):
     start = number(metadata["start_ns"])
     require(start >= 0)
     previous, sequence, origin, last_rotation = None, 0, None, None
@@ -120,7 +126,13 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
         raw = tuple(float(v) for v in row["values_native"].split())
         require(all(math.isfinite(v) and abs(v) <= 1e12 for v in raw))
         kind, extra = Sample, ()
-        if name in ATTITUDES:
+        if diagnose_ios and name == "attitude":
+            # Only for comparing both hypotheses. Replay always requires a known direction.
+            require(relative and metadata["source"] == IOS and len(raw) == 4)
+            norm = math.hypot(*raw)
+            require(abs(norm - 1) <= 0.001)
+            values, unit = tuple(v / norm for v in raw), "native_xyzw"
+        elif name in ATTITUDES:
             q = device_to_reference(raw, metadata)
             if keep_reference:
                 # Vertical rotation requires the platform's up axis even when the phone starts tilted.
@@ -157,6 +169,9 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
         interval = (pauses.span(None, 0, t, segment) if previous is None else
                     pauses.span(previous.measured_ns, previous.segment, t, segment))
         gap = interval is not None and interval > GAP
+        if diagnose_ios:
+            require(relative and metadata["source"] == IOS)
+            kind, extra = NativeMotionSample, (row["status"],)
         previous = kind(name, t, receipt, sample, values, unit, sample - sequence - 1,
                         gap, segment, interval, *extra)
         sequence = sample
@@ -175,35 +190,53 @@ def attitude_samples(source, stream):
     yield from _replay(source, [stream], "measured", keep_reference=True)
 
 
+def checked_session(archive):
+    """Validate the shared mobile archive contract before selecting streams."""
+    members = checked_members(archive)
+    metadata = read_json(archive, "metadata.json")
+    schema = metadata["schema"]
+    require(type(schema) is int and schema in (1, 2))
+    platform = metadata["source"]
+    require(platform in SUPPORTED and isinstance(metadata["session_id"], str) and metadata["session_id"])
+    if schema == 2:
+        require(platform == IOS and metadata["clock"] == ELAPSED and metadata["start_ns"] == "0")
+    else:
+        require(metadata["clock"] == ("elapsedRealtimeNanos" if platform == ANDROID else "systemUptime"))
+    end = read_json(archive, "end.json")
+    require(end["reason"] in CLEAN_ENDS)
+    # Early Android schema-1 archives only carry a terminal reason.
+    duration = number(end["elapsed_ns"]) if "elapsed_ns" in end else None
+    require(duration is None or duration > 0)
+    capabilities = read_json(archive, "sensor-capabilities.json")
+    active = {k for k, v in capabilities.items() if v == "active"} & SUPPORTED[platform]
+    frames = None
+    if schema == 2:
+        frames = end["frames"]
+        require(duration is not None and type(frames) is int and frames > 0 and
+                type(end["samples"]) is int and end["samples"] == 4 * frames)
+        require(active == {"gravity", "linear-acceleration", "attitude", "rotation-rate"})
+        require(set(capabilities) == active)
+        require(set(members) == {name + ".csv" for name in active} |
+                {"metadata.json", "sensor-capabilities.json", "end.json"})
+    return metadata, end, duration, active, frames
+
+
+def checked_frames(sources, frames):
+    # A processed frame has a shared sequence and both timestamps across channels.
+    for index in range(1, frames + 1):
+        frame = [next(source, None) for source in sources]
+        require(all(item is not None and item.sequence == index for item in frame))
+        require(all(item.measured_ns == frame[0].measured_ns and
+                    item.received_ns == frame[0].received_ns for item in frame))
+        yield frame
+    require(all(next(source, None) is None for source in sources))
+
+
 def _replay(source, streams, order, *, keep_reference):
     require(order in ("measured", "received"))
     with ZipFile(source) as archive:
-        members = checked_members(archive)
-        metadata = read_json(archive, "metadata.json")
-        schema = metadata["schema"]
-        require(type(schema) is int and schema in (1, 2))
+        metadata, end, duration, active, frames = checked_session(archive)
         platform = metadata["source"]
-        require(platform in SUPPORTED and isinstance(metadata["session_id"], str) and metadata["session_id"])
-        if schema == 2:
-            require(platform == IOS and metadata["clock"] == ELAPSED and metadata["start_ns"] == "0")
-        else:
-            require(metadata["clock"] == ("elapsedRealtimeNanos" if platform == ANDROID else "systemUptime"))
-        end = read_json(archive, "end.json")
-        require(end["reason"] in CLEAN_ENDS)
-        # Early Android schema-1 archives only carry a terminal reason.
-        duration = number(end["elapsed_ns"]) if "elapsed_ns" in end else None
-        require(duration is None or duration > 0)
-        capabilities = read_json(archive, "sensor-capabilities.json")
-        active = {k for k, v in capabilities.items() if v == "active"} & SUPPORTED[platform]
-        frames = None
-        if schema == 2:
-            frames = end["frames"]
-            require(duration is not None and type(frames) is int and frames > 0 and
-                    type(end["samples"]) is int and end["samples"] == 4 * frames)
-            require(active == {"gravity", "linear-acceleration", "attitude", "rotation-rate"})
-            require(set(capabilities) == active)
-            require(set(members) == {name + ".csv" for name in active} |
-                    {"metadata.json", "sensor-capabilities.json", "end.json"})
         # Preserve existing output for a default replay, including eight-channel Android logs.
         selected = set(streams) if streams is not None else active - EXTRA
         require(selected and selected <= active)
@@ -215,15 +248,9 @@ def _replay(source, streams, order, *, keep_reference):
                 raise TimelineError("Invalid recording timeline.")
         sources = [decode_stream(archive, metadata, name, duration, frames, pauses, keep_reference=keep_reference)
                    for name in sorted(selected)]
-        if schema == 2:
-            # A processed frame has a shared sequence and both timestamps across channels.
-            for index in range(1, frames + 1):
-                frame = [next(source, None) for source in sources]
-                require(all(item is not None and item.sequence == index for item in frame))
-                require(all(item.measured_ns == frame[0].measured_ns and
-                            item.received_ns == frame[0].received_ns for item in frame))
+        if frames is not None:
+            for frame in checked_frames(sources, frames):
                 yield from frame
-            require(all(next(source, None) is None for source in sources))
         else:
             yield from heapq.merge(*sources, key=lambda s: timestamp(s, order))
 
