@@ -90,11 +90,13 @@ internal data class DeviceStatus(
                 .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         }
 
+        fun availableBytes(context: Context) = StatFs(context.filesDir.path).availableBytes
+
         fun read(context: Context): DeviceStatus = sample(
             Build.VERSION.SDK_INT,
             battery = { batteryLevel(context) },
             powerSave = { context.getSystemService(PowerManager::class.java).isPowerSaveMode },
-            space = { StatFs(context.filesDir.path).availableBytes },
+            space = { availableBytes(context) },
             thermal = {
                 if (Build.VERSION.SDK_INT >= 29) context.getSystemService(PowerManager::class.java).currentThermalStatus
                 else null

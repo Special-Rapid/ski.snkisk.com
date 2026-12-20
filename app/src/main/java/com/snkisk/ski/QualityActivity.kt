@@ -98,7 +98,7 @@ class QualityActivity : Activity() {
         val saved = report.session
         label("記録品質", 28f, title = true)
         val stamp = DateFormat.format("MM/dd HH:mm:ss", saved.startMs)
-        val reason = if (saved.reason.isEmpty()) "未完了" else MainActivity.resultLabel(saved.reason)
+        val reason = if (saved.reason.isEmpty()) "未完了" else MainActivity.resultLabel(saved.displayReason)
         label("$stamp　$reason")
         val rate = report.requestedHz?.let { "$it Hz" } ?: "不明"
         val total = if (report.consistent) "${saved.samples} 件" else "未確定"

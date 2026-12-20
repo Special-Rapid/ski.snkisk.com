@@ -12,4 +12,6 @@
     <string name="clock_warning_finished">時刻にずれがあります。履歴からZIPを保存して確認してください。</string>
     <string name="travel_off">この記録ではGPSを使いません</string>
     <string name="travel_selected">今回のみGPSを使います。緯度と経度は保存しません。</string>
+    <string name="storage_start">記録の開始には%1$d MiB以上の空きが必要です。</string>
+    <string name="storage_stop">空きが%1$d MiBを下回りました。履歴で保存できた範囲を確認してください。</string>
 </resources>

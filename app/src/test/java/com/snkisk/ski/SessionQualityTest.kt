@@ -30,6 +30,21 @@ class SessionQualityTest {
     private fun SessionQuality.row(sensor: MotionSensors = MotionSensors.GRAVITY) =
         streams.single { it.sensor == sensor }
 
+    @Test fun lowSpaceKeepsAnInterruptionReasonAndPreviousRows() {
+        val dir = record(0L to 0L, 10_000_000L to 10_000_000L, reason = "low_storage")
+        val saved = SavedSession.read(dir)
+        assertEquals("interrupted", saved.reason)
+        assertEquals("low_storage", saved.displayReason)
+        assertEquals(2L, saved.samples)
+        assertFalse(saved.editable)
+        assertEquals(3, File(dir, "gravity.csv").readLines().size)
+        val other = SavedSession.read(record(0L to 0L, reason = "interrupted"))
+        assertEquals("interrupted", other.displayReason)
+        assertFalse(other.lowStorage)
+        val normal = SavedSession.read(record(0L to 0L))
+        assertEquals("stopped", normal.copy(lowStorage = true).displayReason)
+    }
+
     @Test fun historySeparatesInitialFromFinalRateAndKeepsOlderSessionsReadable() {
         val dir = record(0L to 0L, 10_000_000L to 10_000_000L)
         val file = File(dir, "end.json")
