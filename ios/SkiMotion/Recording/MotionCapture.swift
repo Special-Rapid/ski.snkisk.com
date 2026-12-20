@@ -29,6 +29,7 @@ struct CaptureResult: Sendable {
     let directory: URL
     let reason: SessionEnd
     let frames: Int
+    let elapsed: Double
     let timingWarnings: Int
     let finalized: Bool
 }
@@ -41,6 +42,7 @@ final class MotionCapture: @unchecked Sendable {
     private let writer: SessionWriter
     private let controls = DispatchQueue(label: "com.snkisk.ski.motion-control")
     private let queue: DispatchQueue
+    private let requestedHz: Int
     private let limit: Int
     private let start: Double
     private let now: @Sendable () -> MotionTime
@@ -48,13 +50,14 @@ final class MotionCapture: @unchecked Sendable {
     private let timer: DispatchSourceTimer
     private let lock = NSLock()
     private var accepting = true
+    private var started = false
     private var pending = 0
     private var accepted = 0
     private var lastReceipt: Double
     private var writeFailed = false // writer queue only
 
     init(parent: URL, requestedHz: Int, source: MotionSource, limit: Int = 512,
-         target: DispatchQueue? = nil,
+         target: DispatchQueue? = nil, deferStart: Bool = false,
          now: @escaping @Sendable () -> MotionTime = { MotionTime.now() },
          completion: @escaping @Sendable (CaptureResult) -> Void) throws {
         guard source.available else { throw CaptureError.unavailable }
@@ -63,6 +66,7 @@ final class MotionCapture: @unchecked Sendable {
         start = initial.uptime
         lastReceipt = start
         self.source = source
+        self.requestedHz = requestedHz
         self.now = now
         queue = DispatchQueue(label: "com.snkisk.ski.motion-writer", target: target)
         self.limit = limit
@@ -70,9 +74,19 @@ final class MotionCapture: @unchecked Sendable {
         writer = try SessionWriter(parent: parent, uptime: initial.uptime, utc: initial.utc,
                                    requestedHz: requestedHz, attitudeDirection: .unknown)
         timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
-        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
         timer.setEventHandler { [weak self] in self?.checkDeadline() }
         timer.resume()
+        if !deferStart { begin() }
+    }
+
+    /// A foreground owner can prepare the writer off-thread, then either start
+    /// once or interrupt it without ever requesting sensor delivery.
+    func begin() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard accepting, !started else { return }
+        started = true
+        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
         controls.async { [self] in
             guard progress.accepting else { return }
             source.start(hz: requestedHz) { [weak self] frame in
@@ -166,7 +180,8 @@ final class MotionCapture: @unchecked Sendable {
             catch { writeFailed = true }
         }
         completion(CaptureResult(directory: writer.directory, reason: writeFailed ? .error : reason,
-                                 frames: writer.frameCount, timingWarnings: writer.timingWarnings,
+                                 frames: writer.frameCount, elapsed: max(0, stamp.uptime - start),
+                                 timingWarnings: writer.timingWarnings,
                                  finalized: !writeFailed))
     }
 

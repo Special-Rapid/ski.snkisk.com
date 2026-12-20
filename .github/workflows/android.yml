@@ -9,7 +9,7 @@ jobs:
   ios:
     name: iOS SDK
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,6 +25,10 @@ jobs:
         run: |
           xcodebuild -scheme SkiMotionArchive -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/ArchiveBuild" CODE_SIGNING_ALLOWED=NO build
+      - name: Exercise the phone model with synthetic motion
+        run: bash ios/Tests/Phone/check_host.sh
+      - name: Test the iPhone UI and verify the built app on a runner simulator
+        run: bash ios/Tests/Phone/check_simulator.sh
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20

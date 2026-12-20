@@ -1,0 +1,62 @@
+#if os(iOS)
+import SwiftUI
+
+@main
+struct SkiMotionApp: App {
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.colorScheme) private var scheme
+    @StateObject private var model = makeModel()
+    @State private var history = false
+
+    var body: some Scene {
+        WindowGroup {
+            ScrollView {
+                RecorderPanel(model: model) { history = true }
+            }
+            .background(PhonePalette(scheme).background.ignoresSafeArea())
+            .sheet(isPresented: $history) { HistoryView(store: model.store) }
+            .onAppear { model.setActive(phase == .active) }
+            .onChange(of: phase) { model.setActive($0 == .active) }
+        }
+    }
+
+    private static func makeModel() -> PhoneModel {
+        let temporary = FileManager.default.temporaryDirectory
+        #if DEBUG && targetEnvironment(simulator)
+        if CommandLine.arguments.contains("-ski-synthetic-fixture") {
+            let isolated = temporary.appendingPathComponent("ski-fixture-" + UUID().uuidString, isDirectory: true)
+            let store = SessionStore(records: isolated, temporary: temporary)
+            return PhoneModel(store: store, simulated: true) { SimulatorFixture() }
+        }
+        #endif
+        let directory = URL.applicationSupportDirectory.appendingPathComponent("SkiMotion", isDirectory: true)
+        return PhoneModel(store: SessionStore(records: directory, temporary: temporary)) { CoreMotionSource() }
+    }
+}
+
+#if DEBUG && targetEnvironment(simulator)
+/// UI automation only. Never linked into a physical-device build.
+private final class SimulatorFixture: MotionSource, @unchecked Sendable {
+    let available = true
+    private var timer: DispatchSourceTimer?
+
+    func start(hz: Int, receive: @escaping @Sendable (MotionFrame?) -> Void) {
+        let timer = DispatchSource.makeTimerSource()
+        timer.schedule(deadline: .now(), repeating: 1 / Double(hz))
+        timer.setEventHandler {
+            let stamp = MotionTime.now()
+            receive(MotionFrame(uptime: stamp.uptime, receivedUptime: stamp.uptime, receivedUTC: stamp.utc,
+                                attitude: [0, 0, 0, 1], rotationRate: [0, 0, 0],
+                                gravity: [0, 0, -1], userAcceleration: [0, 0, 0]))
+        }
+        self.timer = timer
+        timer.resume()
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+    }
+}
+#endif
+#endif

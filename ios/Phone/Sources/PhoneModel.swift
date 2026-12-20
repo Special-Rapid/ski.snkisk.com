@@ -1,0 +1,166 @@
+import Combine
+import Foundation
+
+@MainActor
+final class PhoneModel: ObservableObject {
+    enum Phase { case idle, preparing, recording, finishing }
+    typealias SourceBuilder = @Sendable () -> any MotionSource
+
+    let store: SessionStore
+    let available: Bool
+    let simulated: Bool
+    private let makeSource: SourceBuilder
+    private var request: UUID?
+    private var capture: MotionCapture?
+    private var pendingEnd: SessionEnd?
+    private var foreground = false
+
+    @Published private(set) var phase = Phase.idle
+    @Published private(set) var progress: CaptureProgress?
+    @Published private(set) var result: CaptureResult?
+    @Published private(set) var failedToStart = false
+    @Published private(set) var rate = 50
+
+    init(store: SessionStore, simulated: Bool = false, makeSource: @escaping SourceBuilder) {
+        self.store = store
+        self.makeSource = makeSource
+        self.simulated = simulated
+        available = makeSource().available
+    }
+
+    func select(_ hz: Int) {
+        guard phase == .idle, [25, 50, 100].contains(hz) else { return }
+        rate = hz
+    }
+
+    func setActive(_ active: Bool) {
+        foreground = active
+        if !active { end(.interrupted) }
+    }
+
+    func start() {
+        guard foreground, available, phase == .idle else { return }
+        let id = UUID()
+        request = id
+        pendingEnd = nil
+        result = nil
+        progress = nil
+        failedToStart = false
+        phase = .preparing
+
+        Task { [weak self, store, rate, makeSource] in
+            do {
+                let prepared = try await Task.detached(priority: .userInitiated) { [weak self] in
+                    try store.prepare()
+                    return try MotionCapture(parent: store.records, requestedHz: rate,
+                                             source: makeSource(), deferStart: true) { [weak self] result in
+                        Task { @MainActor in self?.complete(result, for: id) }
+                    }
+                }.value
+                guard let self, self.request == id else {
+                    prepared.interrupt()
+                    return
+                }
+                self.capture = prepared
+                if let pendingEnd = self.pendingEnd {
+                    self.finish(prepared, reason: pendingEnd)
+                } else {
+                    self.phase = .recording
+                    prepared.begin()
+                }
+                while self.request == id {
+                    self.progress = prepared.progress
+                    if !prepared.progress.accepting { self.phase = .finishing }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+            } catch {
+                guard let self, self.request == id else { return }
+                self.failedToStart = true
+                self.request = nil
+                self.phase = .idle
+            }
+        }
+    }
+
+    func stop() { end(.stopped) }
+
+    private func end(_ reason: SessionEnd) {
+        guard phase == .preparing || phase == .recording else { return }
+        pendingEnd = reason
+        phase = .finishing
+        if let capture { finish(capture, reason: reason) }
+    }
+
+    private func finish(_ run: MotionCapture, reason: SessionEnd) {
+        if reason == .interrupted { run.interrupt() } else { run.stop() }
+    }
+
+    private func complete(_ value: CaptureResult, for id: UUID) {
+        guard request == id else { return }
+        result = value
+        capture = nil
+        request = nil
+        progress = nil
+        phase = .idle
+    }
+}
+
+@MainActor
+final class HistoryModel: ObservableObject {
+    @Published private(set) var sessions: [SavedSession]?
+    @Published private(set) var preparing: URL?
+    @Published private(set) var share: SharedLog?
+    @Published private(set) var error: String?
+    private let store: SessionStore
+    private var request: UUID?
+    private var job: Task<SharedLog, Error>?
+
+    init(store: SessionStore) { self.store = store }
+
+    func reload() async {
+        error = nil
+        do {
+            sessions = try await Task.detached { [store] in try store.history() }.value
+        } catch {
+            sessions = []
+            self.error = "記録を読み込めませんでした。"
+        }
+    }
+
+    func export(_ session: SavedSession) {
+        guard session.canShare, preparing == nil, share == nil else { return }
+        let id = UUID()
+        request = id
+        error = nil
+        preparing = session.id
+        let worker = Task.detached(priority: .userInitiated) { [store] in try store.export(session) }
+        job = worker
+        Task { [weak self] in
+            let result = await worker.result
+            guard let self, self.request == id else {
+                if case .success(let file) = result { file.discard() }
+                return
+            }
+            self.preparing = nil
+            self.job = nil
+            self.request = nil
+            switch result {
+            case .success(let file): self.share = file
+            case .failure:
+                self.error = "ZIPを作成できませんでした。元の記録は端末に残っています。"
+            }
+        }
+    }
+
+    func cancel() {
+        request = nil
+        job?.cancel()
+        job = nil
+        preparing = nil
+    }
+
+    func closeShare() {
+        share?.discard()
+        share = nil
+    }
+}
