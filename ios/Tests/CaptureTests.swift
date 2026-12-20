@@ -18,6 +18,8 @@ private final class SyntheticSource: MotionSource, AccelerationSource, @unchecke
     let stops = Box(0)
     let stopped = DispatchSemaphore(value: 0)
     let rate = Box(0)
+    let duringStart = Box<(@Sendable () -> Void)?>(nil)
+    let duringAccelerationStart = Box<(@Sendable () -> Void)?>(nil)
     let delivery = Box<(@Sendable (MotionFrame?) -> Void)?>(nil)
 
     let accelerationAvailable: Bool
@@ -35,6 +37,7 @@ private final class SyntheticSource: MotionSource, AccelerationSource, @unchecke
     func startAcceleration(hz: Int, receive: @escaping @Sendable (AccelerationReading?) -> Void) {
         accelerationRate.access { $0 = hz }
         accelerationDelivery.access { $0 = receive }
+        duringAccelerationStart.access { $0 }?()
         accelerationStarted.signal()
     }
 
@@ -51,6 +54,7 @@ private final class SyntheticSource: MotionSource, AccelerationSource, @unchecke
     func start(hz: Int, receive: @escaping @Sendable (MotionFrame?) -> Void) {
         rate.access { $0 = hz }
         delivery.access { $0 = receive }
+        duringStart.access { $0 }?()
         started.signal()
     }
 
@@ -78,10 +82,11 @@ private final class Fixture: Sendable {
     }
 
     init(_ parent: URL, limit: Int = 512, storage: RecordingStorage = .device,
-         acceleration: Bool = false, supported: Bool = true) throws {
+         acceleration: Bool = false, supported: Bool = true, deferred: Bool = false) throws {
         source = SyntheticSource(accelerationAvailable: supported)
         run = try MotionCapture(parent: parent, requestedHz: 25, source: source,
-                                limit: limit, target: target, recordAcceleration: acceleration, storage: storage, now: { [clock, nextStopRead] in
+                                limit: limit, target: target, deferStart: deferred,
+                                recordAcceleration: acceleration, storage: storage, now: { [clock, nextStopRead] in
             let stamp = Self.time(clock.access { $0 })
             if Thread.isMainThread {
                 nextStopRead.access { operation in
@@ -94,9 +99,13 @@ private final class Fixture: Sendable {
             results.access { $0.append(result) }
             finished.signal()
         })
+        if !deferred { waitForStart(extra: acceleration && supported) }
+    }
+
+    func waitForStart(extra: Bool) {
         precondition(source.started.wait(timeout: .now() + 5) == .success)
         precondition(source.rate.access { $0 } == 25)
-        if acceleration && supported {
+        if extra {
             precondition(source.accelerationStarted.wait(timeout: .now() + 5) == .success)
             precondition(source.accelerationRate.access { $0 } == 25)
         }
@@ -212,6 +221,77 @@ struct CaptureTests {
             }
             if waiting { resume.signal() }
         }
+    }
+
+    private static func verifyDeliveryClocks(_ parent: URL) throws {
+        let late = try Fixture(parent, acceleration: true, deferred: true)
+        late.advance(3)
+        late.run.checkDeadline()
+        precondition(late.run.progress.accepting && late.run.progress.elapsed == 3)
+        late.run.begin()
+        late.waitForStart(extra: true)
+        late.advance(4.999)
+        late.run.checkDeadline()
+        precondition(late.run.progress.accepting && late.run.progress.acceleration == .waiting)
+        late.send(4.999)
+        late.source.raw(4.999, delay: 0)
+        late.advance(5.1)
+        late.run.stop()
+        _ = try late.expect(.stopped, 1)
+        let result = late.results.access { $0[0] }
+        precondition(result.acceleration == .finished && abs(result.elapsed - 5.1) < 0.000001)
+
+        let missing = try Fixture(parent, deferred: true)
+        missing.advance(3)
+        missing.run.begin()
+        missing.waitForStart(extra: false)
+        missing.advance(5)
+        missing.run.checkDeadline()
+        try missing.expect(.error, 0)
+
+        // Processed delivery can start synchronously and delay the independent request.
+        for wait in [1.999, 2.0] {
+            let staggered = try Fixture(parent, acceleration: true, deferred: true)
+            staggered.advance(3)
+            staggered.source.duringStart.access { action in
+                action = { [weak staggered] in staggered?.send(4) }
+            }
+            staggered.run.begin()
+            staggered.waitForStart(extra: true)
+            staggered.send(5.5)
+            staggered.advance(4 + wait)
+            staggered.run.checkDeadline()
+            precondition(staggered.run.progress.acceleration == (wait < 2 ? .waiting : .silent))
+            staggered.source.raw(4 + wait, delay: 0)
+            staggered.advance(6.1)
+            staggered.run.stop()
+            try staggered.expect(.stopped, 2)
+            precondition(staggered.results.access { $0[0].acceleration } == (wait < 2 ? .finished : .silent))
+        }
+
+        let synchronous = try Fixture(parent, acceleration: true, deferred: true)
+        synchronous.advance(3)
+        synchronous.source.duringAccelerationStart.access { action in
+            action = { [weak synchronous] in synchronous?.source.raw(3.5, delay: 0) }
+        }
+        synchronous.run.begin()
+        synchronous.waitForStart(extra: true)
+        synchronous.send(4.5)
+        synchronous.advance(5.25)
+        synchronous.run.checkDeadline()
+        precondition(synchronous.run.progress.acceleration == .receiving)
+        synchronous.run.stop()
+        try synchronous.expect(.stopped, 1)
+        precondition(synchronous.results.access { $0[0].acceleration } == .finished)
+
+        let cancelled = try Fixture(parent, acceleration: true, deferred: true)
+        cancelled.advance(3)
+        cancelled.run.interrupt()
+        cancelled.run.begin()
+        try cancelled.expect(.interrupted, 0)
+        precondition(cancelled.source.rate.access { $0 } == 0 && cancelled.source.accelerationRate.access { $0 } == 0)
+        precondition(cancelled.results.access { $0[0].acceleration } == .notStarted)
+        precondition(cancelled.source.accelerationStops.access { $0 } == 0)
     }
 
     private static func verifyAcceleration(_ parent: URL) throws -> URL {
@@ -333,7 +413,7 @@ struct CaptureTests {
         let source = SyntheticSource()
         let aux = AccelerationCapture(writer: writer, hz: 50, source: source, controls: controls, target: target, limit: 2)
         target.suspend()
-        controls.sync { aux.begin() }
+        controls.sync { aux.begin(now: { Fixture.time(0) }) }
         for t in 1...20 { source.raw(Double(t) / 50) }
         precondition(source.accelerationStopped.wait(timeout: .now() + 5) == .success)
         precondition(aux.status == .overloaded)
@@ -368,6 +448,7 @@ struct CaptureTests {
         let extra = parent.appendingPathComponent("acceleration-tests", isDirectory: true)
         try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: false)
         let acceleration = try verifyAcceleration(extra)
+        try verifyDeliveryClocks(parent)
         try verifyStorage(parent)
         let clean = try Fixture(parent)
         clean.target.suspend()

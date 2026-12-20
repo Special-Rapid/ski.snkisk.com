@@ -96,6 +96,7 @@ struct SavedSession: Identifiable, Sendable {
            summary.schema == 1, summary.sessionID == header.session_id, summary.requestedHz == header.requested_hz,
            summary.status != .waiting, summary.status != .receiving,
            summary.status != .finished || summary.timing.frames > 0,
+           summary.status != .notStarted || summary.timing.frames == 0,
            summary.timing.matches(frames: summary.timing.frames, warnings: summary.timing.warnings, elapsedNs: elapsed) {
             acceleration = summary
         } else {

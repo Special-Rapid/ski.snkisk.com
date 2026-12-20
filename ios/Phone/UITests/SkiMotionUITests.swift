@@ -153,6 +153,14 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
+    private func expectAcceleration(in app: XCUIApplication) {
+        let stream = app.staticTexts["accelerationLive"]
+        let receiving = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "受信中"),
+                                                 object: stream)
+        XCTAssertEqual(XCTWaiter.wait(for: [receiving], timeout: 8), .completed, app.debugDescription)
+    }
+
+    @MainActor
     func testAccelerationIsASeparateChoiceAndShare() {
         let app = launch(synthetic: true)
         let option = app.buttons["accelerationOption"]
@@ -161,10 +169,7 @@ final class SkiMotionUITests: XCTestCase {
         XCTAssertTrue(option.isSelected)
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app)
-        let stream = app.staticTexts["accelerationLive"]
-        let receiving = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "受信中"),
-                                                 object: stream)
-        XCTAssertEqual(XCTWaiter.wait(for: [receiving], timeout: 8), .completed)
+        expectAcceleration(in: app)
         app.buttons["capture"].tap()
         expectStatus("記録を保存しました", in: app)
         XCTAssertTrue(option.waitForExistence(timeout: 5))
@@ -187,9 +192,7 @@ final class SkiMotionUITests: XCTestCase {
         app.buttons["accelerationOption"].tap()
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app)
-        let receiving = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "受信中"),
-                                                 object: app.staticTexts["accelerationLive"])
-        XCTAssertEqual(XCTWaiter.wait(for: [receiving], timeout: 8), .completed)
+        expectAcceleration(in: app)
         app.buttons["capture"].tap()
         expectStatus("記録を保存しました", in: app)
         app.buttons["history"].tap()

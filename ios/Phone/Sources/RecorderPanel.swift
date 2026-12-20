@@ -22,6 +22,7 @@ extension AccelerationStatus {
         case .receiving: return "受信中"
         case .finished: return "保存しました"
         case .unsupported: return "この端末では取得できません"
+        case .notStarted: return "取得開始前に終了しました"
         case .silent: return "受信できず停止しました"
         case .sensorError: return "取得エラーで停止しました"
         case .overloaded: return "保存が追いつかず停止しました"

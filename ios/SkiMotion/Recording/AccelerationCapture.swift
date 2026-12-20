@@ -14,7 +14,7 @@ protocol AccelerationSource: AnyObject, Sendable {
 }
 
 enum AccelerationStatus: String, Codable, Sendable {
-    case waiting, receiving, finished, unsupported, silent, sensorError, overloaded, lowStorage, writeFailed
+    case waiting, receiving, finished, notStarted, unsupported, silent, sensorError, overloaded, lowStorage, writeFailed
 }
 
 struct AccelerationSummary: Codable, Sendable {
@@ -124,7 +124,7 @@ final class AccelerationCapture: @unchecked Sendable {
     private let hz: Int
     private let limit: Int
     private let lock = NSLock()
-    private var lastReceipt: Double
+    private var lastReceipt: Double?
     private var state = AccelerationStatus.waiting
     private var pending = 0
     private var received = false
@@ -136,7 +136,6 @@ final class AccelerationCapture: @unchecked Sendable {
         self.limit = limit
         self.source = source as? AccelerationSource
         self.writer = AccelerationWriter(writer: writer, hz: hz)
-        lastReceipt = Double(writer.start) / 1e9
         disk = DispatchQueue(label: "com.snkisk.ski.accelerometer-writer", qos: .utility, target: target)
     }
 
@@ -145,10 +144,11 @@ final class AccelerationCapture: @unchecked Sendable {
     }
 
     /// Called on controls. A source may deliver a callback synchronously.
-    func begin() {
+    func begin(now: () -> MotionTime) {
         guard let source, source.accelerationAvailable else { end(.unsupported); return }
         lock.lock()
         guard state == .waiting else { lock.unlock(); return }
+        lastReceipt = now().uptime
         state = .receiving
         lock.unlock()
         source.startAcceleration(hz: hz) { [weak self] reading in self?.accept(reading) }
@@ -163,9 +163,12 @@ final class AccelerationCapture: @unchecked Sendable {
               reading.receipt.utc.timeIntervalSince1970.isFinite,
               [reading.x, reading.y, reading.z].allSatisfy({ $0.isFinite && abs($0) <= 1e12 })
         else { endLocked(.sensorError); return }
-        guard reading.receipt.uptime - lastReceipt < 2 else { endLocked(.silent); return }
+        guard let previous = lastReceipt, reading.receipt.uptime - previous < 2 else {
+            endLocked(.silent)
+            return
+        }
         guard pending < limit else { endLocked(.overloaded); return }
-        lastReceipt = max(lastReceipt, reading.receipt.uptime)
+        lastReceipt = max(previous, reading.receipt.uptime)
         received = true
         pending += 1
         disk.async { [self] in
@@ -179,7 +182,7 @@ final class AccelerationCapture: @unchecked Sendable {
 
     func check(_ now: Double) {
         lock.withLock {
-            if state == .receiving && now - lastReceipt >= 2 { endLocked(.silent) }
+            if state == .receiving, let lastReceipt, now - lastReceipt >= 2 { endLocked(.silent) }
         }
     }
 
@@ -189,7 +192,8 @@ final class AccelerationCapture: @unchecked Sendable {
         lock.withLock {
             let boundary = now()
             let end = boundary.uptime >= trigger.uptime ? boundary : trigger
-            endLocked(end.uptime - lastReceipt >= 2 ? .silent : .finished)
+            let timedOut = lastReceipt.map { end.uptime - $0 >= 2 } ?? false
+            endLocked(timedOut ? .silent : .finished)
             return end
         }
     }
@@ -201,7 +205,8 @@ final class AccelerationCapture: @unchecked Sendable {
         if state == .receiving, let source {
             controls.async { source.stopAcceleration() }
         }
-        let terminal: AccelerationStatus = reason == .finished && !received ? .silent : reason
+        let empty: AccelerationStatus = state == .waiting ? .notStarted : .silent
+        let terminal: AccelerationStatus = reason == .finished && !received ? empty : reason
         state = terminal
         disk.async { [self] in
             let stored = writer.finish(terminal)

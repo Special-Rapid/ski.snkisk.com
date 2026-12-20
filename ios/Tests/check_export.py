@@ -221,7 +221,7 @@ def verify_acceleration_export(exporter, recording):
         for name, changes in [
                 ("metadata", [{"record_acceleration": False}]),
                 ("end", [{"reason": "interrupted"}, {"samples": 9}, {"elapsed_ns": "50000000"}]),
-                ("acceleration", [{"status": reason} for reason in ("silent", "lowStorage", "overloaded",
+                ("acceleration", [{"status": reason} for reason in ("notStarted", "silent", "lowStorage", "overloaded",
                                                                     "unsupported", "sensorError", "writeFailed")]
                  + [{"schema": 2}, {"sessionID": "other"}, {"requestedHz": 100},
                     {"timing": {"frames": 1, "warnings": 0}},
