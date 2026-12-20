@@ -1,0 +1,106 @@
+import Foundation
+import SkiMotionArchive
+
+struct SavedSession: Identifiable, Sendable {
+    let id: URL
+    let date: Date?
+    let rate: Int?
+    let reason: SessionEnd?
+    let seconds: Double
+    let frames: Int
+    let warnings: Int
+    var canShare: Bool { reason != nil && frames > 0 }
+
+    private struct Header: Decodable {
+        let schema, requested_hz: Int
+        let session_id, source, start_utc: String
+    }
+    private struct End: Decodable {
+        let reason, elapsed_ns: String
+        let frames, samples, timing_warnings: Int
+    }
+
+    init(directory: URL) {
+        id = directory
+        func read<T: Decodable>(_ name: String) throws -> T {
+            let input = try FileHandle(forReadingFrom: directory.appendingPathComponent(name))
+            defer { try? input.close() }
+            guard let bytes = try input.read(upToCount: 65537), bytes.count <= 65536 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return try JSONDecoder().decode(T.self, from: bytes)
+        }
+        let header: Header? = try? read("metadata.json")
+        let end: End? = try? read("end.json")
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        date = header.flatMap { formatter.date(from: $0.start_utc) }
+        rate = header?.requested_hz
+        guard let header, header.schema == 1, header.source == "iOS Core Motion", date != nil,
+              UUID(uuidString: header.session_id) != nil,
+              directory.lastPathComponent == "ski-session-" + header.session_id,
+              [25, 50, 100].contains(header.requested_hz),
+              let end, let status = SessionEnd(rawValue: end.reason),
+              let elapsed = Int64(end.elapsed_ns), elapsed > 0,
+              (0...(Int.max / 4)).contains(end.frames), end.samples == end.frames * 4,
+              end.frames > 0 || (status != .stopped && status != .timeLimit),
+              (0...end.frames).contains(end.timing_warnings) else {
+            reason = nil
+            seconds = 0
+            frames = 0
+            warnings = 0
+            return
+        }
+        reason = status
+        seconds = Double(elapsed) / 1e9
+        frames = end.frames
+        warnings = end.timing_warnings
+    }
+}
+
+struct SharedLog: Identifiable, Sendable {
+    let id: URL
+    func discard() { try? FileManager.default.removeItem(at: id.deletingLastPathComponent()) }
+}
+
+struct SessionStore: Sendable {
+    let records: URL
+    let temporary: URL
+
+    func prepare() throws {
+        var directory = records
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try directory.setResourceValues(flags)
+    }
+
+    func history() throws -> [SavedSession] {
+        try prepare()
+        let children = try FileManager.default.contentsOfDirectory(
+            at: records, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+        )
+        return try children.compactMap { file -> SavedSession? in
+            guard file.lastPathComponent.hasPrefix("ski-session-") else { return nil }
+            let flags = try file.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard flags.isDirectory == true, flags.isSymbolicLink == false else { return nil }
+            return SavedSession(directory: file)
+        }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+    }
+
+    func export(_ session: SavedSession) throws -> SharedLog {
+        guard session.canShare,
+              session.id.deletingLastPathComponent().standardizedFileURL.path == records.standardizedFileURL.path
+        else { throw ArchiveFailure.incompleteSession }
+        let folder = temporary.appendingPathComponent("ski-share-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        do {
+            let url = try SessionArchive.write(session: session.id, in: folder)
+            try Task.checkCancellation()
+            return SharedLog(id: url)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+}
