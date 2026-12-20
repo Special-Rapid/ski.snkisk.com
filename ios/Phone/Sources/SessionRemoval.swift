@@ -49,7 +49,7 @@ struct RemovalPlan: Identifiable, Sendable {
     let session: SavedSession
     let title: String?
     let bytes: UInt64
-    let includesAcceleration: Bool
+    let sensors: [RawSensor]
     let includesNote: Bool
     fileprivate let items: [SessionRemoval.Item]
 
@@ -61,7 +61,7 @@ struct RemovalPlan: Identifiable, Sendable {
 
     var contents: String {
         var labels = ["センサー記録"]
-        if includesAcceleration { labels.append("追加の加速度") }
+        labels += sensors.map { "追加の" + $0.title }
         if includesNote { labels.append("タイトルとメモ") }
         return labels.joined(separator: "、")
     }
@@ -89,11 +89,10 @@ struct SessionRemoval {
     }
 
     private static let pending = ".ski-removing-"
-    private static let members: Set<String> = [
+    private static let members = Set([
         "metadata.json", "sensor-capabilities.json", "time-anchors.csv", "end.json",
-        "gravity.csv", "attitude.csv", "rotation-rate.csv", "linear-acceleration.csv",
-        "accelerometer.csv", "acceleration.json"
-    ]
+        "gravity.csv", "attitude.csv", "rotation-rate.csv", "linear-acceleration.csv"
+    ]).union(RawSensor.allCases.flatMap { [$0.rawValue + ".csv", $0.summaryName + ".json"] })
 
     let store: SessionStore
     private let erase: (URL, Bool) throws -> Void
@@ -177,9 +176,13 @@ struct SessionRemoval {
             total = next
         }
         let names = Set(items.map { $0.file.lastPathComponent })
+        // Include every on-disk sensor, even if a damaged summary cannot be displayed or shared.
+        let sensors = RawSensor.allCases.filter {
+            names.contains($0.rawValue + ".csv") || names.contains($0.summaryName + ".json")
+        }
         let title = note?.text.title
         return RemovalPlan(session: session, title: title?.isEmpty == false ? title : nil, bytes: total,
-                           includesAcceleration: names.contains("accelerometer.csv") || names.contains("acceleration.json"),
+                           sensors: sensors,
                            includesNote: names.contains(id + ".json") && note?.text != NoteText(), items: items)
     }
 

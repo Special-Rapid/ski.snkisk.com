@@ -1,6 +1,16 @@
 import Foundation
 import SkiMotionArchive
 
+extension RawSensor {
+    var title: String {
+        switch self {
+        case .accelerometer: "加速度"
+        case .gyroscope: "角速度"
+        case .magnetometer: "磁場"
+        }
+    }
+}
+
 struct ShareRequest: Sendable {
     let session: SavedSession
     let acceleration: Bool
