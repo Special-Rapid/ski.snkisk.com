@@ -106,6 +106,14 @@ The quality screen also shows the recording app version and build, screen-off se
 
 The byte counts cover **uncompressed files currently stored** for the standard export and optional GPS files separately. Only the selected session is measured, using file attributes on the history queue. These counts exclude local notes, unrelated files, generated recovery markers and ZIP overhead. A missing GPS folder is normal. An unreadable or invalid member leaves its group's size unknown. A size alone does not confirm that a recording is complete or that a ZIP can be saved.
 
+### Inspect a saved waveform
+
+From 記録品質を見る, choose 動きの波形を見る. This option appears for a normally finished or time-limited record with consistent summary counts and at least one stored sample of acceleration or angular velocity. Select the measured accelerometer (including gravity, m/s²) or gyroscope (rad/s). The three panels show device X, Y and Z with one symmetric scale per view and a zero line. Each axis lists the minimum and maximum in the selected interval.
+
+- The horizontal axis uses elapsed measurement time. Gray spans are pauses. A new line starts after a pause, a sequence gap or an active measurement interval over 250 ms. A missing sequence number is distinct from a long interval. Early receipts are counted. An invalid time order, a row crossing a pause or a malformed or truncated recording prevents display of the affected stream. The original files and export remain available.
+- Use 全体 for the entire recording or 10秒ずつ for a closer look. Move the slider or step to an adjacent interval. A sample exactly on a ten-second boundary belongs to the following interval, except at the end of the recording. Empty intervals stay empty.
+- A separate cancellable reader checks the selected file, keeping the first, lowest, highest and last value per display column and continuous run in time order. It stores only the overview and the offsets of the ten-second intervals. Switching sensors starts a fresh read. The viewer limits one file to 512 MiB, two million rows, three hours, 2048 breaks and 2048 display columns. A row can contain at most 1024 bytes before its newline. No data is written or sent.
+
 ## Standard ZIP contents
 
 The [standard export](src/main/java/com/snkisk/ski/MotionArchive.kt) copies only the twelve supported sensor streams present in the recording and the recording files described above, including saved annotations. It omits unknown files and subdirectories, even for an interrupted session. An absent end marker produces an `unclean` marker in the ZIP only. A recognized entry that is not a regular file fails the export so it can be retried. The originals remain on the device.

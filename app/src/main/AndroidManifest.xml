@@ -19,6 +19,7 @@
         <service android:name=".RecordingService" android:exported="false"
             android:foregroundServiceType="health|location"/>
         <activity android:name=".QualityActivity" android:exported="false"/>
+        <activity android:name=".WaveActivity" android:exported="false"/>
         <activity android:name=".NoteActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".IntervalActivity" android:exported="false"
