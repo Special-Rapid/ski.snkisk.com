@@ -101,6 +101,14 @@ class PauseTests(unittest.TestCase):
         self.assertIn("incomplete_session", result["issues"])
         self.assertEqual(result["screen_off_status"], "unknown")
 
+    def test_screen_wake_observed_at_resume_cannot_create_an_empty_screen_interval(self):
+        archive = fixture(events=(OFF, REST, (900, "screen_on"), BACK))
+        result = inspect(archive)
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["longest_screen_off_ns"], 200 * MS)
+        self.assertEqual(result["screen_off_status"], "within_gap_limit")
+        self.assertEqual([r["count"] for r in result["streams"][NAME]["screen_off"]], [2])
+
     def test_screen_changes_during_pause_and_empty_active_segment(self):
         events = (OFF, REST, (210, "screen_on"), (300, "resume"), (400, "pause"), (450, "screen_off"), BACK)
         result = inspect(fixture(events=events))

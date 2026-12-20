@@ -21,7 +21,7 @@ internal class MotionCapture(
     private val travelBlocked: TravelState?,
     private val onProgress: (Progress) -> Unit,
     private val onFinished: (String, Progress) -> Unit
-) : SensorEventListener {
+) {
     val window = RecordingWindow(elapsedRealtimeNanos())
     private val startedAt = Instant.now()
     private val root = context.filesDir.toPath()
@@ -38,17 +38,20 @@ internal class MotionCapture(
     private var lastStatus: Long? = null
     private var lastScreen: Boolean? = null
     private var closed = false
+    @Volatile private var stopping = false
+    @Volatile private var listener: Subscription? = null
 
     fun start() {
         writer.post {
             guard {
                 val log = Session(root, window.startNs, startedAt, screenOff, profile)
                 session = log
+                val current = Subscription().also { listener = it }
                 for (motion in profile.selection.sensors) {
                     val sensor = sensors.getDefaultSensor(motion.type)
                     capabilities[motion.stream] = when {
                         sensor == null -> "unsupported"
-                        register(sensor) -> "active"
+                        register(sensor, current) -> "active"
                         else -> "failed"
                     }
                 }
@@ -60,36 +63,84 @@ internal class MotionCapture(
         }
     }
 
-    private fun register(sensor: Sensor): Boolean = try {
-        sensors.registerListener(this, sensor, profile.rate.periodUs, input)
-    } catch (_: SecurityException) {
+    private fun register(sensor: Sensor, current: Subscription): Boolean = try {
+        sensors.registerListener(current, sensor, profile.rate.periodUs, input)
+    } catch (_: RuntimeException) {
         false
     }
 
-    override fun onSensorChanged(event: SensorEvent) {
-        val received = elapsedRealtimeNanos()
-        // A delivery may arrive immediately on wake, before the main-thread timer.
-        if (window.expired(received)) return
-        val utc = Instant.now()
-        val sensor = MotionSensors.byType[event.sensor.type] ?: return
-        if (!profile.selection.includes(sensor)) return
-        val stream = sensor.stream
-        val measured = event.timestamp
-        val accuracy = event.accuracy
-        val values = event.values.copyOf()
-        // Explicitly flag an overloaded writer instead of silently dropping or growing forever.
-        if (pending.incrementAndGet() > 4096) {
-            sensors.unregisterListener(this)
-            writer.post { finish("overloaded") }
-            return
+    // A queued callback belongs to exactly one period of continuous recording.
+    private inner class Subscription : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            val received = elapsedRealtimeNanos()
+            // A delivery may arrive immediately on wake, before the main-thread timer.
+            if (listener !== this || window.expired(received)) return
+            val utc = Instant.now()
+            val sensor = MotionSensors.byType[event.sensor.type] ?: return
+            if (!profile.selection.includes(sensor)) return
+            val stream = sensor.stream
+            val measured = event.timestamp
+            val accuracy = event.accuracy
+            val values = event.values.copyOf()
+            // Explicitly flag an overloaded writer instead of silently dropping or growing forever.
+            if (pending.incrementAndGet() > 4096) {
+                sensors.unregisterListener(this)
+                pending.decrementAndGet()
+                writer.post { if (listener === this) finish("overloaded") }
+                return
+            }
+            writer.post {
+                pending.decrementAndGet()
+                if (listener === this) guard { session?.sample(stream, measured, received, utc, accuracy, values) }
+            }
         }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    fun pause() {
         writer.post {
-            pending.decrementAndGet()
-            guard { session?.sample(stream, measured, received, utc, accuracy, values) }
+            guard {
+                val log = checkNotNull(session)
+                if (stopping || log.paused()) return@guard
+                val now = elapsedRealtimeNanos()
+                if (window.expired(now)) {
+                    finish("time_limit")
+                    return@guard
+                }
+                listener?.let { sensors.unregisterListener(it) }
+                listener = null
+                travel?.pause(now)
+                log.pause(now)
+                recordDeviceState(log, now, force = true)
+                onProgress(snapshot(log, now))
+            }
         }
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    fun resume() {
+        writer.post {
+            guard {
+                val log = checkNotNull(session)
+                if (stopping || !log.paused()) return@guard
+                val now = elapsedRealtimeNanos()
+                if (window.expired(now)) {
+                    finish("time_limit")
+                    return@guard
+                }
+                // Observe a wake before resume so it cannot create a zero-length screen-off run.
+                recordDeviceState(log, now, force = true)
+                val current = Subscription().also { listener = it }
+                log.resume(now) { stream ->
+                    val motion = MotionSensors.entries.first { it.stream == stream }
+                    val sensor = try { sensors.getDefaultSensor(motion.type) } catch (_: RuntimeException) { null }
+                    sensor != null && register(sensor, current)
+                }
+                travel?.resume(now)
+                onProgress(snapshot(log, now))
+            }
+        }
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -129,17 +180,18 @@ internal class MotionCapture(
         }
         return Progress((now - log.start) / 1_000_000_000L, states,
             capabilities.keys.any { log.receiving(it, now) }, log.sampleCount(), log.clockWarning(),
-            travel?.message, travel?.active == true)
+            travel?.message, travel?.active == true, log.paused(), travel?.resumable == true)
     }
 
     /** Registration completes on the writer before input is drained, even on an immediate stop. */
     fun stop(reason: String) {
+        stopping = true
         travel?.cancel()
         writer.post {
             if (!closed) {
                 travel?.stop()
                 writer.removeCallbacks(tick)
-                sensors.unregisterListener(this)
+                listener?.let { sensors.unregisterListener(it) }
                 input.post { writer.post { finish(reason) } }
             }
         }
@@ -155,7 +207,8 @@ internal class MotionCapture(
         closed = true
         travel?.stop()
         writer.removeCallbacks(tick)
-        sensors.unregisterListener(this)
+        listener?.let { sensors.unregisterListener(it) }
+        listener = null
         inputThread.quitSafely()
         val now = elapsedRealtimeNanos()
         val finishedAt = Instant.now()

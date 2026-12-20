@@ -121,7 +121,7 @@ internal class TravelOption(private val activity: Activity) {
             selected = false
             val pending = state.phase == Phase.STARTING
             showChecked(state.travelRequested && (pending || state.progress.usingGps))
-            hint.setTextColor(if (state.travelRequested && !toggle.isChecked) red else ink)
+            hint.setTextColor(if (state.travelRequested && !toggle.isChecked && !state.progress.resumableGps) red else ink)
             val text = if (state.travelRequested) state.progress.travel ?: "GPSを確認中" else off
             if (text != hint.text) hint.text = text
         } else if (wasBusy) {

@@ -58,6 +58,37 @@ class TravelLogTest {
             File(folder.root, "travel/travel-events.csv").readLines().drop(1).map { it.split(",")[1] })
     }
 
+    @Test fun aPauseStopsUpdatesAndResumingCannotReplayTheLastFix() {
+        val log = TravelLog(folder.root, base)
+        fun sample(at: Long, received: Long = at) {
+            log.record(TravelSample(base + at, base + received, 1f, 0.2f, null, null))
+        }
+        sample(1)
+        log.update(TravelState.PAUSED, base + 2)
+        sample(3)
+        log.tick(base + 9_000_000_000L)
+        assertFalse(log.active)
+        assertEquals(TravelState.PAUSED, log.state)
+        val restart = 10_000_000_000L
+        log.update(TravelState.WAITING, base + restart)
+        sample(4, restart)
+        log.tick(base + restart + 1)
+        assertEquals(TravelState.WAITING, log.state)
+        assertEquals(1L, log.count)
+        assertFalse(log.message.contains("m/s"))
+        sample(restart + 2)
+        assertEquals(2L, log.count)
+        assertEquals(TravelState.RECEIVING, log.state)
+        log.update(TravelState.PAUSED, base + restart + 3)
+        log.update(TravelState.DENIED, base + restart + 4)
+        log.update(TravelState.WAITING, base + restart + 5)
+        sample(restart + 6)
+        assertEquals(2L, log.count)
+        assertEquals(TravelState.DENIED, log.state)
+        assertEquals(listOf("waiting", "receiving", "paused", "waiting", "receiving", "paused", "denied"),
+            File(folder.root, "travel/travel-events.csv").readLines().drop(1).map { it.split(",")[1] })
+    }
+
     @Test fun unusualMeasurementOrderIsRetainedWithFlags() {
         val log = TravelLog(folder.root, base)
         for (offset in listOf(5, 5, 3, 19)) {

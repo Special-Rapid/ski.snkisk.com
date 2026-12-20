@@ -25,7 +25,7 @@ public final class MainActivity extends Activity {
     private final RecordingControl control = RecordingService.control;
     private final Consumer<RecordingState> observer = this::render;
     private LinearLayout page, history;
-    private Button action, settings;
+    private Button action, settings, pause;
     private Switch screenOff;
     private TravelOption travel;
     private TextView title, message, hint, historyTitle, sensorTitle;
@@ -112,11 +112,26 @@ public final class MainActivity extends Activity {
         screenOff.setOnCheckedChangeListener((button, enabled) -> showMode());
         travel = new TravelOption(this);
         page.addView(travel.getView());
-        action = button(page, "記録を開始", v -> {
+        LinearLayout controls = new LinearLayout(this);
+        page.addView(controls);
+        pause = button(controls, "一時停止", v -> {
+            RecordingState state = control.getState();
+            if (state.getPhase() == Phase.PAUSED) control.resume(state.getId());
+            else control.pause(state.getId());
+        });
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -2, 1);
+        left.setMarginEnd(dp(12));
+        left.topMargin = dp(10);
+        pause.setLayoutParams(left);
+        pause.setMinHeight(dp(60));
+        action = button(controls, "記録を開始", v -> {
             RecordingState state = control.getState();
             if (state.getActive()) control.stop(state.getId(), "stopped");
             else requestStart();
         });
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1);
+        right.topMargin = dp(10);
+        action.setLayoutParams(right);
         action.setMinHeight(dp(60));
         message = label("この端末内に保存します", 14, TEAL);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -257,11 +272,20 @@ public final class MainActivity extends Activity {
         message.setText("通知がオフです。画面表示中のみ記録できます。");
     }
 
+    private String elapsed(long seconds) {
+        return String.format(Locale.ROOT, "%02d:%02d:%02d",
+                seconds / 3600, seconds / 60 % 60, seconds % 60);
+    }
+
     private void render(RecordingState state) {
         travel.render(state);
         Progress progress = state.getProgress();
         boolean active = state.getActive();
         boolean recording = state.getPhase() == Phase.RECORDING;
+        boolean paused = state.getPhase() == Phase.PAUSED;
+        pause.setVisibility(active ? View.VISIBLE : View.GONE);
+        pause.setText(paused || state.getPhase() == Phase.RESUMING ? "記録を再開" : "一時停止");
+        pause.setEnabled(recording || paused);
         if (active) {
             profile = state.getProfile();
             editor.dismiss();
@@ -274,11 +298,12 @@ public final class MainActivity extends Activity {
         showMode();
         action.setText(active ? "記録を終了" : "記録を開始");
         action.setBackgroundColor(active ? RED : TEAL);
-        action.setEnabled(!active || recording);
+        action.setEnabled(state.getPhase() != Phase.STARTING && state.getPhase() != Phase.STOPPING);
         historyTitle.setVisibility(active ? View.GONE : View.VISIBLE);
         history.setVisibility(active ? View.GONE : View.VISIBLE);
         String heading = progress.getTotalSamples() == 0 ? "モーションセンサー"
                 : active ? "受信件数と実測頻度" : "前回の受信件数と実測頻度";
+        if (paused) heading = "開始から " + elapsed(progress.getSeconds());
         if (!heading.contentEquals(sensorTitle.getText())) sensorTitle.setText(heading);
         rows.forEach((type, row) -> {
             String text = progress.getStreams().getOrDefault(type, (String) row.getTag());
@@ -296,10 +321,23 @@ public final class MainActivity extends Activity {
                 title.setText("準備中");
                 message.setText("センサーを確認しています");
                 break;
+            case PAUSING:
+                title.setText("一時停止の準備中");
+                message.setText("受信済みのデータを保存しています");
+                break;
+            case PAUSED:
+                title.setText("一時停止中");
+                String note = progress.getResumableGps()
+                        ? "再開するとGPSも使います。休止中も2時間の上限に含まれます。"
+                        : "休止中も2時間の上限に含まれます。";
+                if (!note.contentEquals(message.getText())) message.setText(note);
+                break;
+            case RESUMING:
+                title.setText("再開中");
+                message.setText("センサーを確認しています");
+                break;
             case RECORDING:
-                long seconds = progress.getSeconds();
-                title.setText(String.format(Locale.ROOT, "%02d:%02d:%02d",
-                        seconds / 3600, seconds / 60 % 60, seconds % 60));
+                title.setText(elapsed(progress.getSeconds()));
                 String status = !progress.getReceiving() ? "データを受信していません"
                         : progress.getClockWarning() ? getString(R.string.clock_warning) : "端末内に保存中";
                 if (!status.contentEquals(message.getText())) message.setText(status);

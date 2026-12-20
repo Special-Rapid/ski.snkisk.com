@@ -32,6 +32,50 @@ class RecordingControlTest {
         assertTrue(window.expired(limit + 3_600_000_000_000L))
     }
 
+    @Test fun onlyTheWriterCanConfirmAnExplicitPauseOrResume() {
+        val id = checkNotNull(control.begin(true, travelRequested = true))
+        assertFalse(control.pause(id))
+        control.update(id, Progress(totalSamples = 6, usingGps = true))
+        assertFalse(control.pause("earlier"))
+        assertTrue(control.pause(id))
+        assertFalse(control.pause(id))
+        assertFalse(control.resume(id))
+        control.update(id, Progress(totalSamples = 8))
+        assertEquals(Phase.PAUSING, control.state.phase)
+        control.update(id, Progress(totalSamples = 9, paused = true, resumableGps = true))
+        assertEquals(Phase.PAUSED, control.state.phase)
+        assertTrue(control.state.active)
+        assertTrue(control.state.progress.resumableGps)
+        assertNull(control.begin(true))
+        assertFalse(control.resume("earlier"))
+        assertTrue(control.resume(id))
+        assertFalse(control.resume(id))
+        control.update(id, Progress(paused = true))
+        assertEquals(Phase.RESUMING, control.state.phase)
+        control.update(id, Progress(totalSamples = 10))
+        assertEquals(Phase.RECORDING, control.state.phase)
+        assertEquals(id, control.state.id)
+        assertEquals(10L, control.state.progress.totalSamples)
+    }
+
+    @Test fun aStopDuringAPauseOrTransitionCannotBeUndone() {
+        for (phase in listOf(Phase.PAUSING, Phase.PAUSED, Phase.RESUMING)) {
+            val id = checkNotNull(control.begin(false))
+            control.update(id, Progress())
+            control.pause(id)
+            if (phase != Phase.PAUSING) control.update(id, Progress(paused = true))
+            if (phase == Phase.RESUMING) control.resume(id)
+            assertEquals(phase, control.state.phase)
+            assertTrue(control.stop(id, "time_limit"))
+            assertFalse(control.resume(id))
+            control.update(id, Progress())
+            control.update(id, Progress(paused = true))
+            assertEquals(Phase.STOPPING, control.state.phase)
+            control.finish(id, "time_limit")
+            assertFalse(control.state.active)
+        }
+    }
+
     @Test fun onlyFirstStopCanFinalizeTheSession() {
         val phases = mutableListOf<Phase>()
         control.observe { phases.add(it.phase) }

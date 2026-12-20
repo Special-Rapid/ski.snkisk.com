@@ -15,19 +15,25 @@ final class Session {
     private long flushed;
     private long samples;
     private long anchorNs, anchorUtcMs, clockShifts;
-    private boolean sensorClockMismatch;
+    private boolean sensorClockMismatch, finished;
+    private long pauseStart = -1, pausedNs, resumedAt;
+    private int pauseCount;
+    private static final long GAP_NS = 250_000_000L;
 
     private static final class Stream {
         BufferedWriter writer;
-        long count, first, previous, received, anomalies, gaps, earlyReceipts;
+        long count, previous, received, anomalies, gaps, earlyReceipts;
+        long pairs, pairedNs, beforePause;
+        boolean hasCurrent, pauseWarning, resumeFailed;
+        int resumeFailures;
         long reversals, duplicates, maxEarlyNs;
         boolean strictlyIncreasing = true;
         long maxInterval = Long.MIN_VALUE, maxDelay = Long.MIN_VALUE;
         Stream(BufferedWriter writer) { this.writer = writer; }
 
         Double measuredHz() {
-            if (count < 2 || !strictlyIncreasing) return null;
-            return (count - 1) * 1e9 / (previous - first);
+            if (pairs == 0 || !strictlyIncreasing) return null;
+            return pairs * 1e9 / pairedNs;
         }
     }
 
@@ -36,7 +42,7 @@ final class Session {
     }
 
     Session(Path root, long start, Instant utc, boolean screenOff, CaptureProfile profile) throws IOException {
-        this.start = flushed = start;
+        this.start = flushed = resumedAt = start;
         dir = Files.createDirectory(root.resolve("ski-session-" + id));
         write("metadata.json", "{\"schema\":1,\"session_id\":\"" + id
                 + "\",\"source\":\"Android SensorEvent\",\"clock\":\"elapsedRealtimeNanos\","
@@ -97,13 +103,55 @@ final class Session {
         if (streams.isEmpty()) throw new IOException("No sensors registered");
     }
 
+    boolean paused() { return pauseStart >= 0; }
+
+    void pause(long now) throws IOException {
+        if (paused() || now <= resumedAt || pauseCount >= 2048) throw new IOException("Invalid pause");
+        for (Stream s : streams.values()) {
+            s.writer.flush();
+            if (!s.hasCurrent) s.pauseWarning = true;
+            long edge = now - (s.hasCurrent ? s.previous : resumedAt);
+            if (s.count > 0) s.beforePause = Math.max(s.beforePause, edge);
+            if (edge < 0) s.pauseWarning = true;
+            s.hasCurrent = false;
+        }
+        event(now, "pause");
+        pauseStart = now;
+        pauseCount++;
+    }
+
+    void resume(long now, java.util.function.Predicate<String> register) throws IOException {
+        if (!paused() || now <= pauseStart) throw new IOException("Invalid resume");
+        event(now, "resume");
+        pausedNs += now - pauseStart;
+        pauseStart = -1;
+        resumedAt = now;
+        int active = 0;
+        for (Map.Entry<String, Stream> entry : streams.entrySet()) {
+            Stream s = entry.getValue();
+            s.resumeFailed = !register.test(entry.getKey());
+            if (s.resumeFailed) {
+                event(now, "resume_failed_" + entry.getKey());
+                s.pauseWarning = true;
+                s.resumeFailures++;
+            } else active++;
+        }
+        if (active == 0) throw new IOException("No sensors on resume");
+    }
+
     void sample(String name, long time, long now, Instant utc, int accuracy, float[] values)
             throws IOException {
+        // A registration can deliver a cached pre-resume event.
+        if (paused() || (pauseCount > 0 && Math.min(time, now) < resumedAt)) return;
         Stream s = streams.get(name);
+        if (s.resumeFailed) return;
         observeClock(now, utc);
-        String status = time < start ? "before_start" : s.count == 0 ? "ok"
-                : time < s.previous ? "reversed" : time == s.previous ? "duplicate"
-                : time - s.previous > 250_000_000L ? "gap" : "ok";
+        long delta = s.hasCurrent ? time - s.previous :
+                pauseCount > 0 ? Math.max(s.beforePause, time - resumedAt) : 0;
+        String status = time < start ? "before_start"
+                : s.count > 0 && time < s.previous ? "reversed"
+                : s.count > 0 && time == s.previous ? "duplicate"
+                : delta > GAP_NS ? "gap" : "ok";
         // A future time well beyond clock jitter is not delayed delivery.
         if (time - now > 1_000_000_000L) {
             sensorClockMismatch = true;
@@ -115,13 +163,18 @@ final class Session {
                 + "," + (now-start) + "," + utc + "," + accuracy + "," + status + "," + raw + "\n");
         if (!status.equals("ok")) s.anomalies++;
         if (status.equals("gap")) s.gaps++;
-        if (s.count == 0) s.first = time;
-        else {
+        if (s.count > 0) {
             if (time < s.previous) s.reversals++;
             if (time == s.previous) s.duplicates++;
             if (time <= s.previous) s.strictlyIncreasing = false;
-            s.maxInterval = Math.max(s.maxInterval, time - s.previous);
         }
+        if (s.hasCurrent) {
+            s.pairs++;
+            s.pairedNs += delta;
+        }
+        if (s.count > 0 || pauseCount > 0) s.maxInterval = Math.max(s.maxInterval, delta);
+        s.hasCurrent = true;
+        s.beforePause = 0;
         s.maxDelay = Math.max(s.maxDelay, now - time);
         if (now < time) {
             s.earlyReceipts++;
@@ -138,7 +191,7 @@ final class Session {
 
     boolean receiving(String name, long now) {
         Stream s = streams.get(name);
-        return s != null && s.count > 0 && now - s.received <= 2_000_000_000L;
+        return s != null && s.hasCurrent && now - s.received <= 2_000_000_000L;
     }
 
     void checkpoint(long now) throws IOException {
@@ -151,25 +204,32 @@ final class Session {
     String state(String name, long now) {
         Stream s = streams.get(name);
         if (s == null) return "登録失敗";
-        if (!receiving(name, now)) return "受信なし · " + s.count;
+        if (!finished && paused()) return "一時停止中 ・ " + s.count + " 件";
+        if (s.resumeFailed) return "再開失敗 ・ " + s.count + " 件";
+        if (s.count == 0 || (!finished && !receiving(name, now))) return "受信なし · " + s.count;
         if (s.anomalies > 0) return s.count + " 件 ・要確認 " + s.anomalies;
         Double measured = s.measuredHz();
         return s.count + " 件" + (measured == null ? "" : String.format(Locale.ROOT, "  %.1f Hz", measured));
     }
 
     void finish(String reason, long now, Instant utc) throws IOException {
+        finished = true;
         IOException error = null;
         StringJoiner quality = new StringJoiner(",", "{", "}");
         for (Map.Entry<String, Stream> entry : streams.entrySet()) {
             Stream s = entry.getValue();
             try { s.writer.close(); } catch (IOException e) { error = e; }
             Double hz = s.measuredHz();
+            if (pauseCount > 0 && !s.hasCurrent && (!paused() || s.beforePause > GAP_NS))
+                s.pauseWarning = true;
             quality.add("\"" + entry.getKey() + "\":{\"count\":" + s.count
                     + ",\"measured_hz\":" + hz + ",\"anomalies\":" + s.anomalies
+                    + ",\"resume_failures\":" + s.resumeFailures
+                    + ",\"pause_coverage_warning\":" + s.pauseWarning
                     + ",\"gaps\":" + s.gaps + ",\"early_receipts\":" + s.earlyReceipts
                     + ",\"reversals\":" + s.reversals + ",\"duplicates\":" + s.duplicates
                     + ",\"max_early_ns\":" + (s.earlyReceipts > 0 ? s.maxEarlyNs : "null")
-                    + ",\"max_interval_ns\":" + (s.count > 1 ? s.maxInterval : "null")
+                    + ",\"max_interval_ns\":" + (s.maxInterval != Long.MIN_VALUE ? s.maxInterval : "null")
                     + ",\"max_delay_ns\":" + (s.count > 0 ? s.maxDelay : "null") + "}");
         }
         if (error != null) throw error;
@@ -177,6 +237,8 @@ final class Session {
         write("recording-quality.json", quality.toString());
         write("end.json", "{\"reason\":\"" + reason + "\",\"elapsed_ns\":\"" + (now-start)
                 + "\",\"end_utc\":\"" + utc + "\",\"samples\":" + samples
+                + ",\"pause_count\":" + pauseCount + ",\"paused_ns\":\""
+                + (pausedNs + (paused() ? now - pauseStart : 0)) + "\""
                 + ",\"clock_shifts\":" + clockShifts
                 + ",\"sensor_clock_mismatch\":" + sensorClockMismatch + "}");
     }

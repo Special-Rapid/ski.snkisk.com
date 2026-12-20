@@ -50,8 +50,38 @@ class RecordingService : Service() {
     private var background = false
     private var lastMessage: String? = null
     private val deadline = Runnable { control.stop(runId, "time_limit") }
-    private val stopObserver = Consumer<RecordingState> { state ->
-        if (state.id == runId && state.phase == Phase.STOPPING) capture?.stop(state.reason)
+    private val controlObserver = Consumer<RecordingState> { state ->
+        val engine = capture
+        if (state.id == runId && engine != null) {
+            when (state.phase) {
+                Phase.PAUSING -> engine.pause()
+                Phase.RESUMING -> requestResume(engine)
+                Phase.STOPPING -> engine.stop(state.reason)
+                else -> Unit
+            }
+        }
+    }
+
+    private fun requestResume(engine: MotionCapture) {
+        val now = elapsedRealtimeNanos()
+        if (engine.window.expired(now)) {
+            control.stop(runId, "time_limit")
+            return
+        }
+        if (background) {
+            if (!notificationsEnabled(this)) {
+                control.stop(runId, "notifications_disabled")
+                return
+            }
+            try {
+                val elapsedMs = (now - engine.window.startNs) / 1_000_000L
+                lock?.acquire(RecordingWindow.LIMIT_MS - elapsedMs + 30_000L)
+            } catch (_: RuntimeException) {
+                control.stop(runId, "error")
+                return
+            }
+        }
+        engine.resume()
     }
 
     override fun onBind(intent: Intent?) = null
@@ -73,7 +103,7 @@ class RecordingService : Service() {
                     { reason, progress -> main.post { complete(id, reason, progress) } })
                 capture = engine
                 engine.start()
-                control.observe(stopObserver)
+                control.observe(controlObserver)
                 main.postDelayed(deadline, RecordingWindow.LIMIT_MS)
             } catch (_: RuntimeException) {
                 complete(id, "start_failed", Progress())
@@ -111,7 +141,7 @@ class RecordingService : Service() {
         return blocked
     }
 
-    private fun notification(message: String): Notification {
+    private fun notification(message: String, paused: Boolean = false): Notification {
         val launch = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val stop = Intent(this, RecordingService::class.java).setAction(STOP)
@@ -120,7 +150,7 @@ class RecordingService : Service() {
         val end = PendingIntent.getService(this, 0, stop, PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_recording)
-            .setContentTitle("Ski Motion ・ 運動を記録中")
+            .setContentTitle(if (paused) "Ski Motion ・ 一時停止中" else "Ski Motion ・ 運動を記録中")
             .setContentText(message)
             .setContentIntent(openApp)
             .setDeleteIntent(end)
@@ -142,11 +172,13 @@ class RecordingService : Service() {
             return
         }
         control.update(id, progress)
-        if (!background || control.state.phase != Phase.RECORDING) return
+        if (!background || control.state.phase !in setOf(Phase.RECORDING, Phase.PAUSED)) return
+        if (progress.paused) lock?.let { if (it.isHeld) it.release() }
         if (!notificationsEnabled(this)) {
             control.stop(id, "notifications_disabled")
         } else {
             val status = when {
+                progress.paused -> "アプリを開いて再開できます。休止中も2時間の上限に含まれます。"
                 !progress.receiving -> "センサーのデータが届いていません"
                 progress.clockWarning -> getString(R.string.clock_warning)
                 else -> "センサーのデータを端末に保存しています"
@@ -154,7 +186,7 @@ class RecordingService : Service() {
             val text = if (progress.usingGps) "GPS使用中　$status" else status
             if (lastMessage == text) return
             try {
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(text))
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(text, progress.paused))
                 lastMessage = text
             } catch (_: SecurityException) {
                 control.stop(id, "notifications_disabled")
@@ -164,7 +196,7 @@ class RecordingService : Service() {
 
     private fun release() {
         main.removeCallbacks(deadline)
-        control.remove(stopObserver)
+        control.remove(controlObserver)
         lock?.let { if (it.isHeld) it.release() }
         lock = null
         if (background) stopForeground(STOP_FOREGROUND_REMOVE)

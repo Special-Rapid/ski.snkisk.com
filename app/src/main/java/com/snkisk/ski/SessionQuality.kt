@@ -16,11 +16,13 @@ internal data class StreamQuality(
     val maxIntervalNs: Long?,
     val maxDelayNs: Long?,
     val earlyReceipts: Long?,
-    val maxEarlyNs: Long?
+    val maxEarlyNs: Long?,
+    val pauseWarning: Boolean,
+    val resumeFailures: Long?
 ) {
     val needsReview: Boolean get() = registration == "failed" ||
         (registration == "active" && (count == null || count < 2 || measuredHz == null ||
-            anomalies != 0L || gaps != 0L || earlyReceipts != 0L ||
+            anomalies != 0L || gaps != 0L || earlyReceipts != 0L || pauseWarning ||
             (reversals ?: 0) > 0 || (duplicates ?: 0) > 0))
 
     companion object {
@@ -32,13 +34,15 @@ internal data class StreamQuality(
             val reversals = events("reversals")
             val duplicates = events("duplicates")
             val multiple = count != null && count >= 2
+            val pauseWarning = row?.opt("pause_coverage_warning") == true
             val hz = (row?.opt("measured_hz") as? Number)?.toDouble()?.takeIf {
                 multiple && it.isFinite() && it > 0 && (reversals ?: 0) == 0L && (duplicates ?: 0) == 0L
             }
             return StreamQuality(sensor, registration, count, hz, events("anomalies"), events("gaps"),
-                reversals, duplicates, row?.nonnegative("max_interval_ns")?.takeIf { multiple },
+                reversals, duplicates, row?.nonnegative("max_interval_ns")?.takeIf { multiple || (count == 1L && pauseWarning) },
                 row?.nonnegative("max_delay_ns")?.takeIf { count != null && count > 0 && early != count },
-                early, row?.nonnegative("max_early_ns")?.takeIf { (early ?: 0) > 0 && it > 0 })
+                early, row?.nonnegative("max_early_ns")?.takeIf { (early ?: 0) > 0 && it > 0 },
+                pauseWarning, row?.nonnegative("resume_failures")?.takeIf { it <= 2048 })
         }
     }
 }
@@ -49,7 +53,9 @@ internal data class SessionQuality(
     val streams: List<StreamQuality>,
     val consistent: Boolean,
     val clockShifts: Long?,
-    val clockMismatch: Boolean?
+    val clockMismatch: Boolean?,
+    val pauses: Long?,
+    val pausedNs: Long?
 ) {
     val hasEarlyReceipts get() = streams.any { (it.earlyReceipts ?: 0) > 0 }
     val needsClockReview get() = hasEarlyReceipts || clockMismatch == true || (clockShifts ?: 0) > 0
@@ -84,13 +90,18 @@ internal data class SessionQuality(
                 StreamQuality.read(sensor, state, quality?.optJSONObject(sensor.stream))
             }
             val active = streams.filter { it.registration == "active" }
-            val consistent = selectionMatches && session.sessionId != null && session.durationNs > 0 &&
+            val pauses = end?.nonnegative("pause_count")?.takeIf { it <= 2048 }
+            val pausedNs = end?.nonnegative("paused_ns")?.takeIf { it <= session.durationNs }
+            val legacy = end?.has("pause_count") != true && end?.has("paused_ns") != true
+            val pauseSummary = legacy || (pauses != null && pausedNs != null && (pauses == 0L) == (pausedNs == 0L))
+            val consistent = pauseSummary && selectionMatches && session.sessionId != null && session.durationNs > 0 &&
                 session.reason in setOf("stopped", "time_limit", "interrupted", "notifications_disabled",
                     "overloaded", "error") &&
                 active.isNotEmpty() && active.all { it.count != null } && quality?.length() == active.size &&
                 end?.nonnegative("samples") == active.sumOf { it.count!! }
             return SessionQuality(session, hz, streams, consistent,
-                end?.nonnegative("clock_shifts"), end?.opt("sensor_clock_mismatch") as? Boolean)
+                end?.nonnegative("clock_shifts"), end?.opt("sensor_clock_mismatch") as? Boolean,
+                pauses.takeIf { pauseSummary }, pausedNs.takeIf { pauseSummary })
         }
     }
 }

@@ -3,7 +3,7 @@ package com.snkisk.ski
 import java.util.UUID
 import java.util.function.Consumer
 
-enum class Phase { IDLE, STARTING, RECORDING, STOPPING, FINISHED }
+enum class Phase { IDLE, STARTING, RECORDING, PAUSING, PAUSED, RESUMING, STOPPING, FINISHED }
 
 /** All timestamps are elapsedRealtimeNanos, including time spent in deep sleep. */
 internal class RecordingWindow(val startNs: Long) {
@@ -18,7 +18,9 @@ data class Progress(
     val totalSamples: Long = 0,
     val clockWarning: Boolean = false,
     val travel: String? = null,
-    val usingGps: Boolean = false
+    val usingGps: Boolean = false,
+    val paused: Boolean = false,
+    val resumableGps: Boolean = false
 )
 
 data class RecordingState(
@@ -30,7 +32,7 @@ data class RecordingState(
     val profile: CaptureProfile = CaptureProfile(),
     val travelRequested: Boolean = false
 ) {
-    val active get() = phase == Phase.STARTING || phase == Phase.RECORDING || phase == Phase.STOPPING
+    val active get() = phase != Phase.IDLE && phase != Phase.FINISHED
 }
 
 /** Main-thread only. A late notification must never stop a subsequent run. */
@@ -58,8 +60,27 @@ class RecordingControl {
     }
 
     fun update(id: String, progress: Progress) {
-        if (state.id == id && (state.phase == Phase.STARTING || state.phase == Phase.RECORDING))
-            state = state.copy(phase = Phase.RECORDING, progress = progress)
+        if (state.id != id) return
+        val expectedPause = when (state.phase) {
+            Phase.STARTING, Phase.RECORDING, Phase.RESUMING -> false
+            Phase.PAUSING, Phase.PAUSED -> true
+            else -> return
+        }
+        // A progress message already queued on the main thread cannot undo a user request.
+        if (progress.paused != expectedPause) return
+        state = state.copy(phase = if (progress.paused) Phase.PAUSED else Phase.RECORDING, progress = progress)
+    }
+
+    fun pause(id: String): Boolean {
+        if (state.id != id || state.phase != Phase.RECORDING) return false
+        state = state.copy(phase = Phase.PAUSING)
+        return true
+    }
+
+    fun resume(id: String): Boolean {
+        if (state.id != id || state.phase != Phase.PAUSED) return false
+        state = state.copy(phase = Phase.RESUMING)
+        return true
     }
 
     fun stop(id: String, reason: String): Boolean {
