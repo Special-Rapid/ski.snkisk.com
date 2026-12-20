@@ -11,6 +11,7 @@ from typing import NamedTuple
 from zipfile import BadZipFile, ZipFile
 import zlib
 
+from iphone_channel import independent_rows
 import session_quality as quality
 from check_attitude import FLAGS
 from private_args import PrivateParser
@@ -117,11 +118,13 @@ class SharedRow(NamedTuple):
     status: str
 
 
-def shared_rows(archive, session_id, name, duration):
+def shared_rows(archive, metadata, name, duration):
     """Check the projected row format even when timestamps prevent replay."""
-    for row in quality.read_csv(archive, name + ".csv", RELATIVE_COLUMNS):
+    rows = (independent_rows(archive, name) if metadata["schema"] == 5 else
+            quality.read_csv(archive, name + ".csv", RELATIVE_COLUMNS))
+    for row in rows:
         require(row.keys() == RELATIVE_COLUMNS and row["stream_id"] == name
-                and row["session_id"] == session_id)
+                and row["session_id"] == metadata["session_id"])
         measured, received = number(row["session_elapsed_ns"]), number(row["received_elapsed_ns"])
         require(0 <= measured <= duration and 0 <= received <= duration)
         values = tuple(map(float, row["values_native"].split()))
@@ -134,9 +137,9 @@ def shared_rows(archive, session_id, name, duration):
 
 def iphone(archive, progress):
     metadata, end, duration, active, frames = checked_session(archive, allow_interrupted_ios=True)
-    require(metadata["schema"] in (2, 3))
+    require(metadata["schema"] in (2, 3, 5))
     limit(frames * len(active) <= MAX_ROWS)
-    sources = [shared_rows(archive, metadata["session_id"], name, duration) for name in sorted(active)]
+    sources = [shared_rows(archive, metadata, name, duration) for name in sorted(active)]
     excluded = end.get("excluded_before_start", 0)
     reported = end.get("timing_warnings", 0)
     require(type(excluded) is int and 0 <= excluded <= MAX_ROWS)

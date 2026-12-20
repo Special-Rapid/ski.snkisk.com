@@ -6,8 +6,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from android_motion import COLUMNS, FIXED_DATE, check_deflate, check_member_headers, checked_sizes
+from android_motion import COLUMNS
 from compare_motion import compare
+from motion_zip import FIXED_DATE, check_deflate, check_member_headers, checked_sizes
 from replay import ANDROID, replay
 from test_compare_motion import WINDOW, iphone
 from verify_backup import verify

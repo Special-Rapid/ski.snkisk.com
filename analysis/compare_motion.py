@@ -11,6 +11,7 @@ from zipfile import BadZipFile, ZipFile
 import zlib
 
 from evaluate_turns import MS, fraction, match
+from iphone_channel import UNITS
 from private_args import PrivateParser
 from replay import ANDROID, IOS, checked_session, decode_stream
 from session_quality import GAP, SECOND, Pauses, require, timeline
@@ -18,7 +19,8 @@ from waveform import MAX_FILES, MAX_SPAN, check_directory, limit, seconds
 
 
 CHANNELS = {"gyroscope": "rotation-rate", "gravity": "gravity",
-            "linear-acceleration": "linear-acceleration", "accelerometer": "accelerometer"}
+            "linear-acceleration": "linear-acceleration", "accelerometer": "accelerometer",
+            "magnetometer": "magnetometer"}
 MAX_SAMPLES = 20_000
 MAX_ROWS = 2_000_000
 
@@ -47,7 +49,7 @@ def collect(source, platform, name, window, deadline):
         limit(len(archive.infolist()) <= MAX_FILES)
         meta, end, duration, active, frames = checked_session(archive)
         require(meta["source"] == platform and name in active)
-        iphone_schema = 3 if name == "accelerometer" else 2
+        iphone_schema = 5 if name in UNITS else (3 if name == "accelerometer" else 2)
         require(meta["schema"] in ((1, 4) if platform == ANDROID else (iphone_schema,)))
         require(duration is not None and stop <= duration <= MAX_SPAN)
         limit(archive.getinfo(name + ".csv").file_size <= 512 * 1024**2)
@@ -93,11 +95,14 @@ def differences(pairs, left, right):
     return result
 
 
-def compare(android, iphone, name, window):
+def compare(android, iphone, name, window, *, iphone_stream=None):
     require(name in CHANNELS)
+    if iphone_stream is None:
+        iphone_stream = CHANNELS[name]
+    require(iphone_stream == CHANNELS[name] or name == iphone_stream == "gyroscope")
     deadline = time.monotonic() + 120
     left, av, a = collect(android, ANDROID, name, window, deadline)
-    right, iv, b = collect(iphone, IOS, CHANNELS[name], window, deadline)
+    right, iv, b = collect(iphone, IOS, iphone_stream, window, deadline)
     pairs, _ = match(left, right, window.tolerance)
     offsets = sorted(abs(left[i] - right[j]) for i, j in pairs)
     issues = []
@@ -115,7 +120,7 @@ def compare(android, iphone, name, window):
             issues.append(key + "_timing")
     report = {
         "format": 1, "android": a, "iphone": b, "matched": len(pairs), "issues": issues,
-        "unit": "rad/s" if name == "gyroscope" else "m/s^2",
+        "unit": UNITS.get(name, "m/s^2"),
         "tolerance_ns": window.tolerance, "before_ns": window.before, "after_ns": window.after,
         "median_absolute_offset_ns": median(offsets) if pairs else None,
         "p95_absolute_offset_ns": offsets[(95 * len(pairs) + 99) // 100 - 1] if pairs else None,
@@ -131,6 +136,8 @@ def main(argv=None):
     parser.add_argument("android", type=Path, help="Android session ZIP")
     parser.add_argument("iphone", type=Path, help="iPhone session ZIP")
     parser.add_argument("--stream", required=True, choices=tuple(CHANNELS))
+    parser.add_argument("--iphone-stream", choices=("gyroscope", "rotation-rate"),
+                        help="For --stream gyroscope only. Defaults to the processed rotation-rate.")
     parser.add_argument("--aligned-axes", required=True, action="store_true",
                         help="Confirm both phones were fixed with the same physical orientation")
     parser.add_argument("--android-at", type=seconds, required=True, help="Android anchor in elapsed seconds")
@@ -142,7 +149,7 @@ def main(argv=None):
     try:
         window = Window(args.android_at, args.iphone_at, args.before, args.after, args.tolerance_ms * MS)
         with args.android.open("rb") as android, args.iphone.open("rb") as iphone:
-            report = compare(android, iphone, args.stream, window)
+            report = compare(android, iphone, args.stream, window, iphone_stream=args.iphone_stream)
     except (ValueError, OSError, BadZipFile, RuntimeError, TypeError, KeyError, csv.Error,
             EOFError, OverflowError, zlib.error):
         print("Cannot compare. Check the ZIPs, selected streams, anchors and uninterrupted window.", file=sys.stderr)

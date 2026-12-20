@@ -14,7 +14,7 @@ import zlib
 
 import android_motion
 from private_args import PrivateParser
-from replay import ANDROID, IOS, SUPPORTED, UNCALIBRATED, TimelineError, replay
+from replay import ANDROID, IOS, UNCALIBRATED, TimelineError, replay, supported_streams
 from session_quality import SECOND, checked_members, number, read_json, require, timeline
 from waveform_svg import render
 
@@ -167,9 +167,9 @@ def select(source, requested, deadline):
         platform = metadata["source"]
         require(platform in (ANDROID, IOS))
         states = read_json(archive, "sensor-capabilities.json")
-        allowed = SUPPORTED[platform]
+        allowed = supported_streams(metadata)
         active = {name for name in allowed if states.get(name) == "active"}
-        defaults = ("accelerometer",) if metadata["schema"] == 3 else DEFAULTS
+        defaults = active if metadata["schema"] in (3, 5) else DEFAULTS
         if metadata["schema"] == 4:
             defaults = android_motion.CHANNELS
         names = requested if requested is not None else [n for n in defaults if n in active]
