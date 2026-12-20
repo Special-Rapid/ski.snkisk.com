@@ -184,6 +184,31 @@ python3 -B analysis/prepare_review.py session.zip --review review --output verif
 
 Keep `source.txt` with the worksheets. Its randomly salted checksum detects accidental mixing of different ZIPs, even for recordings of the same duration. The tool checks the counts, prevents intervals crossing a pause, fills gaps as `unknown`, and writes integer nanoseconds to `verified/windows.csv` and `verified/reference.csv`. Use those two files with the evaluator below. Exit 0 means the requested files are ready. Exit 1 calls for checking the review, including an empty review. Exit 2 indicates an unsupported recording, inconsistent history, processing limit or file error. Choose a new output directory after an edit. Keep both the worksheets and results private.
 
+### Review rhythm after a recording
+
+Use only the two files from the same independent review. The tool cannot establish who confirmed a mark or whether the files belong together. Keep its JSON private. The following commands compare the natural spacing alone, then a fixed tempo with independently marked beat origins.
+
+```sh
+python3 -B analysis/review_rhythm.py verified/windows.csv verified/reference.csv
+python3 -B analysis/review_rhythm.py verified/windows.csv verified/reference.csv \
+  --bpm 120 --beats 2 --anchors origins.csv
+```
+
+Each `turns` window stands alone, including adjacent windows. Transitions of uncertain direction still count. All other durations appear in `excluded_ns`. Never include a mark in them. No reviewed turns window gives an empty list. A reviewed span with zero marks still appears. A window with fewer than three intervals reports `insufficient_intervals`. Its measured intervals, if any, still contribute descriptive timing.
+
+- Natural timing reports the median interval. With at least three intervals it also reports the median absolute deviation from that median (MAD), the ratio MAD/median and the greatest absolute deviation. The maximum can expose an isolated long interval even when the MAD is zero.
+- Supply both BPM (1–400, up to three decimal places) and beats per transition (integer 1–64) to compare each interval to `60 × beats / BPM` seconds. Positive means longer. The example sets a target of one second. You can omit `--anchors` to compare just the intervals.
+- To compare phase, provide a CSV containing the elapsed start of each anchored window and an independently known target beat in that same window. Use seconds with up to nine decimal places. Choose a beat intended for a transition, including the correct beat of a multi-beat group. Do not derive it from the first observed transition. For the example above, save the following as `origins.csv`.
+
+```csv
+window_start_s,beat_s
+0,1
+```
+
+The grid extends both ways by the target interval within that window only. Phase is elapsed time minus the nearest grid time. Positive means late. A tie uses the later of two eligible targets. At either edge the closest target inside the window can be more than half a period away. The calculation keeps fractional periods exact until JSON output. Signed errors are in chronological order, one per interval for spacing and one per mark for phase. An unavailable measure is `null`. Without an independent origin, phase stays unknown even at a specified tempo.
+
+For example, switching every two seconds on a one-second grid can give zero phase error and a one-second interval error. A constant 125 ms delay can give zero interval error and a 125 ms phase error. Neither describes skiing ability, speed or live synchronization. Exit 0 returns a report. Exit 2 indicates invalid inputs or a file error.
+
 ### Compare against a detector
 
 Use a single private recording per run. A transition is the instant an independent observer marks a switch into the next turn, with the direction **after** that switch. Fix the reference windows, times and tolerance before comparing detectors. Use the same elapsed-time origin for all files. Check the recording and alignment manually. This tool cannot tell if the files came from different sessions. A run's activity tag or device rotation sign alone does not establish turn direction.
