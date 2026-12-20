@@ -132,6 +132,14 @@ Use メモを追加 for a completed recording with samples. Its title is shown i
 
 The history queue stores one JSON file per session ID under `noBackupFilesDir/session-notes`, outside the recording directory. Neither the standard nor the optional travel archive reads these files or uses their text in a filename. Edits check the saved revision, sync a temporary file and atomically replace the previous version. Deletion keeps only empty fields and the new revision so an old draft cannot restore deleted text. An unreadable note does not block access to the recording. No note history is kept.
 
+### Local time markers
+
+After stopping in a safe place, tap 目印を付ける on the active recording screen. A marker captures the elapsed time at the tap, including any prior pauses. It is separate from sensor events and manual labels. Starting, pausing, paused, resuming and ending states do not accept taps. The notification cannot add markers. Wait for the saved count. One request can be pending at a time, with at most 128 saved markers per recording.
+
+The recording writer checks the run and active interval, then atomically replaces a bounded list under `noBackupFilesDir/session-markers`. A failed write leaves earlier markers in place. The normal motion storage and error checks still apply. A successful marker does not guarantee a complete recording.
+
+For a completed editable session, open 区間を編集 and add or edit a label. Use a marker to fill either endpoint, then check the exact elapsed seconds before saving. The two endpoints must form a valid interval. A missing or unreadable marker list does not block manual entry. The marker file stays on this device. Saved annotations, including any times you took from markers, are still part of both ZIP formats. A marker alone is never a turn reference.
+
 ## Post-session labels
 
 History uses the recorded start time, with a file timestamp for recovery. A session with positive duration and samples is editable after a manual stop or the two-hour limit. Incomplete and interrupted sessions remain exportable. The editor accepts overlapping half-open intervals in elapsed seconds. An empty end field preserves the exact recording end. The categories describe self-reported activity, including handling the phone. They do not establish individual turns, technique or performance.

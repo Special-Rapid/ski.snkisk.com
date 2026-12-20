@@ -29,7 +29,8 @@ public final class MainActivity extends Activity {
     private Switch screenOff;
     private TravelOption travel;
     private TextView title, message, hint, historyTitle, sensorTitle;
-    private Button profileButton, sensorCheck;
+    private Button profileButton, sensorCheck, marker;
+    private TextView markerInfo;
     private SensorTrialDialog trial;
     private boolean resumed;
     private DeviceMonitor monitor;
@@ -137,6 +138,15 @@ public final class MainActivity extends Activity {
         action.setMinHeight(dp(60));
         message = label("この端末内に保存します", 14, TEAL);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        marker = button(page, getString(R.string.mark_now), v -> {
+            String id = (String) v.getTag();
+            if (id != null) control.mark(id, SystemClock.elapsedRealtimeNanos());
+        });
+        marker.setBackgroundColor(0xffd9eeec);
+        marker.setTextColor(TEAL);
+        marker.setMinHeight(dp(48));
+        markerInfo = label("", 14, INK);
+        markerInfo.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         editor.addResumeOptions(page, control);
         settings = button(page, "通知設定を開く", v -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -297,7 +307,27 @@ public final class MainActivity extends Activity {
                 seconds / 3600, seconds / 60 % 60, seconds % 60);
     }
 
+    private void showMarkers(RecordingState state) {
+        boolean recording = state.getPhase() == Phase.RECORDING;
+        MarkerState marks = state.getMarkers();
+        marker.setVisibility(recording ? View.VISIBLE : View.GONE);
+        marker.setTag(recording ? state.getId() : null);
+        marker.setEnabled(recording && marks.getAvailable());
+        boolean visible = recording || marks.getCount() > 0 || marks.getFailed() || marks.getPending() != null;
+        markerInfo.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (!visible) return;
+        String copy = marks.getCount() == 0 ? "" : getString(R.string.mark_saved, marks.getCount(),
+                String.format(Locale.ROOT, "%.3f", marks.getLastNs() / 1e9));
+        int detail = marks.getPending() != null ? R.string.mark_pending :
+                marks.getFailed() ? R.string.mark_failed : !marks.getAvailable() ? R.string.mark_limit :
+                marks.getCount() == 0 ? R.string.mark_info : 0;
+        if (detail != 0) copy += (copy.isEmpty() ? "" : "\n") + getString(detail);
+        markerInfo.setTextColor(marks.getFailed() ? RED : INK);
+        if (!copy.contentEquals(markerInfo.getText())) markerInfo.setText(copy);
+    }
+
     private void render(RecordingState state) {
+        showMarkers(state);
         travel.render(state);
         Progress progress = state.getProgress();
         boolean active = state.getActive();

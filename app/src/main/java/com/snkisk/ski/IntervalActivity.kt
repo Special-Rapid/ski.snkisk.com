@@ -30,6 +30,8 @@ class IntervalActivity : Activity() {
     private lateinit var page: LinearLayout
     private lateinit var session: SavedSession
     private lateinit var log: IntervalLog
+    private var markers: List<Long>? = emptyList()
+    private var markerChoices: AlertDialog? = null
     private var form: AlertDialog? = null
     private var confirmation: AlertDialog? = null
     private var draft: (() -> Bundle)? = null
@@ -87,7 +89,8 @@ class IntervalActivity : Activity() {
         SessionHistory.io.execute {
             val result = runCatching {
                 val saved = SessionHistory.list(filesDir).first { it.dir.name == name }
-                saved to IntervalStore.read(saved)
+                val times = runCatching { SessionMarkers(noBackupFilesDir).read(saved) }.getOrNull()
+                Triple(saved, IntervalStore.read(saved), times)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -100,6 +103,7 @@ class IntervalActivity : Activity() {
                 }
                 session = data.first
                 log = data.second
+                markers = data.third
                 val restored = loading
                 loading = null
                 val changed = restored != null && restored.getInt("revision") != log.revision
@@ -127,6 +131,7 @@ class IntervalActivity : Activity() {
     }
 
     override fun onDestroy() {
+        markerChoices?.dismiss()
         confirmation?.dismiss()
         form?.dismiss()
         super.onDestroy()
@@ -142,6 +147,9 @@ class IntervalActivity : Activity() {
         page.label("記録時間　約 ${duration()} 秒", 17f)
         page.label("安全な場所で停止してから、行動や滑り方を入力してください。区間は重ねて指定できます。")
         page.label("本人の申告として保存します。削除した区間も変更履歴に残り、ZIPに含まれます。", 15f)
+        val times = markers
+        if (times == null) page.label(getString(R.string.mark_unavailable), color = red)
+        else if (times.isNotEmpty()) page.label(getString(R.string.mark_history, times.size), color = teal)
         if (note.isNotEmpty()) page.label(note, color = teal).announceForAccessibility(note)
         page.action("区間を追加", true) { edit(null) }
         val entries = log.current.values.sortedBy { it.value!!.startNs }
@@ -155,6 +163,25 @@ class IntervalActivity : Activity() {
                 .contentDescription = "$range　$kind　確信度 ${confidence[span.confidence.ordinal]}　編集"
         }
         page.action("履歴に戻る") { finish() }
+    }
+
+    private fun LinearLayout.offerMarkers(title: Int, field: EditText) {
+        val times = markers?.takeIf { it.isNotEmpty() } ?: return
+        action(getString(title)) {
+            if (markerChoices != null || saving) return@action
+            val labels = times.mapIndexed { index, t ->
+                getString(R.string.mark_choice, index + 1, Interval.seconds(t))
+            }.toTypedArray()
+            markerChoices = AlertDialog.Builder(this@IntervalActivity)
+                .setTitle(title)
+                .setItems(labels) { _, index ->
+                    field.setText(Interval.seconds(times[index]))
+                    field.setSelection(field.length())
+                }
+                .setNegativeButton("キャンセル", null)
+                .setOnDismissListener { markerChoices = null }
+                .show()
+        }
     }
 
     private fun edit(id: Int?, restored: Bundle? = null) {
@@ -190,10 +217,12 @@ class IntervalActivity : Activity() {
         val last = Interval.seconds(log.durationNs)
         val start = time("開始（記録開始からの秒数）",
             restored?.getString("start") ?: Interval.seconds(original?.startNs ?: 0))
+        fields.offerMarkers(R.string.mark_start, start)
         val initialEnd = original?.endNs?.takeIf { it != log.durationNs }?.let { Interval.seconds(it) }
         val end = time("終了（秒・空欄なら記録の末尾）",
             restored?.getString("end") ?: initialEnd.orEmpty())
         end.hint = "末尾まで（約 ${duration()} 秒）"
+        fields.offerMarkers(R.string.mark_end, end)
         val kind = picker("行動・滑り方", kinds,
             restored?.getInt("kind") ?: (original?.kind ?: IntervalKind.UNKNOWN).ordinal)
         val certainty = picker("確信度", confidence,

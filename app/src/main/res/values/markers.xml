@@ -1,0 +1,13 @@
+<resources>
+    <string name="mark_now">目印を付ける</string>
+    <string name="mark_info">停止してから押してください。目印は端末内に残り、区間編集で使えます。</string>
+    <string name="mark_pending">目印を保存中です</string>
+    <string name="mark_failed">目印を保存できませんでした。</string>
+    <string name="mark_saved">目印 %1$d 件 ・ 直近は開始から %2$s 秒</string>
+    <string name="mark_limit">目印はこれ以上追加できません。</string>
+    <string name="mark_history">端末内の目印が %1$d 件あります。区間の開始・終了に使えます。</string>
+    <string name="mark_unavailable">目印を読み込めません。秒数を入力してください。</string>
+    <string name="mark_start">目印から開始を選ぶ</string>
+    <string name="mark_end">目印から終了を選ぶ</string>
+    <string name="mark_choice">目印 %1$d ・ %2$s 秒</string>
+</resources>

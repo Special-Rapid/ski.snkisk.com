@@ -206,6 +206,11 @@ final class Session {
     }
 
     long sampleCount() { return samples; }
+
+    String markerSession(long pressed) {
+        if (finished || paused() || pressed < resumedAt) throw new IllegalStateException("Not recording");
+        return id;
+    }
     boolean clockWarning() { return sensorClockMismatch || clockShifts != 0; }
     boolean earlyReceipt() { return earlyReceipt; }
     boolean outsideSession() { return outsideSession; }

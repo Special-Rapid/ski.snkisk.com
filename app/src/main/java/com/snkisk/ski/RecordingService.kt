@@ -50,9 +50,12 @@ class RecordingService : Service() {
     private var background = false
     private var lastMessage: String? = null
     private val deadline = Runnable { control.stop(runId, "time_limit") }
+    private var observedPhase: Phase? = null
     private val controlObserver = Consumer<RecordingState> { state ->
         val engine = capture
-        if (state.id == runId && engine != null) {
+        // A marker can finish while pause or stop is pending. Dispatch the request only once.
+        if (state.id == runId && engine != null && observedPhase != state.phase) {
+            observedPhase = state.phase
             when (state.phase) {
                 Phase.PAUSING -> engine.pause()
                 Phase.RESUMING -> requestResume(engine, state.nextRate)
@@ -102,6 +105,12 @@ class RecordingService : Service() {
                     { progress -> main.post { publish(id, progress) } },
                     { reason, progress -> main.post { complete(id, reason, progress) } })
                 capture = engine
+                observedPhase = null
+                control.markerWriter(id) { pressed, expected ->
+                    engine.mark(pressed, expected) { saved ->
+                        main.post { control.markerResult(id, pressed, saved) }
+                    }
+                }
                 engine.start()
                 control.observe(controlObserver)
                 main.postDelayed(deadline, RecordingWindow.LIMIT_MS)
@@ -196,6 +205,7 @@ class RecordingService : Service() {
 
     private fun release() {
         main.removeCallbacks(deadline)
+        control.markerWriter(runId, null)
         control.remove(controlObserver)
         lock?.let { if (it.isHeld) it.release() }
         lock = null

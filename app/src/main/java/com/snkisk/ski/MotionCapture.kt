@@ -103,6 +103,22 @@ internal class MotionCapture(
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
     }
 
+    fun mark(pressedNs: Long, expected: Int, result: (Long?) -> Unit) {
+        // Queue before any later pause or stop. Never change the motion timeline on failure.
+        if (!writer.post {
+            val saved = runCatching {
+                check(!closed && !window.expired(pressedNs))
+                val id = checkNotNull(session).markerSession(pressedNs)
+                val elapsed = pressedNs - window.startNs
+                val available = DeviceStatus.availableBytes(context)
+                check(available >= RecordingSpace.STOP_MIB * 1_048_576L + 4096L)
+                SessionMarkers(context.noBackupFilesDir).append(id, expected, elapsed)
+                elapsed
+            }.getOrNull()
+            result(saved)
+        }) result(null)
+    }
+
     fun pause() {
         writer.post {
             guard {
