@@ -139,6 +139,25 @@ struct PhoneTests {
             let loaded = SavedSession(directory: clean.id)
             precondition(loaded.frames == 3 && loaded.timing == nil && loaded.canShare)
         }
+        // Three ordered frames give exactly two intervals. At least one is the reported maximum.
+        end["elapsed_ns"] = "700000000"
+        for (gaps, span, valid) in [
+            (2, 400_000_000, false), (2, 550_000_000, false), (2, 550_000_001, true),
+            (2, 600_000_000, true), (2, 600_000_001, false),
+            (1, 300_000_000, false), (1, 300_000_001, true), (1, 550_000_000, true),
+            (1, 550_000_001, false)
+        ] {
+            end["timing_warnings"] = gaps
+            timing["warnings"] = gaps
+            timing["gaps"] = gaps
+            timing["max_delay_ns"] = 0
+            timing["max_interval_ns"] = 300_000_000
+            timing["span_ns"] = span
+            end["timing"] = timing
+            try JSONSerialization.data(withJSONObject: end).write(to: marker)
+            let loaded = SavedSession(directory: clean.id)
+            precondition(loaded.canShare && (loaded.timing != nil) == valid)
+        }
         // Recreate a plausible end marker with a single receipt outside its declared duration.
         let single = partial.id.appendingPathComponent("end.json")
         let bytes = try Data(contentsOf: single)

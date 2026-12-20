@@ -120,11 +120,26 @@ struct FrameTiming: Codable, Sendable {
               ((maxIntervalNs ?? 0) > Self.gapNs) == (gaps > 0),
               (spanNs != nil) == (pairs > 0 && duplicates == 0 && reversals == 0) else { return false }
         if let spanNs, let maxIntervalNs {
-            guard spanNs >= maxIntervalNs, spanNs >= Int64(pairs),
-                  Double(spanNs) <= Double(pairs) * Double(maxIntervalNs),
-                  beforeStart > 0 || spanNs <= elapsedNs else { return false }
+            guard beforeStart > 0 || spanNs <= elapsedNs,
+                  fits(span: spanNs, largest: maxIntervalNs, intervals: pairs) else { return false }
         }
         return true
+    }
+
+    private func fits(span: Int64, largest: Int64, intervals: Int) -> Bool {
+        guard span >= largest else { return false }
+        // Account for one actual maximum. Every other interval contributes at least
+        // 1 ns, plus 250 ms when it is a gap. Divide before multiplying large counts.
+        let remaining = span - largest
+        let others = Int64(intervals - 1)
+        let long = Int64(max(0, gaps - 1))
+        guard remaining >= others, (remaining - others) / Self.gapNs >= long else { return false }
+
+        // Short intervals cannot exceed the threshold. A mathematical upper
+        // bound above Int64.max covers every representable remaining duration.
+        let (shortLimit, overflow) = (others - long).multipliedReportingOverflow(by: min(largest, Self.gapNs))
+        if overflow || remaining <= shortLimit { return true }
+        return (remaining - shortLimit - 1) / largest < long
     }
 }
 
