@@ -70,6 +70,12 @@ The [standard export](src/main/java/com/snkisk/ski/MotionArchive.kt) copies only
 
 This archive contains precise motion, session identifiers, original clock readings, device status and any annotation history. Keep it private. Any future optional source needs a separate file and an explicit review of what can be shared.
 
+## Local titles and notes
+
+Use メモを追加 for a completed recording with samples. Its title is shown in history. Read or change the text with メモを編集. Enter up to 60 UTF-16 code units for the title and 1,500 for the memo. Leading and trailing whitespace is trimmed. Rotation keeps an unsaved draft in memory. Canceling or leaving discards the draft. Confirming deletion clears both fields.
+
+The history queue stores one JSON file per session ID under `noBackupFilesDir/session-notes`, outside the recording directory. Neither the standard nor the optional travel archive reads these files or uses their text in a filename. Edits check the saved revision, sync a temporary file and atomically replace the previous version. Deletion keeps only empty fields and the new revision so an old draft cannot restore deleted text. An unreadable note does not block access to the recording. No note history is kept.
+
 ## Post-session labels
 
 History uses the recorded start time, with a file timestamp for recovery. A session with positive duration and samples is editable after a manual stop or the two-hour limit. Incomplete and interrupted sessions remain exportable. The editor accepts overlapping half-open intervals in elapsed seconds. An empty end field preserves the exact recording end. The categories describe self-reported activity, including handling the phone. They do not establish individual turns, technique or performance.
