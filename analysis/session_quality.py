@@ -212,13 +212,18 @@ def measure(archive, name, metadata, windows, duration):
     }
 
 
+def checked_members(archive):
+    names = archive.namelist()
+    require(len(names) == len(set(names)))
+    require(all(info.compress_type in (ZIP_STORED, ZIP_DEFLATED) and info.file_size <= 2**31
+                for info in archive.infolist()))
+    return names
+
+
 def inspect(source, minimum_seconds=None):
     issues = set()
     with ZipFile(source) as archive:
-        names = archive.namelist()
-        require(len(names) == len(set(names)))
-        require(all(info.compress_type in (ZIP_STORED, ZIP_DEFLATED) and info.file_size <= 2**31
-                    for info in archive.infolist()))
+        names = checked_members(archive)
         metadata = read_json(archive, "metadata.json")
         require(type(metadata["schema"]) is int and metadata["schema"] == 1 and metadata["clock"] == "elapsedRealtimeNanos")
         require(isinstance(metadata["session_id"], str) and metadata["session_id"])

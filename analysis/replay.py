@@ -1,0 +1,251 @@
+"""Replay selected schema-1 streams without resampling or exposing device identifiers."""
+import argparse
+import csv
+from dataclasses import dataclass
+import heapq
+import json
+import math
+import sys
+import time
+from zipfile import BadZipFile, ZipFile
+import zlib
+
+from session_quality import (CLEAN_ENDS, COLUMNS, GAP, SECOND, checked_members,
+                             number, read_csv, read_json, require)
+
+
+G = 9.80665
+ANDROID = "Android SensorEvent"
+IOS = "iOS Core Motion"
+ATTITUDES = {"rotation-vector", "game-rotation-vector", "attitude"}
+COMMON = {"gravity", "linear-acceleration", "gyroscope", "accelerometer"}
+SUPPORTED = {ANDROID: COMMON | {"rotation-vector", "game-rotation-vector"},
+             IOS: COMMON | {"attitude", "rotation-rate"}}
+
+
+class TimelineError(ValueError):
+    """Report a fixed diagnostic without logging device data."""
+
+
+def multiply(a, b):
+    x, y, z, w = a
+    i, j, k, r = b
+    return (w*i + x*r + y*k - z*j, w*j - x*k + y*r + z*i,
+            w*k + x*j - y*i + z*r, w*r - x*i - y*j - z*k)
+
+
+def inverse(q):
+    x, y, z, w = q
+    return (-x, -y, -z, w)
+
+
+def device_to_reference(values, metadata):
+    """Use xyzw. Android may omit w or append heading accuracy after it."""
+    if metadata["source"] == ANDROID:
+        require(3 <= len(values) <= 5)
+        q = values[:4]
+        if len(q) == 3:
+            q += (math.sqrt(max(0, 1 - math.fsum(v*v for v in q))),)
+    else:
+        require(len(values) == 4)
+        require(metadata.get("attitude_frame") == "xArbitraryZVertical")
+        direction = metadata.get("attitude_direction")
+        require(direction in ("device_to_reference", "reference_to_device"))
+        q = values if direction == "device_to_reference" else inverse(values)
+    norm = math.hypot(*q)
+    require(abs(norm - 1) <= 0.001)
+    return tuple(v / norm for v in q)
+
+
+@dataclass(frozen=True)
+class Sample:
+    stream: str
+    measured_ns: int
+    received_ns: int
+    sequence: int
+    values: tuple
+    unit: str
+    missing: int
+    gap: bool
+
+
+def decode_stream(archive, metadata, name, duration):
+    start = number(metadata["start_ns"])
+    require(start >= 0)
+    previous, sequence, origin, last_rotation = None, 0, None, None
+    for row in read_csv(archive, name + ".csv", COLUMNS):
+        require(row["session_id"] == metadata["session_id"] and row["stream_id"] == name)
+        sample = number(row["sequence"])
+        t = number(row["session_elapsed_ns"])
+        receipt = number(row["received_elapsed_ns"])
+        require(t >= 0 and receipt >= 0)
+        if duration is not None:
+            require(max(t, receipt) <= duration)
+        require(number(row["native_timestamp_ns"]) == start + t)
+        if sample <= sequence:
+            raise TimelineError("Sequence repeated or reversed.")
+        if previous is not None:
+            # Never sort away a broken device timeline or duplicate a value to cover a hole.
+            if t == previous.measured_ns:
+                raise TimelineError("Duplicate measurement timestamp.")
+            if t < previous.measured_ns:
+                raise TimelineError("Reversed measurement timestamps.")
+            if receipt < previous.received_ns:
+                raise TimelineError("Reversed receipt timestamps.")
+        raw = tuple(float(v) for v in row["values_native"].split())
+        require(all(math.isfinite(v) and abs(v) <= 1e12 for v in raw))
+        if name in ATTITUDES:
+            q = device_to_reference(raw, metadata)
+            if origin is None:
+                origin = inverse(q)
+            values = multiply(origin, q)
+            if last_rotation and sum(a*b for a, b in zip(last_rotation, values)) < 0:
+                values = tuple(-v for v in values)
+            last_rotation, unit = values, "relative_xyzw"
+        else:
+            require(len(raw) == 3)
+            if name in ("gyroscope", "rotation-rate"):
+                values, unit = raw, "rad/s"
+            else:
+                # Common device convention: positive Z for a stationary face-up phone.
+                factor = -G if metadata["source"] == IOS else 1
+                values, unit = tuple(v * factor for v in raw), "m/s^2"
+        gap = previous is not None and t - previous.measured_ns > GAP
+        previous = Sample(name, t, receipt, sample, values, unit, sample - sequence - 1, gap)
+        sequence = sample
+        yield previous
+    require(previous is not None)
+
+
+def replay(source, streams=None, order="measured"):
+    """Keep one pending sample per stream, preserving session-relative time."""
+    require(order in ("measured", "received"))
+    with ZipFile(source) as archive:
+        checked_members(archive)
+        metadata = read_json(archive, "metadata.json")
+        require(type(metadata["schema"]) is int and metadata["schema"] == 1)
+        platform = metadata["source"]
+        require(platform in SUPPORTED and isinstance(metadata["session_id"], str) and metadata["session_id"])
+        require(metadata["clock"] == ("elapsedRealtimeNanos" if platform == ANDROID else "systemUptime"))
+        end = read_json(archive, "end.json")
+        require(end["reason"] in CLEAN_ENDS)
+        # Early Android schema-1 archives only carry a terminal reason.
+        duration = number(end["elapsed_ns"]) if "elapsed_ns" in end else None
+        require(duration is None or duration > 0)
+        capabilities = read_json(archive, "sensor-capabilities.json")
+        active = {k for k, v in capabilities.items() if v == "active"} & SUPPORTED[platform]
+        selected = set(streams) if streams is not None else active
+        require(selected and selected <= active)
+        sources = [decode_stream(archive, metadata, name, duration) for name in sorted(selected)]
+        yield from heapq.merge(*sources, key=lambda s: timestamp(s, order))
+
+
+def timestamp(sample, order):
+    return sample.measured_ns if order == "measured" else sample.received_ns
+
+
+def paced(events, order, speed, now=time.monotonic_ns, wait=time.sleep):
+    """Use absolute targets from the common session origin, including startup delay."""
+    require(order in ("measured", "received") and (speed == 0 or 0.1 <= speed <= 1000))
+    origin = now()
+    for event in events:
+        if speed:
+            target = timestamp(event, order)
+            require(target <= 3 * 3600 * SECOND)
+            remaining = target / speed - (now() - origin)
+            if remaining > 0:
+                wait(remaining / SECOND)
+        yield event
+
+
+def compare(first, second, left_name, right_name):
+    """Compare exact measurement times only. No inferred time alignment or success threshold."""
+    rotation = left_name in ATTITUDES and right_name in ATTITUDES
+    require(rotation or left_name == right_name)
+    left = replay(first, [left_name])
+    right = replay(second, [right_name])
+    a, b = next(left), next(right)
+    same_reference_time = not rotation or a.measured_ns == b.measured_ns
+    unit = "rad" if rotation else a.unit
+    matched = missing_left = missing_right = 0
+    maximum = None
+    timing_warning = False
+    while a or b:
+        if any(s and (s.gap or s.missing or s.received_ns < s.measured_ns) for s in (a, b)):
+            timing_warning = True
+        if not b or (a and a.measured_ns < b.measured_ns):
+            missing_right += 1
+            a = next(left, None)
+        elif not a or b.measured_ns < a.measured_ns:
+            missing_left += 1
+            b = next(right, None)
+        else:
+            if rotation:
+                delta = multiply(inverse(a.values), b.values)
+                distance = 2 * math.atan2(math.hypot(*delta[:3]), abs(delta[3]))
+            else:
+                distance = math.dist(a.values, b.values)
+            matched += 1
+            maximum = max(maximum or 0.0, distance)
+            a, b = next(left, None), next(right, None)
+    return {"timing_warning": timing_warning, "same_reference_time": same_reference_time, "matched_times": matched,
+            "only_left": missing_right, "only_right": missing_left, "unit": unit,
+            "max_difference": maximum if same_reference_time else None}
+
+
+def summarize(events, write=None):
+    report = {}
+    for sample in events:
+        item = report.setdefault(sample.stream, {
+            "count": 0, "unit": sample.unit, "first_ns": sample.measured_ns,
+            "missing_sequences": 0, "gaps": 0, "early_receipts": 0,
+        })
+        item["count"] += 1
+        item["last_ns"] = sample.measured_ns
+        item["missing_sequences"] += sample.missing
+        item["gaps"] += int(sample.gap)
+        item["early_receipts"] += int(sample.received_ns < sample.measured_ns)
+        if write:
+            write(json.dumps(vars(sample), allow_nan=False))
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive")
+    parser.add_argument("--stream", action="append", help="Select one or more native stream names")
+    parser.add_argument("--order", choices=("measured", "received"), default="measured")
+    parser.add_argument("--speed", type=float, default=0, help="0 for full speed, 1 for real time")
+    parser.add_argument("--samples", action="store_true", help="Print PRIVATE normalized samples as JSON lines")
+    parser.add_argument("--compare", help="Second archive to compare at exact measurement times")
+    parser.add_argument("--against", help="Name of the second archive's stream")
+    args = parser.parse_args()
+    try:
+        if args.compare is not None:
+            require(args.stream and len(args.stream) == 1 and args.against and not args.samples
+                    and args.speed == 0 and args.order == "measured")
+            report = compare(args.archive, args.compare, args.stream[0], args.against)
+            incomplete = (report["max_difference"] is None or report["timing_warning"]
+                          or report["only_left"] or report["only_right"])
+        else:
+            require(args.against is None)
+            events = replay(args.archive, args.stream, args.order)
+            writer = None
+            if args.samples:
+                def writer(line):
+                    print(line, flush=bool(args.speed))
+            report = summarize(paced(events, args.order, args.speed), writer)
+            incomplete = any(s["missing_sequences"] or s["gaps"] or s["early_receipts"] for s in report.values())
+        print(json.dumps(report, sort_keys=True, allow_nan=False), file=sys.stderr if args.samples else sys.stdout)
+        return 1 if incomplete else 0
+    except TimelineError as error:
+        print("Cannot replay.", error, file=sys.stderr)
+        return 2
+    except (BadZipFile, OSError, ValueError, TypeError, KeyError, csv.Error, RuntimeError,
+            EOFError, OverflowError, zlib.error):
+        print("Cannot replay this input. Check stream selection, timing and format.", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
