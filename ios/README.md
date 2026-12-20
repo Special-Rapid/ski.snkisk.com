@@ -16,12 +16,20 @@ The initial development target has no previous release in this repository. The [
 
 ## Foreground capture
 
-On an explicit start, create one `MotionCapture` with a fresh `CoreMotionSource` off the main thread. Retain it through completion. Use `progress` to distinguish accepted and pending frames. The caller must call `stop()` on a manual stop and `interrupt()` on loss of foreground activity. Wait for the completion on the writer queue before starting the next session. Dispatch UI updates to the main actor.
+On an explicit start, create one `MotionCapture` off the main thread. Use a single `CoreMotionSource` for mutually exclusive sensor checks and recordings. Retain it through completion. Use `progress` to distinguish accepted and pending frames. The caller must call `stop()` on a manual stop and `interrupt()` on loss of foreground activity. Wait for completion before starting the next session. Dispatch UI updates to the main actor.
 
 - The input requires processed device motion and the arbitrary, vertical-Z frame. Choose 25, 50 or 100 Hz. A serial operation queue stamps receipt before copying the frame. At most 512 frames can await or undergo a write. A separate control queue stops sensor delivery even when disk writes are blocked. An overflow stops new admissions, drains the accepted prefix and records `overloaded`.
 - Two seconds without delivery, an explicit sensor error or a normal stop with no frames yields an error. The timer and incoming receipts check the two-hour limit. The first terminal request closes admission. The completion reports `finalized` only if all four channels and their end marker were written. Inspect the reason separately. The absence of a marker is never success.
 - Sensor [timestamps](https://developer.apple.com/documentation/coremotion/cmlogitem/timestamp) and uptime serve local interval calculations. Under the [system boot time usage declaration](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype), raw uptime values stay on the device. Export must use elapsed times relative to the session. Only synthetic fixtures can be zipped directly for tests.
 - Live attitude direction remains `unknown`. [Compare both conventions locally](../analysis/README.md#compare-iphone-attitude-conventions) with a controlled recording from a tilted initial pose about two different axes. Check the physical motion independently before enabling attitude conversion. Replaying the other three channels requires explicit stream selection.
+
+### Optional accelerometer in the recording engine
+
+The engine can request [accelerometer measurements](https://developer.apple.com/documentation/coremotion/cmacceleration) in g, including gravity. This switch defaults to off and has no control in the app yet. The same Core Motion manager requests the selected rate. The accelerometer has a separate serial delivery queue and a separate writer. It shares the session start, with independent measurement and receipt times, sequence numbers and timing statistics. There is no resampling or pairing with processed motion.
+
+- Only an opted-in session sets `record_acceleration` in its private metadata. The first valid sample creates `accelerometer.csv`. An independent `acceleration.json` records the terminal state and timing. A missing summary or a write failure leaves the auxiliary count unverified. A finished accelerometer does not imply a successful main recording.
+- Unsupported hardware, a sensor error, two seconds without a receipt, 256 outstanding writes when another sample arrives, a known capacity below 96 MiB or a write failure stop only the extra stream. All files still share the same device and free space. The main capture keeps its own lower limit.
+- Stopping closes both inputs. The callback waits for accepted writes and finalization on both queues. Check the optional status independently of the four processed streams. The seven-file export excludes the accelerometer, its summary and the opt-in flag.
 
 ### Space for recording
 

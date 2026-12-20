@@ -12,7 +12,7 @@ private final class Box<Value>: @unchecked Sendable {
     }
 }
 
-private final class SyntheticSource: MotionSource, @unchecked Sendable {
+private final class SyntheticSource: MotionSource, AccelerationSource, @unchecked Sendable {
     let available: Bool
     let started = DispatchSemaphore(value: 0)
     let stops = Box(0)
@@ -20,7 +20,33 @@ private final class SyntheticSource: MotionSource, @unchecked Sendable {
     let rate = Box(0)
     let delivery = Box<(@Sendable (MotionFrame?) -> Void)?>(nil)
 
-    init(available: Bool = true) { self.available = available }
+    let accelerationAvailable: Bool
+    let accelerationStarted = DispatchSemaphore(value: 0)
+    let accelerationStopped = DispatchSemaphore(value: 0)
+    let accelerationRate = Box(0)
+    let accelerationStops = Box(0)
+    let accelerationDelivery = Box<(@Sendable (AccelerationReading?) -> Void)?>(nil)
+
+    init(available: Bool = true, accelerationAvailable: Bool = true) {
+        self.available = available
+        self.accelerationAvailable = accelerationAvailable
+    }
+
+    func startAcceleration(hz: Int, receive: @escaping @Sendable (AccelerationReading?) -> Void) {
+        accelerationRate.access { $0 = hz }
+        accelerationDelivery.access { $0 = receive }
+        accelerationStarted.signal()
+    }
+
+    func raw(_ t: Double, x: Double = 0.25, delay: Double = 0.001) {
+        accelerationDelivery.access { $0 }?(AccelerationReading(
+            measured: 100 + t, receipt: Fixture.time(t + delay), x: x, y: -0.5, z: -1))
+    }
+
+    func stopAcceleration() {
+        accelerationStops.access { $0 += 1 }
+        accelerationStopped.signal()
+    }
 
     func start(hz: Int, receive: @escaping @Sendable (MotionFrame?) -> Void) {
         rate.access { $0 = hz }
@@ -39,8 +65,9 @@ private final class SyntheticSource: MotionSource, @unchecked Sendable {
 }
 
 private final class Fixture: Sendable {
-    let source = SyntheticSource()
+    let source: SyntheticSource
     let clock = Box(0.0)
+    let nextStopRead = Box<(@Sendable () -> Void)?>(nil)
     let results = Box<[CaptureResult]>([])
     let finished = DispatchSemaphore(value: 0)
     let target = DispatchQueue(label: "test.write-target")
@@ -50,16 +77,29 @@ private final class Fixture: Sendable {
         MotionTime(uptime: 100 + seconds, utc: Date(timeIntervalSince1970: 1_700_000_000 + seconds))
     }
 
-    init(_ parent: URL, limit: Int = 512, storage: RecordingStorage = .device) throws {
+    init(_ parent: URL, limit: Int = 512, storage: RecordingStorage = .device,
+         acceleration: Bool = false, supported: Bool = true) throws {
+        source = SyntheticSource(accelerationAvailable: supported)
         run = try MotionCapture(parent: parent, requestedHz: 25, source: source,
-                                limit: limit, target: target, storage: storage, now: { [clock] in
-            Self.time(clock.access { $0 })
+                                limit: limit, target: target, recordAcceleration: acceleration, storage: storage, now: { [clock, nextStopRead] in
+            let stamp = Self.time(clock.access { $0 })
+            if Thread.isMainThread {
+                nextStopRead.access { operation in
+                    defer { operation = nil }
+                    return operation
+                }?()
+            }
+            return stamp
         }, completion: { [results, finished] result in
             results.access { $0.append(result) }
             finished.signal()
         })
         precondition(source.started.wait(timeout: .now() + 5) == .success)
         precondition(source.rate.access { $0 } == 25)
+        if acceleration && supported {
+            precondition(source.accelerationStarted.wait(timeout: .now() + 5) == .success)
+            precondition(source.accelerationRate.access { $0 } == 25)
+        }
     }
 
     func advance(_ t: Double) { clock.access { $0 = t } }
@@ -174,6 +214,144 @@ struct CaptureTests {
         }
     }
 
+    private static func verifyAcceleration(_ parent: URL) throws {
+        let manager = FileManager.default
+        func check(_ test: Fixture, _ status: AccelerationStatus, _ frames: Int, _ extra: Int,
+                   reason: SessionEnd = .stopped) throws -> URL {
+            test.run.stop()
+            test.source.raw(7)
+            let path = try test.expect(reason, frames)
+            let result = test.results.access { $0[0] }
+            precondition(result.acceleration == status && test.run.progress.acceleration == status)
+            precondition(test.source.accelerationStops.access { $0 } == (status == .unsupported ? 0 : 1))
+            let meta = try JSONSerialization.jsonObject(
+                with: Data(contentsOf: path.appendingPathComponent("metadata.json"))) as! [String: Any]
+            precondition(meta["record_acceleration"] as? Bool == true)
+            let summary = try JSONDecoder().decode(AccelerationSummary.self,
+                from: Data(contentsOf: path.appendingPathComponent("acceleration.json")))
+            precondition(summary.schema == 1 && summary.sessionID == meta["session_id"] as? String)
+            precondition(summary.status == status && summary.timing.frames == extra && summary.requestedHz == 25)
+            return path
+        }
+
+        let normal = try Fixture(parent, acceleration: true)
+        precondition(normal.run.progress.acceleration == .waiting)
+        normal.source.raw(0.01)
+        precondition(normal.run.progress.acceleration == .receiving)
+        normal.source.raw(0.03)
+        normal.send(0.042)
+        normal.source.raw(0.05)
+        normal.send(0.082)
+        let saved = try check(normal, .finished, 2, 3)
+        normal.source.raw(0.10)
+        let rows = try String(contentsOf: saved.appendingPathComponent("accelerometer.csv"), encoding: .utf8)
+            .split(separator: "\n").dropFirst().map { $0.split(separator: ",", omittingEmptySubsequences: false) }
+        precondition(rows.count == 3 && rows.allSatisfy { $0.count == 11 })
+        precondition(rows.map { $0[2] } == ["1", "2", "3"])
+        precondition(rows.map { $0[4] } == ["10000000", "30000000", "50000000"])
+        precondition(rows.map { $0[5] } == ["11000000", "31000000", "51000000"])
+        precondition(rows[0][9] == "0.25 -0.5 -1.0")
+
+        // Reproduce a receipt between the initial stop request and the closing
+        // of the second feed. The final end must cover every accepted receipt.
+        let race = try Fixture(parent, acceleration: true)
+        race.send(0.05)
+        race.source.raw(0.04)
+        race.nextStopRead.access { task in
+            task = { [source = race.source, clock = race.clock] in
+                source.raw(0.06)
+                clock.access { $0 = 0.062 }
+            }
+        }
+        let racePath = try check(race, .finished, 1, 2)
+        let marker = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: racePath.appendingPathComponent("end.json"))) as! [String: Any]
+        precondition(marker["elapsed_ns"] as? String == "62000000")
+        let last = try String(contentsOf: racePath.appendingPathComponent("accelerometer.csv"), encoding: .utf8)
+            .split(separator: "\n").last!.split(separator: ",", omittingEmptySubsequences: false)
+        precondition(last[5] == "61000000")
+
+        let unavailable = try Fixture(parent, acceleration: true, supported: false)
+        unavailable.send(0.05)
+        _ = try check(unavailable, .unsupported, 1, 0)
+        for mode in ["invalid", "error", "gap", "silent", "interrupt", "warning", "failed"] {
+            let test = try Fixture(parent, acceleration: true)
+            if mode == "failed" {
+                let path = try manager.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
+                    .filter { $0.lastPathComponent.hasPrefix("ski-session-")
+                        && !manager.fileExists(atPath: $0.appendingPathComponent("end.json").path) }
+                precondition(path.count == 1)
+                try manager.createDirectory(at: path[0].appendingPathComponent("accelerometer.csv"),
+                                            withIntermediateDirectories: false)
+            }
+            if mode != "silent" { test.source.raw(0.02) }
+            test.send(0.03)
+            switch mode {
+            case "invalid": test.source.raw(0.04, x: .nan)
+            case "error": test.source.accelerationDelivery.access { $0 }?(nil)
+            case "gap": test.source.raw(2.1)
+            case "warning": test.source.raw(0.02)
+            case "interrupt": test.run.interrupt()
+            default: break
+            }
+            test.send(1)
+            test.send(2)
+            test.run.checkDeadline()
+            if mode == "interrupt" {
+                _ = try check(test, .finished, 1, 1, reason: .interrupted)
+            } else if mode == "warning" {
+                let path = try check(test, .finished, 3, 2)
+                let summary = try JSONDecoder().decode(AccelerationSummary.self,
+                    from: Data(contentsOf: path.appendingPathComponent("acceleration.json")))
+                precondition(summary.timing.duplicates == 1)
+            } else if mode == "failed" {
+                _ = try check(test, .writeFailed, 3, 0)
+            } else {
+                let expected: AccelerationStatus = mode == "gap" || mode == "silent" ? .silent : .sensorError
+                _ = try check(test, expected, 3, mode == "silent" ? 0 : 1)
+            }
+        }
+
+        let calls = Box(0)
+        let low = try Fixture(parent, storage: RecordingStorage { _ in
+            calls.access { $0 += 1; return $0 == 1 ? RecordingStorage.startBytes : AccelerationCapture.reserveBytes - 1 }
+        }, acceleration: true)
+        for second in 1...5 {
+            low.source.raw(Double(second) - 0.01)
+            low.send(Double(second))
+        }
+        low.run.checkDeadline()
+        precondition(low.source.accelerationStopped.wait(timeout: .now() + 5) == .success)
+        precondition(low.run.progress.accepting)
+        low.send(5.5)
+        _ = try check(low, .lowStorage, 6, 5)
+
+        let target = DispatchQueue(label: "test.auxiliary-suspended")
+        let controls = DispatchQueue(label: "test.auxiliary-controls")
+        let writer = try SessionWriter(parent: parent, uptime: 100, utc: Fixture.time(0).utc,
+                                       requestedHz: 50, attitudeDirection: .unknown, recordAcceleration: true)
+        let source = SyntheticSource()
+        let aux = AccelerationCapture(writer: writer, hz: 50, source: source, controls: controls, target: target, limit: 2)
+        target.suspend()
+        controls.sync { aux.begin() }
+        for t in 1...20 { source.raw(Double(t) / 50) }
+        precondition(source.accelerationStopped.wait(timeout: .now() + 5) == .success)
+        precondition(aux.status == .overloaded)
+        aux.end(.finished)
+        let done = DispatchSemaphore(value: 0)
+        aux.drained { status in
+            precondition(status == .overloaded)
+            done.signal()
+        }
+        try writer.finish(.interrupted, uptime: 101, utc: Fixture.time(1).utc)
+        target.resume()
+        precondition(done.wait(timeout: .now() + 5) == .success)
+        let summary = try JSONDecoder().decode(AccelerationSummary.self,
+            from: Data(contentsOf: writer.directory.appendingPathComponent("acceleration.json")))
+        precondition(summary.timing.frames == 2 && summary.status == .overloaded)
+        precondition(source.accelerationStops.access { $0 } == 1)
+    }
+
     static func main() throws {
         let parent = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         do {
@@ -186,6 +364,9 @@ struct CaptureTests {
             preconditionFailure("Invalid request started")
         } catch RecordingError.invalidRate {}
 
+        let extra = parent.appendingPathComponent("acceleration-tests", isDirectory: true)
+        try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: false)
+        try verifyAcceleration(extra)
         try verifyStorage(parent)
         let clean = try Fixture(parent)
         clean.target.suspend()
@@ -200,6 +381,10 @@ struct CaptureTests {
         precondition(clean.run.progress.pending == 2)
         clean.target.resume()
         let playable = try clean.expect(.stopped, 2)
+        precondition(clean.source.accelerationRate.access { $0 } == 0 && clean.run.progress.acceleration == nil)
+        for name in ["accelerometer.csv", "acceleration.json"] {
+            precondition(!FileManager.default.fileExists(atPath: playable.appendingPathComponent(name).path))
+        }
 
         let newer = try Fixture(parent)
         clean.send(0.3)
