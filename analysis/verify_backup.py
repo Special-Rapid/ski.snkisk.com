@@ -14,7 +14,7 @@ import zlib
 import session_quality as quality
 from check_attitude import FLAGS
 from private_args import PrivateParser
-from replay import ANDROID, IOS, RELATIVE_COLUMNS, checked_frames, checked_session
+from replay import ANDROID, IOS, RELATIVE_COLUMNS, checked_frames, checked_session, decode_stream
 from session_quality import checked_members, number, read_json, require
 from waveform import MAX_FILES, LimitError, check_directory, limit
 
@@ -173,17 +173,45 @@ def iphone(archive, progress):
     }
 
 
+def android_motion(archive, progress):
+    meta, end, duration, active, _ = checked_session(archive)
+    limit(end["samples"] <= MAX_ROWS)
+    _, pauses = quality.timeline(archive, end, set())
+    warnings = set()
+    if any(event.startswith("resume_failed_") for _, _, event in pauses.settings):
+        warnings.add("resume_failure")
+    for name in sorted(active):
+        for sample in decode_stream(archive, meta, name, duration, pauses=pauses):
+            if sample.sequence % 2048 == 0:
+                progress.motion(2048)
+            if sample.received_ns < sample.measured_ns:
+                warnings.add("negative_receipt_delay")
+            if sample.gap:
+                warnings.add("gap")
+        progress.motion(end["stream_counts"][name] % 2048)
+    require(progress.total_rows == end["samples"])
+    return {
+        "status": "counts_match", "reason": end["reason"], "motion_rows": progress.total_rows,
+        "streams": end["stream_counts"], "quality_warnings": sorted(warnings),
+        "pause_count": end["pause_count"], "rate_changes": end["rate_changes"],
+        "travel_files": 0, "motion_only": True,
+    }
+
+
 def recording(source, progress, report):
     check_directory(source, progress.deadline, max_bytes=MAX_BYTES)
     with ZipFile(source) as archive:
         names, total = check_members(archive, progress)
         report["archive"] = {"status": "crc_checked", "members": len(names), "expanded_bytes": total}
-        platform = read_json(archive, "metadata.json")["source"]
+        meta = read_json(archive, "metadata.json")
+        platform = meta["source"]
         require(platform in (ANDROID, IOS))
         report["platform"] = "android" if platform == ANDROID else "ios"
         progress.motion(0)
         if platform == IOS:
             return iphone(archive, progress)
+        if meta["schema"] == 4:
+            return android_motion(archive, progress)
         end = read_json(archive, "end.json")
     return android(source, names, end, progress)
 

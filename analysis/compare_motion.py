@@ -48,7 +48,7 @@ def collect(source, platform, name, window, deadline):
         meta, end, duration, active, frames = checked_session(archive)
         require(meta["source"] == platform and name in active)
         iphone_schema = 3 if name == "accelerometer" else 2
-        require(meta["schema"] == (1 if platform == ANDROID else iphone_schema))
+        require(meta["schema"] in ((1, 4) if platform == ANDROID else (iphone_schema,)))
         require(duration is not None and stop <= duration <= MAX_SPAN)
         limit(archive.getinfo(name + ".csv").file_size <= 512 * 1024**2)
         pauses = Pauses()

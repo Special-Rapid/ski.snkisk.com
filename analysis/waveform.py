@@ -12,6 +12,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 import zlib
 
+import android_motion
 from private_args import PrivateParser
 from replay import ANDROID, IOS, SUPPORTED, UNCALIBRATED, TimelineError, replay
 from session_quality import SECOND, checked_members, number, read_json, require, timeline
@@ -169,6 +170,8 @@ def select(source, requested, deadline):
         allowed = SUPPORTED[platform]
         active = {name for name in allowed if states.get(name) == "active"}
         defaults = ("accelerometer",) if metadata["schema"] == 3 else DEFAULTS
+        if metadata["schema"] == 4:
+            defaults = android_motion.CHANNELS
         names = requested if requested is not None else [n for n in defaults if n in active]
         require(names and set(names) <= active and len(names) == len(set(names)))
         end = read_json(archive, "end.json")

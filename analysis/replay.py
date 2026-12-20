@@ -10,6 +10,7 @@ from uuid import UUID
 from zipfile import BadZipFile, ZipFile
 import zlib
 
+import android_motion
 from private_args import PrivateParser
 from session_quality import (CLEAN_ENDS, COLUMNS, GAP, SECOND, checked_members,
                              Pauses, number, read_csv, read_json, require, timeline)
@@ -101,8 +102,14 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
     require(start >= 0)
     previous, sequence, origin, last_rotation = None, 0, None, None
     relative = metadata["clock"] == ELAPSED
+    projected = metadata["schema"] == 4
     columns = RELATIVE_COLUMNS if relative else COLUMNS
-    for row in read_csv(archive, name + ".csv", columns):
+    if projected:
+        android_motion.check_deflate(archive, archive.getinfo(name + ".csv"))
+        columns = android_motion.COLUMNS
+        frames = read_json(archive, "end.json")["stream_counts"][name]
+        failed = {i for i, _, event in pauses.settings if event == "resume_failed_" + name}
+    for row in read_csv(archive, name + ".csv", columns, exact=projected):
         require(row["session_id"] == metadata["session_id"] and row["stream_id"] == name)
         sample = number(row["sequence"])
         t = number(row["session_elapsed_ns"])
@@ -110,7 +117,10 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
         require(t >= 0 and receipt >= 0)
         if duration is not None:
             require(max(t, receipt) <= duration)
-        if relative:
+        if projected:
+            require(sample == sequence + 1 and sample <= frames)
+            android_motion.check_row(row, sample, t, receipt)
+        elif relative:
             require(sample == sequence + 1 and set(row) == RELATIVE_COLUMNS)
         else:
             require(number(row["native_timestamp_ns"]) == start + t)
@@ -170,6 +180,8 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
         segment = pauses.segment(t, receipt)
         if segment is None:
             raise TimelineError("A measurement or its delivery conflicts with a pause.")
+        if projected:
+            require(segment not in failed)
         interval = (pauses.span(None, 0, t, segment) if previous is None else
                     pauses.span(previous.measured_ns, previous.segment, t, segment))
         gap = interval is not None and interval > GAP
@@ -215,10 +227,12 @@ def checked_session(archive, *, allow_interrupted_ios=False):
     members = checked_members(archive)
     metadata = read_json(archive, "metadata.json")
     schema = metadata["schema"]
-    require(type(schema) is int and schema in (1, 2, 3))
+    require(type(schema) is int and schema in (1, 2, 3, 4))
     platform = metadata["source"]
     require(platform in SUPPORTED and isinstance(metadata["session_id"], str) and metadata["session_id"])
-    if schema in (2, 3):
+    if schema == 4:
+        require(platform == ANDROID and metadata["clock"] == ELAPSED)
+    elif schema in (2, 3):
         require(platform == IOS and metadata["clock"] == ELAPSED and metadata["start_ns"] == "0")
     else:
         require(metadata["clock"] == ("elapsedRealtimeNanos" if platform == ANDROID else "systemUptime"))
@@ -232,7 +246,9 @@ def checked_session(archive, *, allow_interrupted_ios=False):
     capabilities = read_json(archive, "sensor-capabilities.json")
     active = {k for k, v in capabilities.items() if v == "active"} & SUPPORTED[platform]
     frames = None
-    if schema in (2, 3):
+    if schema == 4:
+        android_motion.validate(archive, metadata, end, capabilities, active, duration)
+    elif schema in (2, 3):
         frames = end["frames"]
         require(duration is not None and type(frames) is int and frames > 0)
         if schema == 2:
