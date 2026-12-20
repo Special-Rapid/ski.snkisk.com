@@ -1,0 +1,295 @@
+"""Compare independently marked turn transitions with a versioned detector locally."""
+import argparse
+from bisect import bisect_left, bisect_right
+import csv
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import sys
+
+
+MS = 1_000_000
+MINUTE = 60_000 * MS
+MAX_NS = 180 * MINUTE
+MAX_ROWS = 50_000
+MAX_CANDIDATES = 250_000
+DIRECTIONS = ("left", "right", "unknown")
+NEGATIVES = ("stationary", "walking", "lift", "handling")
+EXCLUDED = ("unknown", "pause", "safety")
+KINDS = ("turns",) + NEGATIVES + EXCLUDED
+
+
+@dataclass(frozen=True)
+class Event:
+    time: int
+    direction: str
+
+
+@dataclass(frozen=True)
+class Window:
+    start: int
+    end: int
+    kind: str
+
+
+def rows(path, columns):
+    """One short physical line per row. Never print input lines or paths."""
+    with path.open("rb") as source:
+        for index in range(MAX_ROWS + 2):
+            line = source.readline(513)
+            if not line:
+                if not index:
+                    raise ValueError
+                return
+            if len(line) > 512 or index > MAX_ROWS:
+                raise ValueError
+            fields = next(csv.reader([line.decode("utf-8")], strict=True))
+            if len(fields) != len(columns):
+                raise ValueError
+            if not index:
+                if tuple(fields) != columns:
+                    raise ValueError
+            else:
+                yield fields
+
+
+def timestamp(value):
+    if not re.fullmatch(r"[0-9]{1,14}", value) or int(value) > MAX_NS:
+        raise ValueError
+    return int(value)
+
+
+def events(path, end):
+    entries = []
+    for value, direction in rows(path, ("time_ns", "direction")):
+        time = timestamp(value)
+        if direction not in DIRECTIONS or time >= end or (entries and time <= entries[-1].time):
+            raise ValueError
+        entries.append(Event(time, direction))
+    return entries
+
+
+def timeline(path):
+    periods = []
+    previous = 0
+    for start, end, kind in rows(path, ("start_ns", "end_ns", "kind")):
+        start, end = timestamp(start), timestamp(end)
+        if start != previous or end <= start or kind not in KINDS:
+            raise ValueError
+        periods.append(Window(start, end, kind))
+        previous = end
+    if not periods:
+        raise ValueError
+    return periods
+
+
+def abstentions(path, end, predicted_times):
+    periods = []
+    previous = 0
+    if path is not None:
+        for first, last in rows(path, ("start_ns", "end_ns")):
+            first, last = timestamp(first), timestamp(last)
+            if first < previous or not first < last <= end:
+                raise ValueError
+            index = bisect_left(predicted_times, first)
+            if index < len(predicted_times) and predicted_times[index] < last:
+                raise ValueError
+            periods.append(Window(first, last, "abstained"))
+            previous = last
+    return periods
+
+
+def match(reference, predicted, tolerance, budget=MAX_CANDIDATES):
+    """Return ordered index pairs and candidate count. Both time lists increase strictly.
+
+    Dynamic programming over eligible edges only. A Fenwick tree stores the best
+    chain ending before each prediction index. Descending updates for each mark
+    prevent a chain from using the same reference twice.
+    """
+    empty = (0, 0, 0, 0, -1)
+    tree = [empty] * (len(predicted) + 1)
+    links = []
+
+    def best_before(count):
+        best = empty
+        while count:
+            best = max(tree[count], best)
+            count -= count & -count
+        return best
+
+    for i, time in enumerate(reference):
+        low = bisect_left(predicted, time - tolerance)
+        high = bisect_right(predicted, time + tolerance)
+        if high - low > budget - len(links):
+            raise ValueError
+        for j in range(high - 1, low - 1, -1):
+            count, cost, _, _, parent = best_before(j)
+            # Maximize count, minimize total error, then prefer earlier endpoints.
+            score = (count + 1, cost - abs(time - predicted[j]), -j, -i, len(links))
+            links.append((i, j, parent))
+            position = j + 1
+            while position < len(tree):
+                tree[position] = max(tree[position], score)
+                position += position & -position
+
+    trace = best_before(len(predicted))[-1]
+    pairs = []
+    while trace != -1:
+        i, j, trace = links[trace]
+        pairs.append((i, j))
+    return pairs[::-1], len(links)
+
+
+def fraction(numerator, denominator):
+    return numerator / denominator if denominator else None
+
+
+def errors(values):
+    absolute = [abs(value) for value in values]
+    return {
+        "count": len(values),
+        "mean_signed_ns": fraction(sum(values), len(values)),
+        "mean_absolute_ns": fraction(sum(absolute), len(values)),
+        "max_absolute_ns": max(absolute, default=None),
+    }
+
+
+def detection(tp, fp, fn):
+    return {
+        "tp": tp, "fp": fp, "fn": fn,
+        "precision": fraction(tp, tp + fp),
+        "recall": fraction(tp, tp + fn),
+        "f1": fraction(2 * tp, 2 * tp + fp + fn),
+    }
+
+
+def directions(matrix):
+    known = DIRECTIONS[:2]
+    correct = sum(matrix[d][d] for d in known)
+    compared = sum(matrix[r][p] for r in known for p in known)
+    withheld = sum(matrix[d]["unknown"] for d in known)
+    return {
+        "matched_by_reference_then_prediction": matrix,
+        "known_pairs": compared,
+        "accuracy_known_pairs": fraction(correct, compared),
+        "unknown_prediction_on_known": withheld,
+        "accuracy_including_withheld": fraction(correct, compared + withheld),
+        "unknown_reference": sum(matrix["unknown"].values()),
+    }
+
+
+def evaluate(periods, reference, predicted, tolerance, withheld=()):
+    """Score only within the independent review windows. No filtering by detector status."""
+    reference_times = [e.time for e in reference]
+    predicted_times = [e.time for e in predicted]
+    groups = {k: {"duration_ns": 0, "predictions": 0, "windows": 0} for k in KINDS}
+    matrix = {r: {p: 0 for p in DIRECTIONS} for r in DIRECTIONS}
+    phase, intervals = [], []
+    budget = MAX_CANDIDATES
+    abstained_ns = abstained_marks = evaluated_ns = 0
+    first_period = 0
+    r0 = p0 = 0
+    for window in periods:
+        group = groups[window.kind]
+        duration = window.end - window.start
+        group["duration_ns"] += duration
+        group["windows"] += 1
+        # Strict half-open ranges. A match never crosses a review boundary.
+        r1 = bisect_left(reference_times, window.end, r0)
+        p1 = bisect_left(predicted_times, window.end, p0)
+        group["predictions"] += p1 - p0
+        if window.kind != "turns" and r1 > r0:
+            raise ValueError
+        if window.kind not in EXCLUDED:
+            evaluated_ns += duration
+            while first_period < len(withheld) and withheld[first_period].end <= window.start:
+                first_period += 1
+            k = first_period
+            while k < len(withheld) and withheld[k].start < window.end:
+                start = max(window.start, withheld[k].start)
+                end = min(window.end, withheld[k].end)
+                abstained_ns += end - start
+                abstained_marks += bisect_left(reference_times, end) - bisect_left(reference_times, start)
+                k += 1
+        if window.kind == "turns":
+            pairs, used = match(reference_times[r0:r1], predicted_times[p0:p1], tolerance, budget)
+            budget -= used
+            previous = None
+            for i, j in pairs:
+                expected, found = reference[r0 + i], predicted[p0 + j]
+                matrix[expected.direction][found.direction] += 1
+                delta = found.time - expected.time
+                if previous == (i - 1, j - 1):
+                    intervals.append(delta - phase[-1])
+                phase.append(delta)
+                previous = (i, j)
+        r0, p0 = r1, p1
+
+    hits = len(phase)
+    missed = len(reference) - hits
+    extra = groups["turns"]["predictions"] - hits
+    negative_count = 0
+    for kind in NEGATIVES:
+        group = groups[kind]
+        negative_count += group["predictions"]
+        group["false_positives_per_minute"] = fraction(group["predictions"] * MINUTE, group["duration_ns"])
+    return {
+        "duration_ns": periods[-1].end,
+        "reviewed_ns": evaluated_ns,
+        "reference_events": len(reference),
+        "predicted_events": len(predicted),
+        "by_activity": groups,
+        "detection": detection(hits, extra + negative_count, missed),
+        "turn_windows_only": detection(hits, extra, missed),
+        "direction": directions(matrix),
+        "transition_error": errors(phase),
+        "interval_error": errors(intervals),
+        "detector_abstention": {
+            "reviewed_ns": abstained_ns,
+            "fraction_of_reviewed": fraction(abstained_ns, evaluated_ns),
+            "reference_events_inside": abstained_marks,
+        },
+    }
+
+
+def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable=None):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", algorithm):
+        raise ValueError
+    if type(tolerance_ms) is not int or not 0 <= tolerance_ms <= 5000:
+        raise ValueError
+    periods = timeline(windows)
+    end = periods[-1].end
+    reference = events(expected, end)
+    predicted = events(predictions, end)
+    withheld = abstentions(unavailable, end, [e.time for e in predicted])
+    result = evaluate(periods, reference, predicted, tolerance_ms * MS, withheld)
+    if unavailable is None:
+        result["detector_abstention"] = None
+    unknown = result["by_activity"]["unknown"]["duration_ns"]
+    result["unreviewed_fraction"] = fraction(unknown, unknown + result["reviewed_ns"])
+    result.update({"evaluation_version": 1, "algorithm": algorithm, "tolerance_ms": tolerance_ms})
+    return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("windows", type=Path, help="independently reviewed, contiguous half-open windows")
+    parser.add_argument("reference", type=Path, help="manual transition times and directions")
+    parser.add_argument("predictions", type=Path, help="transitions from one detector")
+    parser.add_argument("--algorithm", required=True, help="public-safe algorithm and version label")
+    parser.add_argument("--tolerance-ms", required=True, type=int, help="inclusive, from 0 through 5000")
+    parser.add_argument("--abstentions", type=Path, help="optional periods without a detector decision")
+    args = parser.parse_args(argv)
+    try:
+        report = compare(args.windows, args.reference, args.predictions, args.algorithm,
+                         args.tolerance_ms, args.abstentions)
+    except (ValueError, OSError, csv.Error):
+        print("Cannot score these files. Check the CSV format, labels, time ranges and limits.", file=sys.stderr)
+        return 2
+    print(json.dumps(report, allow_nan=False, sort_keys=True, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
