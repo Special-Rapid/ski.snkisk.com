@@ -79,9 +79,9 @@ private final class ChannelRows {
               !fields[8].isEmpty,
               fields[8].split(separator: "|", omittingEmptySubsequences: false).allSatisfy(Self.flags.contains)
         else { throw ArchiveFailure.inconsistentData }
-        // Relative accelerometer shares retain flags from the complete input,
+        // Single-channel shares retain flags from the complete input,
         // including samples that precede the export window.
-        if channel == "accelerometer" {
+        if SessionArchive.Sensor(rawValue: channel) != nil {
             guard (-start...Int64.max - start).contains(received) else {
                 throw ArchiveFailure.inconsistentData
             }

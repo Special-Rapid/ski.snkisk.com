@@ -103,10 +103,11 @@ if __name__ == "__main__":
                                     stdout=subprocess.PIPE, timeout=60)
             paths = [Path(folder) / line for line in result.stdout.splitlines()]
             if harness == "CaptureTests.swift":
-                session, acceleration = paths
+                session, acceleration, sensors = paths
                 if exporter:
-                    from check_export import verify_acceleration_export
+                    from check_export import verify_acceleration_export, verify_sensor_exports
                     verify_acceleration_export(exporter, acceleration)
+                    verify_sensor_exports(exporter, sensors)
             else:
                 session, = paths
             check(session)

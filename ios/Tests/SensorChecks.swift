@@ -40,7 +40,7 @@ extension CaptureTests {
         }
     }
 
-    static func verifySensors(_ parent: URL) throws {
+    static func verifySensors(_ parent: URL) throws -> URL {
         let all = Set(RawSensor.allCases)
         let normal = try Fixture(parent, sensors: all)
         normal.send(0.01)
@@ -148,5 +148,6 @@ extension CaptureTests {
         low.send(5.5)
         low.run.stop()
         try check(low, low.expect(.stopped, 6), Dictionary(uniqueKeysWithValues: all.map { ($0, (.lowStorage, 5)) }))
+        return path
     }
 }
