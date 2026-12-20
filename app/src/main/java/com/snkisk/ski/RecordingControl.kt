@@ -16,7 +16,9 @@ data class Progress(
     val streams: Map<Int, String> = emptyMap(),
     val receiving: Boolean = false,
     val totalSamples: Long = 0,
-    val clockWarning: Boolean = false
+    val clockWarning: Boolean = false,
+    val travel: String? = null,
+    val usingGps: Boolean = false
 )
 
 data class RecordingState(
@@ -25,7 +27,8 @@ data class RecordingState(
     val phase: Phase = Phase.IDLE,
     val progress: Progress = Progress(),
     val reason: String = "",
-    val profile: CaptureProfile = CaptureProfile()
+    val profile: CaptureProfile = CaptureProfile(),
+    val travelRequested: Boolean = false
 ) {
     val active get() = phase == Phase.STARTING || phase == Phase.RECORDING || phase == Phase.STOPPING
 }
@@ -46,10 +49,11 @@ class RecordingControl {
 
     fun remove(callback: Consumer<RecordingState>) { observers.remove(callback) }
 
-    fun begin(screenOff: Boolean, profile: CaptureProfile = CaptureProfile()): String? {
+    fun begin(screenOff: Boolean, profile: CaptureProfile = CaptureProfile(),
+              travelRequested: Boolean = false): String? {
         if (state.active) return null
         val id = UUID.randomUUID().toString()
-        state = RecordingState(id, screenOff, Phase.STARTING, profile = profile)
+        state = RecordingState(id, screenOff, Phase.STARTING, profile = profile, travelRequested = travelRequested)
         return id
     }
 

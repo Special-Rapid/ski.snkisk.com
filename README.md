@@ -2,7 +2,7 @@
 
 # Ski Motion
 
-Ski Motion aims to turn real ski turns into rhythm practice on Android and iOS. The **indoor motion loggers** record on the device without network or location access. Both apps let you export one ZIP per session.
+Ski Motion aims to turn real ski turns into rhythm practice on Android and iOS. The **indoor motion loggers** work offline and store data on the device. Both apps let you export one ZIP per session. GPS is optional on Android and stays off by default.
 
 ## Android
 
@@ -18,6 +18,8 @@ On Android 8 or later, open Ski Motion while stationary. Use 記録条件を変�
 - With 画面を消しても記録 enabled, allow notifications. End recording from the notification or app. Dismissing the notification on Android 14 or later also ends recording. The exercise service uses a partial wake lock, which increases battery use.
 - With notifications off, start in screen-only mode. Leaving the screen interrupts the session.
 - Both modes end automatically after two hours. Choose 記録を終了 to stop earlier, then ZIPを保存 in history. Keep exported files private. Uninstalling removes internal history.
+
+To add speed and direction of travel to one recording, enable 速度と移動方向も記録, review the explanation and allow precise location. Motion recording works without it. GPS uses more battery and can continue while the screen is off. The app does not save latitude or longitude. For each export, choose 標準で保存 to omit the GPS files or GPSも追加 to include them. A saved copy may reveal movement patterns. Your document provider may sync it.
 
 In history, tap 区間を編集 on a completed session to label spans such as walking or standing still. Enter seconds from the start, leaving the end empty to include the exact recording end. The ZIP includes the edit history, including deleted labels.
 

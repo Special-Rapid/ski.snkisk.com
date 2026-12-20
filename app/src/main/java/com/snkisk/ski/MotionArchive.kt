@@ -17,9 +17,28 @@ internal object MotionArchive {
         "gravity.csv", "linear-acceleration.csv", "magnetometer.csv", "pressure.csv"
     )
 
+    private val travelFiles = setOf("travel.csv", "travel-events.csv")
+
+    fun hasTravel(directory: Path): Boolean {
+        val source = directory.resolve(TravelLog.SUBDIRECTORY)
+        return Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS) && travelFiles.any {
+            Files.isRegularFile(source.resolve(it), LinkOption.NOFOLLOW_LINKS)
+        }
+    }
+
+    private fun copy(zip: ZipOutputStream, file: Path) {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Recording member unavailable")
+        }
+        zip.putNextEntry(ZipEntry(file.fileName.toString()))
+        Files.copy(file, zip)
+        zip.closeEntry()
+    }
+
     @JvmStatic
+    @JvmOverloads
     @Throws(IOException::class)
-    fun write(directory: Path, destination: OutputStream) {
+    fun write(directory: Path, destination: OutputStream, includeTravel: Boolean = false) {
         ZipOutputStream(destination).use { zip ->
             if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
                 throw IOException("Recording directory unavailable")
@@ -29,13 +48,16 @@ internal object MotionArchive {
                 for (file in files) {
                     val name = file.fileName.toString()
                     if (name !in standardFiles) continue
-                    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-                        throw IOException("Recording member unavailable")
-                    }
-                    zip.putNextEntry(ZipEntry(name))
-                    Files.copy(file, zip)
-                    zip.closeEntry()
+                    copy(zip, file)
                     if (name == "end.json") ended = true
+                }
+            }
+            if (includeTravel) {
+                val travel = directory.resolve(TravelLog.SUBDIRECTORY)
+                if (!hasTravel(directory)) throw IOException("No optional data")
+                for (name in travelFiles) {
+                    val file = travel.resolve(name)
+                    if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) copy(zip, file)
                 }
             }
             if (!ended) {

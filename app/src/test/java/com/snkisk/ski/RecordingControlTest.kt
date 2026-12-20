@@ -7,6 +7,21 @@ import org.junit.Test
 class RecordingControlTest {
     private val control = RecordingControl()
 
+    @Test fun travelSelectionAndProgressAreBoundToOneRun() {
+        val first = checkNotNull(control.begin(true, travelRequested = true))
+        assertTrue(control.state.travelRequested)
+        control.update(first, Progress(travel = "active", usingGps = true))
+        assertTrue(control.state.progress.usingGps)
+        control.stop(first, "stopped")
+        control.finish(first, "stopped")
+        val second = checkNotNull(control.begin(true))
+        control.update(first, Progress(travel = "late", usingGps = true))
+        assertEquals(second, control.state.id)
+        assertFalse(control.state.travelRequested)
+        assertFalse(control.state.progress.usingGps)
+        assertNull(control.state.progress.travel)
+    }
+
     @Test fun deadlineIncludesSleepEvenWhenHandlerHasNotFired() {
         val start = 9_900_000_000_000_001L
         val window = RecordingWindow(start)

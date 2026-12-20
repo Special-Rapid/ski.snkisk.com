@@ -20,7 +20,8 @@ data class SavedSession(
     val reason: String,
     val durationNs: Long,
     val samples: Long,
-    val sessionId: String?
+    val sessionId: String?,
+    val hasTravel: Boolean = false
 ) {
     val editable: Boolean get() = sessionId != null && samples > 0 && durationNs > 0 &&
         (reason == "stopped" || reason == "time_limit")
@@ -38,7 +39,8 @@ data class SavedSession(
             val end = runCatching { JSONObject(File(dir, "end.json").readText()) }.getOrNull()
             val duration = end?.optString("elapsed_ns")?.toLongOrNull() ?: 0L
             val samples = end?.optString("samples")?.toLongOrNull() ?: 0L
-            return SavedSession(dir, start, end?.optString("reason") ?: "", duration, samples, id)
+            return SavedSession(dir, start, end?.optString("reason") ?: "", duration, samples, id,
+                MotionArchive.hasTravel(dir.toPath()))
         }
     }
 }

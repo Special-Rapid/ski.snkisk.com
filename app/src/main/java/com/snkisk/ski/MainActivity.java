@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
     private LinearLayout page, history;
     private Button action, settings;
     private Switch screenOff;
+    private TravelOption travel;
     private TextView title, message, hint, historyTitle, sensorTitle;
     private Button profileButton;
     private DeviceMonitor monitor;
@@ -36,6 +37,8 @@ public final class MainActivity extends Activity {
     private boolean notificationDenied;
     private int historyEpoch;
     private String selected;
+    private boolean includeTravel;
+    private android.app.AlertDialog exportChoice;
     private static final int INK = 0xff102e43, TEAL = 0xff00665f, RED = 0xffa52c19;
 
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
@@ -68,6 +71,7 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         if (saved != null) {
             selected = saved.getString("selected");
+            includeTravel = selected != null && saved.getBoolean("includeTravel");
             CaptureProfile restored = CaptureProfile.decode(saved.getString("profile"));
             if (restored != null) profile = restored;
             waitingForGrant = CaptureProfile.decode(saved.getString("pendingProfile"));
@@ -106,13 +110,15 @@ public final class MainActivity extends Activity {
         page.addView(screenOff);
         hint = label("", 14, INK);
         screenOff.setOnCheckedChangeListener((button, enabled) -> showMode());
+        travel = new TravelOption(this);
+        page.addView(travel.getView());
         action = button(page, "記録を開始", v -> {
             RecordingState state = control.getState();
             if (state.getActive()) control.stop(state.getId(), "stopped");
             else requestStart();
         });
         action.setMinHeight(dp(60));
-        message = label("位置情報は取得しません", 14, TEAL);
+        message = label("この端末内に保存します", 14, TEAL);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         settings = button(page, "通知設定を開く", v -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -153,6 +159,7 @@ public final class MainActivity extends Activity {
     @Override protected void onStop() {
         monitor.stop();
         control.remove(observer);
+        if (waitingForGrant == null && startAfterGrant == null) travel.leave();
         RecordingState state = control.getState();
         if (state.getActive() && !state.getScreenOff() && !isChangingConfigurations())
             control.stop(state.getId(), "interrupted");
@@ -167,7 +174,7 @@ public final class MainActivity extends Activity {
             CaptureProfile requested = startAfterGrant;
             startAfterGrant = null;
             if (screenOff.isChecked() && RecordingService.notificationsEnabled(this))
-                RecordingService.start(this, true, requested);
+                RecordingService.start(this, true, requested, travel.consume());
         } else if (restoredDraft != null) {
             CaptureProfile draft = restoredDraft;
             restoredDraft = null;
@@ -186,6 +193,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         editor.dismiss();
+        travel.dismiss();
+        if (exportChoice != null) exportChoice.dismiss();
         super.onDestroy();
     }
 
@@ -205,11 +214,15 @@ public final class MainActivity extends Activity {
             } else showDenied();
             return;
         }
-        RecordingService.start(this, screenOff.isChecked(), profile);
+        RecordingService.start(this, screenOff.isChecked(), profile, travel.consume());
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if (request == TravelOption.REQUEST) {
+            travel.permissionResult();
+            return;
+        }
         if (request != 2) return;
         CaptureProfile pending = waitingForGrant;
         waitingForGrant = null;
@@ -222,6 +235,7 @@ public final class MainActivity extends Activity {
 
     private void showDenied() {
         notificationDenied = true;
+        travel.leave();
         screenOff.setChecked(false);
         showMode();
         message.setTextColor(RED);
@@ -229,6 +243,7 @@ public final class MainActivity extends Activity {
     }
 
     private void render(RecordingState state) {
+        travel.render(state);
         Progress progress = state.getProgress();
         boolean active = state.getActive();
         boolean recording = state.getPhase() == Phase.RECORDING;
@@ -259,7 +274,7 @@ public final class MainActivity extends Activity {
         switch (state.getPhase()) {
             case IDLE:
                 title.setText("計測の準備");
-                message.setText("位置情報は取得しません");
+                message.setText("この端末内に保存します");
                 break;
             case STARTING:
                 title.setText("準備中");
@@ -372,10 +387,20 @@ public final class MainActivity extends Activity {
             }
         }
         Button export = button(actions, getString(R.string.export_action), v -> {
-            selected = name;
-            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
-                    .putExtra(Intent.EXTRA_TITLE, selected + ".zip"), 1);
+            if (selected != null || control.getState().getActive()) return;
+            if (!session.getHasTravel()) {
+                chooseDestination(name, false);
+                return;
+            }
+            exportChoice = new android.app.AlertDialog.Builder(this)
+                    .setTitle("ZIPに含めるデータ")
+                    .setMessage("標準のZIPにはモーションや記録時刻、区間の履歴が入ります。"
+                            + "GPSを追加すると速度・移動方向・精度・経過時間と測位状態も含みます。"
+                            + "緯度と経度は含みません。信頼できる場所に保存してください。")
+                    .setNegativeButton("キャンセル", null)
+                    .setNeutralButton("GPSも追加", (dialog, which) -> chooseDestination(name, true))
+                    .setPositiveButton("標準で保存", (dialog, which) -> chooseDestination(name, false))
+                    .show();
         });
         export.setContentDescription(stamp + "　" + getString(R.string.export_action));
         if (!stack && session.getEditable()) {
@@ -385,8 +410,24 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void chooseDestination(String name, boolean withTravel) {
+        if (selected != null || control.getState().getActive()) return;
+        selected = name;
+        includeTravel = withTravel;
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+                    .putExtra(Intent.EXTRA_TITLE, name + (withTravel ? "-gps.zip" : ".zip")), 1);
+        } catch (RuntimeException unavailable) {
+            selected = null;
+            includeTravel = false;
+            reportExport(control.getState(), getString(R.string.export_failed), RED);
+        }
+    }
+
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putString("selected", selected);
+        if (selected != null) out.putBoolean("includeTravel", includeTravel);
         out.putString("profile", profile.encode());
         if (waitingForGrant != null) out.putString("pendingProfile", waitingForGrant.encode());
         CaptureProfile draft = editor.draft();
@@ -400,7 +441,9 @@ public final class MainActivity extends Activity {
         super.onActivityResult(code, result, data);
         if (code != 1) return;
         String source = selected;
+        boolean withTravel = includeTravel;
         selected = null;
+        includeTravel = false;
         if (result != RESULT_OK || source == null || data == null || data.getData() == null) return;
         Uri target = data.getData();
         Path dir = getFilesDir().toPath().resolve(source);
@@ -417,7 +460,7 @@ public final class MainActivity extends Activity {
                 }
                 try (OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
                     if (out == null) throw new IOException();
-                    Session.export(dir, out);
+                    MotionArchive.write(dir, out, withTravel);
                 }
                 reportExport(atExport, getString(R.string.export_saved), TEAL);
             } catch (IOException | RuntimeException e) {
