@@ -13,7 +13,11 @@ Use JDK 17, Android SDK 35 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK 
 ./gradlew installDebug
 ```
 
-On Android 8 or later, open Ski Motion while stationary. Tap 記録を開始, check sample counts, tap 記録を終了 and choose ZIPを保存 in history. Leaving the foreground interrupts recording. Keep exported files private. Uninstalling removes internal history.
+On Android 8 or later, open Ski Motion while stationary. Choose a recording mode, tap 記録を開始 and check the sample counts.
+
+- With 画面を消しても記録 enabled, allow notifications. End recording from the notification or app. Dismissing the notification on Android 14 or later also ends recording. The exercise service uses a partial wake lock, which increases battery use.
+- With notifications off, start in screen-only mode. Leaving the screen interrupts the session.
+- Both modes end automatically after two hours. Choose 記録を終了 to stop earlier, then ZIPを保存 in history. Keep exported files private. Uninstalling removes internal history.
 
 [Android implementation and format](app/README.md) · [Project](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
 

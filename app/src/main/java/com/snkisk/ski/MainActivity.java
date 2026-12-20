@@ -3,7 +3,10 @@ package com.snkisk.ski;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.Manifest;
 import android.content.pm.PackageManager;
+import android.provider.Settings;
+import java.util.function.Consumer;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.hardware.*;
@@ -12,24 +15,23 @@ import android.view.*;
 import android.widget.*;
 import java.io.*;
 import java.nio.file.*;
-import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
-public final class MainActivity extends Activity implements SensorEventListener {
+public final class MainActivity extends Activity {
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
-    private final Map<Integer,String> names = new LinkedHashMap<>();
     private final Map<Integer,TextView> rows = new LinkedHashMap<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final HandlerThread worker = new HandlerThread("motion");
-    private Handler recorder;
-    private SensorManager sensors;
-    private Session session; // Recorder thread only.
+    private final RecordingControl control = RecordingService.control;
+    private final Consumer<RecordingState> observer = this::render;
     private LinearLayout page, history;
-    private Button action;
-    private TextView title, message;
-    private boolean active;
+    private Button action, settings;
+    private Switch screenOff;
+    private TextView title, message, hint, historyTitle;
+    private boolean startAfterGrant;
+    private boolean notificationDenied;
+    private int historyEpoch;
     private String selected;
     private static final int INK = 0xff102e43, TEAL = 0xff00665f, RED = 0xffa52c19;
 
@@ -63,9 +65,6 @@ public final class MainActivity extends Activity implements SensorEventListener 
         super.onCreate(saved);
         if (saved != null) selected = saved.getString("selected");
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-        worker.start();
-        recorder = new Handler(worker.getLooper());
-        sensors = getSystemService(SensorManager.class);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xfff1f7fa);
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -81,169 +80,226 @@ public final class MainActivity extends Activity implements SensorEventListener 
         label("SKI MOTION    /    室内テスト", 15, TEAL).setLetterSpacing(.08f);
         title = label("計測の準備", 32, INK);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        label("安全な場所で停止して操作してください。画面を閉じると記録は中断します。", 16, INK);
+        label("安全な場所で停止してから操作してください。", 15, INK);
+        screenOff = new Switch(this);
+        screenOff.setText("画面を消しても記録");
+        screenOff.setTextSize(17);
+        screenOff.setTextColor(INK);
+        screenOff.setMinHeight(dp(48));
+        screenOff.setChecked(saved == null || saved.getBoolean("screenOff", true));
+        notificationDenied = saved != null && saved.getBoolean("denied");
+        page.addView(screenOff);
+        hint = label("", 14, INK);
+        screenOff.setOnCheckedChangeListener((button, enabled) -> showMode());
         action = button(page, "記録を開始", v -> {
-            if (active) stop("stopped");
-            else {
-                active = true;
-                history.removeAllViews();
-                action.setText("記録を終了");
-                action.setBackgroundColor(RED);
-                title.setText("受信待ち");
-                message.setText("受信状況を確認中");
-                recorder.post(this::begin);
-            }
+            RecordingState state = control.getState();
+            if (state.getActive()) control.stop(state.getId(), "stopped");
+            else requestStart();
         });
-        action.setMinHeight(dp(62));
+        action.setMinHeight(dp(60));
         message = label("位置情報は取得しません", 14, TEAL);
+        message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        settings = button(page, "通知設定を開く", v -> startActivity(
+                new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
         label("モーションセンサー", 20, INK);
-        add(Sensor.TYPE_ACCELEROMETER, "accelerometer", "加速度");
-        add(Sensor.TYPE_GYROSCOPE, "gyroscope", "角速度");
-        add(Sensor.TYPE_ROTATION_VECTOR, "rotation-vector", "回転ベクトル");
-        add(Sensor.TYPE_GAME_ROTATION_VECTOR, "game-rotation-vector", "相対回転");
-        add(Sensor.TYPE_GRAVITY, "gravity", "重力");
-        add(Sensor.TYPE_LINEAR_ACCELERATION, "linear-acceleration", "線形加速度");
-        add(Sensor.TYPE_MAGNETIC_FIELD, "magnetometer", "磁場");
-        add(Sensor.TYPE_PRESSURE, "pressure", "気圧");
-        label("記録履歴", 20, INK);
+        SensorManager sensors = getSystemService(SensorManager.class);
+        for (MotionSensors motion : MotionSensors.values()) {
+            LinearLayout row = new LinearLayout(this);
+            row.setPadding(0, dp(5), 0, dp(5));
+            page.addView(row);
+            TextView name = new TextView(this);
+            name.setText(motion.getLabel());
+            name.setTextSize(16);
+            name.setTextColor(INK);
+            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView value = new TextView(this);
+            value.setTextColor(INK);
+            value.setTextSize(16);
+            value.setTag(sensors.getDefaultSensor(motion.getType()) == null ? "非搭載" : "利用可");
+            row.addView(value);
+            rows.put(motion.getType(), value);
+        }
+        historyTitle = label("記録履歴", 20, INK);
         history = new LinearLayout(this);
         history.setOrientation(LinearLayout.VERTICAL);
         page.addView(history);
-        refresh();
     }
 
-    private void add(int type, String name, String display) {
-        names.put(type, name);
-        TextView row = label("", 16, INK);
-        row.setTag(display);
-        rows.put(type, row);
-        row.setText(display + "　　" + (sensors.getDefaultSensor(type) == null ? "非搭載" : "利用可"));
+    @Override protected void onStart() {
+        super.onStart();
+        control.observe(observer);
     }
 
-    private void begin() {
-        try {
-            session = new Session(getFilesDir().toPath(), SystemClock.elapsedRealtimeNanos(), Instant.now());
-            Map<String,String> capabilities = new LinkedHashMap<>();
-            for (int type : names.keySet()) {
-                Sensor sensor = sensors.getDefaultSensor(type);
-                boolean registered = false;
-                if (sensor != null) {
-                    try { registered = sensors.registerListener(this, sensor, 20000, recorder); }
-                    catch (SecurityException ignored) { /* Report failed registration. */ }
-                }
-                capabilities.put(names.get(type), sensor == null ? "unsupported" : registered ? "active" : "failed");
-            }
-            session.configure(capabilities);
-            tick.run();
-        } catch (IOException e) { finishSession("error"); }
+    @Override protected void onStop() {
+        control.remove(observer);
+        RecordingState state = control.getState();
+        if (state.getActive() && !state.getScreenOff() && !isChangingConfigurations())
+            control.stop(state.getId(), "interrupted");
+        super.onStop();
     }
 
-    private final Runnable tick = new Runnable() {
-        public void run() {
-            if (session == null) return;
-            long now = SystemClock.elapsedRealtimeNanos();
-            try { session.checkpoint(now); }
-            catch (IOException e) { finishSession("error"); return; }
-            long seconds = (now - session.start) / 1_000_000_000L;
-            Map<Integer,String> states = new LinkedHashMap<>();
-            for (int type : names.keySet()) {
-                states.put(type, sensors.getDefaultSensor(type) == null ? "非搭載"
-                        : session.state(names.get(type), now));
-            }
-            ui.post(() -> {
-                title.setText(String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60));
-                boolean receiving = states.values().stream().anyMatch(v -> v.contains(" 件"));
-                message.setText(receiving ? "端末内に保存中" : "データを受信していません");
-                message.setTextColor(receiving ? TEAL : RED);
-                states.forEach((type, state) -> {
-                    TextView row = rows.get(type);
-                    row.setText(row.getTag() + "　　" + state);
-                    row.setTextColor(state.contains("なし") || state.contains("失敗") ? RED : INK);
-                });
-            });
-            recorder.postDelayed(this, 500);
+    @Override protected void onPostResume() {
+        super.onPostResume();
+        if (RecordingService.notificationsEnabled(this)) notificationDenied = false;
+        showMode();
+        if (startAfterGrant) {
+            startAfterGrant = false;
+            requestStart();
         }
-    };
-
-    @Override public void onSensorChanged(SensorEvent event) {
-        if (session == null) return;
-        try {
-            session.sample(names.get(event.sensor.getType()), event.timestamp,
-                    SystemClock.elapsedRealtimeNanos(), Instant.now(), event.accuracy, event.values);
-        } catch (IOException e) { finishSession("error"); }
-    }
-    @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
-
-    private void stop(String reason) {
-        if (!active) return;
-        action.setEnabled(false);
-        recorder.post(() -> { if (session != null) finishSession(reason); });
     }
 
-    private void finishSession(String reason) {
-        recorder.removeCallbacks(tick);
-        sensors.unregisterListener(this);
-        boolean failed = reason.equals("error");
-        Map<Integer,String> totals = new LinkedHashMap<>();
-        if (session != null) {
-            for (int type : names.keySet()) {
-                if (sensors.getDefaultSensor(type) != null)
-                    totals.put(type, session.state(names.get(type), SystemClock.elapsedRealtimeNanos()));
-            }
+    private void showMode() {
+        if (!screenOff.isChecked()) hint.setText("画面を離れると終了します。最長2時間です。");
+        else if (Build.VERSION.SDK_INT >= 34) hint.setText("通知を消すと記録も終了します。最長2時間です。");
+        else hint.setText("通知からも終了できます。最長2時間で自動終了します。");
+        settings.setVisibility(notificationDenied && !control.getState().getActive() ? View.VISIBLE : View.GONE);
+    }
+
+    private void requestStart() {
+        if (screenOff.isChecked() && !RecordingService.notificationsEnabled(this)) {
+            if (Build.VERSION.SDK_INT >= 33 && !notificationDenied &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
+            } else showDenied();
+            return;
         }
-        try { if (session != null) session.finish(reason); }
-        catch (IOException e) { failed = true; }
-        session = null;
-        String result = failed ? "記録エラー" : reason.equals("stopped") ? "記録終了" : "記録中断";
-        ui.post(() -> {
-            active = false;
-            totals.forEach((type, state) -> {
-                TextView row = rows.get(type);
-                row.setText(row.getTag() + "　　" + state);
-                row.setTextColor(INK);
-            });
-            title.setText(result);
-            action.setText("記録を開始");
-            action.setBackgroundColor(TEAL);
-            action.setEnabled(true);
-            message.setTextColor(TEAL);
-            message.setText(result.equals("記録エラー") ? "空き容量とセンサーを確認してください" : "履歴からZIPを保存できます");
-            refresh();
+        RecordingService.start(this, screenOff.isChecked());
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != 2) return;
+        if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED &&
+                RecordingService.notificationsEnabled(this)) {
+            startAfterGrant = true;
+        } else showDenied();
+    }
+
+    private void showDenied() {
+        notificationDenied = true;
+        screenOff.setChecked(false);
+        showMode();
+        message.setTextColor(RED);
+        message.setText("通知がオフです。画面表示中のみ記録できます。");
+    }
+
+    private void render(RecordingState state) {
+        Progress progress = state.getProgress();
+        boolean active = state.getActive();
+        boolean recording = state.getPhase() == Phase.RECORDING;
+        screenOff.setEnabled(!active);
+        if (active) screenOff.setChecked(state.getScreenOff());
+        showMode();
+        action.setText(active ? "記録を終了" : "記録を開始");
+        action.setBackgroundColor(active ? RED : TEAL);
+        action.setEnabled(!active || recording);
+        historyTitle.setVisibility(active ? View.GONE : View.VISIBLE);
+        history.setVisibility(active ? View.GONE : View.VISIBLE);
+        rows.forEach((type, row) -> {
+            String text = progress.getStreams().getOrDefault(type, (String) row.getTag());
+            row.setText(text);
+            row.setTextColor(text.contains("なし") || text.contains("失敗") || text.contains("要確認") ? RED : INK);
         });
+        message.setTextColor(TEAL);
+        switch (state.getPhase()) {
+            case IDLE:
+                title.setText("計測の準備");
+                message.setText("位置情報は取得しません");
+                break;
+            case STARTING:
+                title.setText("準備中");
+                message.setText("センサーを確認しています");
+                break;
+            case RECORDING:
+                long seconds = progress.getSeconds();
+                title.setText(String.format(Locale.ROOT, "%02d:%02d:%02d",
+                        seconds / 3600, seconds / 60 % 60, seconds % 60));
+                String status = !progress.getReceiving() ? "データを受信していません"
+                        : progress.getClockWarning() ? getString(R.string.clock_warning) : "端末内に保存中";
+                if (!status.contentEquals(message.getText())) message.setText(status);
+                message.setTextColor(progress.getReceiving() && !progress.getClockWarning() ? TEAL : RED);
+                break;
+            case STOPPING:
+                title.setText("保存中");
+                message.setText("受信済みのデータを書き込んでいます");
+                break;
+            case FINISHED:
+                String reason = state.getReason();
+                String result = resultLabel(reason);
+                title.setText(result);
+                if ("start_failed".equals(reason)) {
+                    message.setText("記録を開始できませんでした。通知設定を確認してください。");
+                    message.setTextColor(RED);
+                } else if ("error".equals(reason) || "overloaded".equals(reason)) {
+                    message.setText("空き容量とセンサーを確認してください。履歴から保存分を取り出せます。");
+                    message.setTextColor(RED);
+                } else if (progress.getTotalSamples() == 0) {
+                    message.setText("受信したデータはありません");
+                    message.setTextColor(RED);
+                } else if (progress.getClockWarning()) {
+                    message.setText(R.string.clock_warning_finished);
+                    message.setTextColor(RED);
+                } else message.setText(R.string.export_available);
+                break;
+        }
+        if (!active) refresh();
+    }
+
+    private static String resultLabel(String reason) {
+        return switch (reason) {
+            case "stopped" -> "記録終了";
+            case "interrupted" -> "記録中断";
+            case "time_limit" -> "2時間で終了";
+            case "notifications_disabled" -> "通知オフで終了";
+            case "overloaded" -> "書き込み遅延";
+            case "start_failed" -> "開始失敗";
+            default -> "記録エラー";
+        };
     }
 
     private void refresh() {
+        int epoch = ++historyEpoch;
         history.removeAllViews();
-        File[] dirs = getFilesDir().listFiles(f -> f.isDirectory() && f.getName().startsWith("ski-session-"));
-        if (dirs == null || dirs.length == 0) {
-            TextView empty = new TextView(this);
-            empty.setText("保存した記録はありません");
-            empty.setTextColor(INK);
-            history.addView(empty);
-            return;
-        }
-        Arrays.sort(dirs, Comparator.comparingLong(File::lastModified).reversed());
-        for (File dir : dirs) {
-            String stamp = android.text.format.DateFormat.format("MM/dd HH:mm:ss", dir.lastModified()).toString();
-            String state = "未完了 ";
-            try {
-                String end = new String(Files.readAllBytes(new File(dir, "end.json").toPath()),
-                        java.nio.charset.StandardCharsets.UTF_8);
-                if (end.contains("stopped")) state = "";
-                else if (end.contains("interrupted")) state = "中断 ";
-                else state = "エラー ";
-            } catch (IOException ignored) { /* Recover unfinished sessions too. */ }
-            button(history, state + stamp + "　ZIPを保存", v -> {
-                selected = dir.getName();
-                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
-                        .putExtra(Intent.EXTRA_TITLE, selected + ".zip"), 1);
+        IO.execute(() -> {
+            File[] dirs = getFilesDir().listFiles(f -> f.isDirectory() && f.getName().startsWith("ski-session-"));
+            Map<String,String> buttons = new LinkedHashMap<>();
+            if (dirs != null) {
+                Arrays.sort(dirs, Comparator.comparingLong(File::lastModified).reversed());
+                for (File dir : dirs) {
+                    String stamp = android.text.format.DateFormat.format("MM/dd HH:mm:ss", dir.lastModified()).toString();
+                    String state = "未完了";
+                    try {
+                        byte[] bytes = Files.readAllBytes(new File(dir, "end.json").toPath());
+                        String json = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+                        String reason = new org.json.JSONObject(json).getString("reason");
+                        state = reason.equals("stopped") ? "" : resultLabel(reason);
+                    } catch (IOException | org.json.JSONException ignored) { /* Recover unfinished sessions. */ }
+                    buttons.put(dir.getName(), getString(R.string.export_action, state, stamp).trim());
+                }
+            }
+            ui.post(() -> {
+                if (isDestroyed() || epoch != historyEpoch || control.getState().getActive()) return;
+                if (buttons.isEmpty()) {
+                    TextView empty = new TextView(this);
+                    empty.setText("保存した記録はありません");
+                    empty.setTextColor(INK);
+                    history.addView(empty);
+                }
+                buttons.forEach((name, text) -> button(history, text, v -> {
+                    selected = name;
+                    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+                            .putExtra(Intent.EXTRA_TITLE, selected + ".zip"), 1);
+                }));
             });
-        }
+        });
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putString("selected", selected);
+        out.putBoolean("screenOff", screenOff.isChecked());
+        out.putBoolean("denied", notificationDenied);
         super.onSaveInstanceState(out);
     }
 
@@ -255,6 +311,8 @@ public final class MainActivity extends Activity implements SensorEventListener 
         if (result != RESULT_OK || source == null || data == null || data.getData() == null) return;
         Uri target = data.getData();
         Path dir = getFilesDir().toPath().resolve(source);
+        RecordingState atExport = control.getState();
+        if (!atExport.getActive()) message.setText(R.string.export_writing);
         IO.execute(() -> {
             try {
                 boolean writable = checkUriPermission(target, android.os.Process.myPid(),
@@ -268,13 +326,22 @@ public final class MainActivity extends Activity implements SensorEventListener 
                     if (out == null) throw new IOException();
                     Session.export(dir, out);
                 }
-                ui.post(() -> message.setText("ZIPを保存しました"));
+                reportExport(atExport, getString(R.string.export_saved), TEAL);
             } catch (IOException | RuntimeException e) {
-                ui.post(() -> message.setText("ZIP保存失敗。元の記録は端末に残っています"));
+                reportExport(atExport, getString(R.string.export_failed), RED);
             }
         });
     }
 
-    @Override protected void onPause() { stop("interrupted"); super.onPause(); }
-    @Override protected void onDestroy() { worker.quitSafely(); super.onDestroy(); }
+    private void reportExport(RecordingState atExport, String result, int color) {
+        ui.post(() -> {
+            // An earlier export can finish after a new recording starts.
+            if (isDestroyed() || atExport != control.getState() || atExport.getActive()) {
+                Toast.makeText(getApplicationContext(), result, Toast.LENGTH_LONG).show();
+                return;
+            }
+            message.setTextColor(color);
+            message.setText(result);
+        });
+    }
 }

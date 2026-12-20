@@ -1,0 +1,79 @@
+package com.snkisk.ski
+
+import java.util.function.Consumer
+import org.junit.Assert.*
+import org.junit.Test
+
+class RecordingControlTest {
+    private val control = RecordingControl()
+
+    @Test fun deadlineIncludesSleepEvenWhenHandlerHasNotFired() {
+        val start = 9_900_000_000_000_001L
+        val window = RecordingWindow(start)
+        val limit = start + 7_200_000_000_000L
+        assertFalse(window.expired(start))
+        assertFalse(window.expired(limit - 1))
+        assertTrue(window.expired(limit))
+        assertTrue(window.expired(limit + 3_600_000_000_000L))
+    }
+
+    @Test fun onlyFirstStopCanFinalizeTheSession() {
+        val phases = mutableListOf<Phase>()
+        control.observe { phases.add(it.phase) }
+        val id = checkNotNull(control.begin(screenOff = true))
+        assertNull(control.begin(false))
+        control.update(id, Progress(seconds = 11))
+        assertTrue(control.stop(id, "stopped"))
+        assertFalse(control.stop(id, "interrupted"))
+        assertNull(control.begin(false))
+        control.update(id, Progress(seconds = 100))
+        assertEquals(11L, control.state.progress.seconds)
+        control.finish(id, "stopped", Progress(seconds = 12, clockWarning = true))
+        control.finish(id, "error")
+        assertEquals("stopped", control.state.reason)
+        assertEquals(12L, control.state.progress.seconds)
+        assertTrue(control.state.progress.clockWarning)
+        assertEquals(listOf(Phase.IDLE, Phase.STARTING, Phase.RECORDING,
+            Phase.STOPPING, Phase.FINISHED), phases)
+    }
+
+    @Test fun returningToAnActiveCaptureReplaysLatestCounts() {
+        val first = mutableListOf<RecordingState>()
+        val observer = Consumer<RecordingState> { first.add(it) }
+        control.observe(observer)
+        val id = checkNotNull(control.begin(true))
+        control.remove(observer)
+        control.update(id, Progress(seconds = 350, totalSamples = 140000))
+        assertEquals(2, first.size)
+        val resumed = mutableListOf<RecordingState>()
+        control.observe { resumed.add(it) }
+        assertEquals(140000L, resumed.single().progress.totalSamples)
+        assertTrue(resumed.single().screenOff)
+        assertTrue(resumed.single().active)
+    }
+
+    @Test fun staleNotificationOrWriterCannotAffectNextRun() {
+        val old = checkNotNull(control.begin(true))
+        assertTrue(control.stop(old, "time_limit"))
+        control.finish(old, "time_limit")
+        val fresh = checkNotNull(control.begin(false))
+        assertNotEquals(old, fresh)
+        assertFalse(control.stop(old, "stopped"))
+        control.update(old, Progress(totalSamples = 200))
+        control.finish(old, "error")
+        assertEquals(RecordingState(fresh, false, Phase.STARTING), control.state)
+    }
+
+    @Test fun handlesStopDuringStartupAndFailedStarts() {
+        val id = checkNotNull(control.begin(false))
+        assertTrue(control.stop(id, "interrupted"))
+        control.update(id, Progress())
+        assertEquals(Phase.STOPPING, control.state.phase)
+        control.finish(id, "error")
+        assertEquals("error", control.state.reason)
+        val next = checkNotNull(control.begin(true))
+        control.finish(next, "start_failed")
+        assertFalse(control.state.active)
+        assertNotNull(control.begin(false))
+    }
+}

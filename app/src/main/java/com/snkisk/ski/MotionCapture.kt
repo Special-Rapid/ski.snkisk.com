@@ -1,0 +1,172 @@
+package com.snkisk.ski
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.BatteryManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.PowerManager
+import android.os.SystemClock.elapsedRealtimeNanos
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+
+/** One run. The input thread timestamps callbacks, the writer serializes all file access. */
+internal class MotionCapture(
+    context: Context,
+    private val screenOff: Boolean,
+    private val onProgress: (Progress) -> Unit,
+    private val onFinished: (String, Progress) -> Unit
+) : SensorEventListener {
+    val window = RecordingWindow(elapsedRealtimeNanos())
+    private val startedAt = Instant.now()
+    private val root = context.filesDir.toPath()
+    private val sensors = context.getSystemService(SensorManager::class.java)
+    private val battery = context.getSystemService(BatteryManager::class.java)
+    private val power = context.getSystemService(PowerManager::class.java)
+    private val inputThread = HandlerThread("motion-input").apply { start() }
+    private val input = Handler(inputThread.looper)
+    private val writerThread = HandlerThread("motion-writer").apply { start() }
+    private val writer = Handler(writerThread.looper)
+    private val pending = AtomicInteger()
+    private var session: Session? = null
+    private val capabilities = mutableMapOf<String, String>()
+    private var lastStatus: Long? = null
+    private var lastScreen: Boolean? = null
+    private var closed = false
+
+    fun start() {
+        writer.post {
+            guard {
+                val log = Session(root, window.startNs, startedAt, screenOff)
+                session = log
+                for (motion in MotionSensors.entries) {
+                    val sensor = sensors.getDefaultSensor(motion.type)
+                    capabilities[motion.stream] = when {
+                        sensor == null -> "unsupported"
+                        register(sensor) -> "active"
+                        else -> "failed"
+                    }
+                }
+                log.configure(capabilities)
+                log.event(elapsedRealtimeNanos(), "start")
+                tick.run()
+            }
+        }
+    }
+
+    private fun register(sensor: Sensor): Boolean = try {
+        sensors.registerListener(this, sensor, 20_000, input)
+    } catch (_: SecurityException) {
+        false
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val received = elapsedRealtimeNanos()
+        // A delivery may arrive immediately on wake, before the main-thread timer.
+        if (window.expired(received)) return
+        val utc = Instant.now()
+        val stream = MotionSensors.byType[event.sensor.type]?.stream ?: return
+        val measured = event.timestamp
+        val accuracy = event.accuracy
+        val values = event.values.copyOf()
+        // Explicitly flag an overloaded writer instead of silently dropping or growing forever.
+        if (pending.incrementAndGet() > 4096) {
+            sensors.unregisterListener(this)
+            writer.post { finish("overloaded") }
+            return
+        }
+        writer.post {
+            pending.decrementAndGet()
+            guard { session?.sample(stream, measured, received, utc, accuracy, values) }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private val tick = object : Runnable {
+        override fun run() {
+            guard {
+                val log = checkNotNull(session)
+                val now = elapsedRealtimeNanos()
+                log.checkpoint(now)
+                recordDeviceState(log, now)
+                onProgress(snapshot(log, now))
+                writer.postDelayed(this, 500)
+            }
+        }
+    }
+
+    private fun recordDeviceState(log: Session, now: Long, force: Boolean = false) {
+        val interactive = power.isInteractive
+        if (lastScreen != interactive) {
+            log.event(now, if (interactive) "screen_on" else "screen_off")
+        } else if (!force && now - (lastStatus ?: 0) < 60_000_000_000L) {
+            return
+        }
+        val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        log.deviceStatus(now, interactive, level, power.isPowerSaveMode)
+        lastScreen = interactive
+        lastStatus = now
+    }
+
+    private fun snapshot(log: Session, now: Long): Progress {
+        val states = MotionSensors.entries.associate { motion ->
+            val state = when (capabilities[motion.stream]) {
+                "unsupported" -> "非搭載"
+                else -> log.state(motion.stream, now)
+            }
+            motion.type to state
+        }
+        return Progress((now - log.start) / 1_000_000_000L, states,
+            capabilities.keys.any { log.receiving(it, now) }, log.sampleCount(), log.clockWarning())
+    }
+
+    /** Registration completes on the writer before input is drained, even on an immediate stop. */
+    fun stop(reason: String) {
+        writer.post {
+            if (!closed) {
+                writer.removeCallbacks(tick)
+                sensors.unregisterListener(this)
+                input.post { writer.post { finish(reason) } }
+            }
+        }
+    }
+
+    private inline fun guard(block: () -> Unit) {
+        if (closed) return
+        try { block() } catch (_: Exception) { finish("error") }
+    }
+
+    private fun finish(reason: String) {
+        if (closed) return
+        closed = true
+        writer.removeCallbacks(tick)
+        sensors.unregisterListener(this)
+        inputThread.quitSafely()
+        val now = elapsedRealtimeNanos()
+        val finishedAt = Instant.now()
+        var result = reason
+        val log = session
+        try {
+            if (log != null) {
+                try {
+                    recordDeviceState(log, now, force = true)
+                    log.event(now, reason)
+                } catch (_: Exception) {
+                    result = "error"
+                }
+                log.finish(result, now, finishedAt)
+            }
+        } catch (_: Exception) {
+            result = "error"
+        } finally {
+            session = null
+            writerThread.quitSafely()
+            // Closing can detect a wall clock correction after the final sensor event.
+            onFinished(result, if (log == null) Progress() else snapshot(log, now))
+        }
+    }
+}
