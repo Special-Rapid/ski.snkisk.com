@@ -1,18 +1,20 @@
 """Check a transferred mobile recording and an optional second copy without extracting it."""
 import csv
 import json
+import math
 import os
 from pathlib import Path
 import stat
 import sys
 import time
+from typing import NamedTuple
 from zipfile import BadZipFile, ZipFile
 import zlib
 
 import session_quality as quality
 from check_attitude import FLAGS
 from private_args import PrivateParser
-from replay import ANDROID, IOS, checked_frames, checked_session, decode_stream
+from replay import ANDROID, IOS, RELATIVE_COLUMNS, checked_frames, checked_session
 from session_quality import checked_members, number, read_json, require
 from waveform import MAX_FILES, LimitError, check_directory, limit
 
@@ -108,12 +110,33 @@ def android(source, names, end, progress):
     }
 
 
+class SharedRow(NamedTuple):
+    sequence: int
+    measured_ns: int
+    received_ns: int
+    status: str
+
+
+def shared_rows(archive, session_id, name, duration):
+    """Check the projected row format even when timestamps prevent replay."""
+    for row in quality.read_csv(archive, name + ".csv", RELATIVE_COLUMNS):
+        require(row.keys() == RELATIVE_COLUMNS and row["stream_id"] == name
+                and row["session_id"] == session_id)
+        measured, received = number(row["session_elapsed_ns"]), number(row["received_elapsed_ns"])
+        require(0 <= measured <= duration and 0 <= received <= duration)
+        values = tuple(map(float, row["values_native"].split()))
+        require(len(values) == (4 if name == "attitude" else 3))
+        require(all(abs(v) <= 1e12 for v in values))
+        if name == "attitude":
+            require(abs(math.hypot(*values) - 1) <= 0.001)
+        yield SharedRow(number(row["sequence"]), measured, received, row["status"])
+
+
 def iphone(archive, progress):
     metadata, end, duration, active, frames = checked_session(archive, allow_interrupted_ios=True)
     require(metadata["schema"] == 2)
     limit(frames * len(active) <= MAX_ROWS)
-    sources = [decode_stream(archive, metadata, name, duration, frames, diagnose_ios=True)
-               for name in sorted(active)]
+    sources = [shared_rows(archive, metadata["session_id"], name, duration) for name in sorted(active)]
     excluded = end.get("excluded_before_start", 0)
     reported = end.get("timing_warnings", 0)
     require(type(excluded) is int and 0 <= excluded <= MAX_ROWS)
@@ -123,13 +146,23 @@ def iphone(archive, progress):
         warnings.add("excluded_before_start")
     if reported:
         warnings.add("timing")
+    previous = None
     for frame in checked_frames(sources, frames):
         sample = frame[0]
         require(all(s.status == sample.status for s in frame))
         flags = sample.status.split("|")
         require(sample.status == "ok" or (len(flags) == len(set(flags)) and set(flags) <= FLAGS))
-        if sample.gap or sample.received_ns < sample.measured_ns or sample.status != "ok":
+        if sample.received_ns < sample.measured_ns or sample.status != "ok":
             warnings.add("timing")
+        if previous is not None:
+            delta = sample.measured_ns - previous.measured_ns
+            if delta <= 0:
+                warnings.add("duplicate" if delta == 0 else "reversed")
+            if delta > quality.GAP:
+                warnings.add("gap")
+            if sample.received_ns < previous.received_ns:
+                warnings.add("receipt_reversed")
+        previous = sample
         if sample.sequence % 2048 == 0:
             progress.motion(2048 * len(active))
     progress.motion((frames % 2048) * len(active))

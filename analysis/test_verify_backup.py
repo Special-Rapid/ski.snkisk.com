@@ -162,6 +162,39 @@ class BackupTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(replay(self.path, ["gravity"]))
 
+    def test_iphone_transfer_keeps_duplicate_and_reversed_times_separate_from_replay(self):
+        for reason in ("stopped", "interrupted"):
+            for flag, t, receipt in [("duplicate", 20, 40), ("reversed", 15, 40),
+                                     ("receipt_reversed", 30, 31)]:
+                source = relative_ios(data([0, 20, 40]), "unknown")
+                with ZipFile(source) as src, ZipFile(self.path, "w") as target:
+                    for name in src.namelist():
+                        payload = src.read(name)
+                        if name == "end.json":
+                            payload = json.dumps(dict(json.loads(payload), reason=reason, timing_warnings=1))
+                        elif name.endswith(".csv"):
+                            rows = payload.decode().splitlines()
+                            for index, (measured, received) in enumerate([(0, 10), (20, 35), (t, receipt)], 1):
+                                fields = rows[index].split(",")
+                                fields[3:6] = [str(measured * 10**6), str(received * 10**6),
+                                               "ok" if index != 3 else flag]
+                                rows[index] = ",".join(fields)
+                            payload = "\n".join(rows) + "\n"
+                        target.writestr(name, payload)
+                result = self.run_cli(code=0 if reason == "stopped" else 1)["recording"]
+                self.assertEqual((result["frames"], result["motion_rows"]), (3, 12))
+                self.assertEqual(result["status"], "counts_match" if reason == "stopped" else "interrupted")
+                self.assertIn(flag, result["quality_warnings"])
+                with self.assertRaises(ValueError):
+                    list(replay(self.path, ["gravity"]))
+
+    def test_iphone_transfer_requires_a_unit_quaternion_even_for_unknown_direction(self):
+        for invalid in [(0, 0, 0, 0), (1, 0, 0, 0.1)]:
+            self.path.write_bytes(relative_ios(data([0]), "unknown", {"attitude": [invalid]}).getvalue())
+            result = self.run_cli(code=2)
+            self.assertEqual(result["archive"]["status"], "crc_checked")
+            self.assertEqual(result["recording"]["status"], "invalid_or_unsupported")
+
     def test_reject_missing_channel_and_unrecognized_zip(self):
         self.path.write_bytes(android(lambda r, f: f["sensor-capabilities.json"].update(gravity="active")).getvalue())
         self.assertEqual(self.run_cli(code=2)["recording"]["status"], "invalid_or_unsupported")
