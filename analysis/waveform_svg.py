@@ -98,18 +98,26 @@ def render(report, traces):
             label(44, top + 40, NAMES[name] + "   " + UNITS[trace.unit], 22, INK, 600),
             label(1230, top + 40, stats, 15, COLORS[2] if warning else MUTE, 500, "end"),
         ])
+        for a, b in report["visible_pauses_ns"]:
+            x = LEFT + SPAN * (a - start) / (end - start)
+            width = SPAN * (b - a) / (end - start)
+            out.append(f'<rect x="{x:.3f}" y="{chart}" width="{max(1, width):.3f}" '
+                       f'height="{bottom - chart}" fill="#e2e9ee"><title>一時停止</title></rect>')
+            if width >= 90 and trace.columns:
+                out.append(label(round(x + width / 2, 3), chart + 23, "一時停止", 14, MUTE, 500, "middle"))
         if not trace.columns:
             out.append(label(LEFT, chart + 42, "この時間帯には測定値がありません", 18, COLORS[2]))
         for x, text in ticks:
             out.append(f'<path d="M{x} {chart}V{bottom}" stroke="{RULE}"/>')
             out.append(label(x, bottom + 25, text, 14, MUTE, 400, "end" if x == LEFT + SPAN else "middle"))
-        if trace.cuts:
+        if trace.columns and (trace.gaps or trace.missing):
             markers = []
             for column in trace.columns[0]:
-                if column.cut:
+                if column.warning:
                     x = LEFT + SPAN * (column.first[0] - start) / (end - start)
                     markers.append(f"M{x:.3f} {chart}V{bottom}")
-            out.append(f'<path d="{" ".join(markers)}" stroke="#a14412" stroke-dasharray="3 4"/>')
+            if markers:
+                out.append(f'<path d="{" ".join(markers)}" stroke="#a14412" stroke-dasharray="3 4"/>')
         for i, axis in enumerate(trace.columns):
             mid = chart + LANE * i + LANE // 2
             color = COLORS[i]
@@ -121,6 +129,8 @@ def render(report, traces):
                 signal(axis, mid, extent, start, end - start, color),
             ])
         top = bottom + 60
-    out.append(label(44, height - 31, "欠測区間は補間していません。動作の特徴を含むため、非公開で保管してください。", 16, MUTE))
+    note = ("灰色の帯は一時停止、オレンジの縦線は欠測か欠番です。" if report["visible_pauses_ns"]
+            else "欠測区間は補間していません。")
+    out.append(label(44, height - 31, note + "動作の特徴を含むため、非公開で保管してください。", 16, MUTE))
     out.append("</g></svg>")
     return "\n".join(out) + "\n"

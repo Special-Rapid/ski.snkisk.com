@@ -74,40 +74,102 @@ def read_csv(archive, name, required):
                 yield dict(zip(header, fields))
 
 
-def screen_windows(archive, end, issues):
-    """Return only observed off intervals for a normally finalized session."""
-    if end["reason"] not in CLEAN_ENDS or "events.csv" not in archive.namelist():
-        return []
-    if "elapsed_ns" not in end:
-        issues.add("missing_end_time")
-        return []
+@dataclass(frozen=True)
+class Pauses:
+    """A pause includes its start. Only an explicit resume permits new rows."""
+    starts: tuple = ()
+    resumes: tuple = ()
+
+    def segment(self, measured, received):
+        if not self.starts:
+            return 0
+        index = bisect_right(self.resumes, measured)
+        if ((index and received < self.resumes[index - 1]) or
+                (index < len(self.starts) and max(measured, received) >= self.starts[index])):
+            return None
+        return index
+
+    def span(self, before, left, now, right):
+        """Longest active part of the interval between two measurements."""
+        if before is None:
+            return now - self.resumes[right - 1] if right else None
+        if left == right:
+            return now - before
+        longest = max(self.starts[left] - before, now - self.resumes[right - 1])
+        for i in range(left + 1, right):
+            longest = max(longest, self.starts[i] - self.resumes[i - 1])
+        return longest
+
+    def windows(self, end):
+        for i, t in enumerate(self.starts):
+            yield t, self.resumes[i] if i < len(self.resumes) else end
+
+    def duration(self, end):
+        return sum(b - a for a, b in self.windows(end))
+
+
+def timeline(archive, end, issues):
+    """Intersect observed screen-off intervals with actual recording intervals."""
+    empty = ([], Pauses())
+    if end["reason"] not in CLEAN_ENDS:
+        return empty
+    present = "events.csv" in archive.namelist()
+    if present:
+        require(archive.getinfo("events.csv").file_size <= 1024 * 1024)
+    if not present or "elapsed_ns" not in end:
+        if present:
+            issues.add("missing_end_time")
+            if any(row["event"] in ("pause", "resume") for row in read_csv(archive, "events.csv", {"event"})):
+                issues.add("invalid_pause_transitions")
+        count = end.get("pause_count", 0)
+        if type(count) is not int or count != 0 or end.get("paused_ns", "0") != "0":
+            issues.add("pause_summary_mismatch")
+        return empty
     duration = number(end["elapsed_ns"])
-    require(duration >= 0 and archive.getinfo("events.csv").file_size <= 1024 * 1024)
+    require(duration >= 0)
     previous, off, windows = 0, None, []
-    last_screen = None
+    starts, resumes = [], []
+    last_screen = last_transition = None
+    paused = False
     for row in read_csv(archive, "events.csv", {"session_elapsed_ns", "event"}):
         t = number(row["session_elapsed_ns"])
         if not previous <= t <= duration:
             issues.add("invalid_event_order")
-            return []
+            return empty
         previous = t
         event = row["event"]
-        if event not in ("screen_off", "screen_on", "screen_unknown"):
+        if event in ("pause", "resume"):
+            if (event == "pause") == paused or (last_transition is not None and t <= last_transition):
+                issues.add("invalid_pause_transitions")
+                return empty
+            paused = not paused
+            last_transition = t
+            (starts if paused else resumes).append(t)
+            require(len(starts) <= 2048)
+        elif event in ("screen_off", "screen_on", "screen_unknown"):
+            if last_screen == event or (off is not None and t <= off):
+                issues.add("invalid_screen_transitions")
+            last_screen = event
+            if event == "screen_unknown":
+                issues.add("unknown_screen_state")
+        else:
             continue
-        if last_screen == event or (off is not None and t <= off):
-            issues.add("invalid_screen_transitions")
-            return []
-        last_screen = event
-        if event == "screen_unknown":
-            issues.add("unknown_screen_state")
-        if event == "screen_off":
-            off = t
+        if last_screen == "screen_off" and not paused:
+            if off is None:
+                off = t
         elif off is not None:
-            windows.append((off, t))
+            if t > off:
+                windows.append((off, t))
             off = None
     if off is not None and duration > off:
         windows.append((off, duration))
-    return windows
+    pauses = Pauses(tuple(starts), tuple(resumes))
+    count = end.get("pause_count", len(starts))
+    if (type(count) is not int or count != len(starts) or
+            ("paused_ns" in end and number(end["paused_ns"]) != pauses.duration(duration))):
+        issues.add("pause_summary_mismatch")
+        return empty
+    return ([] if "invalid_screen_transitions" in issues else windows), pauses
 
 
 @dataclass
@@ -144,7 +206,7 @@ def rate(count, first, last):
     return round((count - 1) * SECOND / (last - first), 3) if count > 1 and last > first else None
 
 
-def measure(archive, name, metadata, windows, duration):
+def measure(archive, name, metadata, windows, duration, pauses):
     intervals = [Interval(start, end) for start, end in windows]
     starts = [interval.start for interval in intervals]
     anchor = number(metadata["start_ns"])
@@ -154,7 +216,9 @@ def measure(archive, name, metadata, windows, duration):
     early = clock_shifts = 0
     min_delay = None
     expected = 1
-    first = last = max_delay = max_interval = None
+    last = max_delay = max_interval = None
+    pairs = elapsed = segment = 0
+    observed = set()
     issues = set()
     for row in read_csv(archive, name + ".csv", COLUMNS):
         require(row["session_id"] == metadata["session_id"] and row["stream_id"] == name)
@@ -181,18 +245,37 @@ def measure(archive, name, metadata, windows, duration):
         early += delay < 0
         min_delay = delay if min_delay is None else min(delay, min_delay)
         max_delay = delay if max_delay is None else max(delay, max_delay)
-        if last is None:
-            first = t
+        current = pauses.segment(t, received)
+        if current is None:
+            issues.add("sample_during_pause")
         else:
+            observed.add(current)
+        if last is None and current:
+            max_interval = pauses.span(None, 0, t, current)
+            gaps += max_interval > GAP
+        if last is not None:
             delta = t - last
             duplicates += delta == 0
             reversals += delta < 0
+            if current == segment:
+                pairs += 1
+                elapsed += delta
+            elif not reversals and segment is not None and current is not None:
+                delta = pauses.span(last, segment, t, current)
             gaps += delta > GAP
             max_interval = delta if max_interval is None else max(max_interval, delta)
-        last = t
+        last, segment = t, current
         index = bisect_right(starts, t) - 1
         if index >= 0 and t < intervals[index].end:
             intervals[index].sample(t)
+    if pauses.starts:
+        for index, start in enumerate((0,) + pauses.resumes):
+            finish = pauses.starts[index] if index < len(pauses.starts) else duration
+            if start < finish and index not in observed:
+                issues.add("empty_recording_interval")
+        if last is not None and segment is not None and segment < len(pauses.starts):
+            if pauses.starts[segment] - last > GAP:
+                issues.add("gap_before_pause")
     if early:
         issues.add("negative_receipt_delay")
     if clock_shifts:
@@ -208,7 +291,8 @@ def measure(archive, name, metadata, windows, duration):
         "duplicates": duplicates, "reversals": reversals, "gaps": gaps,
         "max_interval_ns": max_interval, "max_delay_ns": max_delay, "min_delay_ns": min_delay,
         "early_receipts": early, "clock_shifts": clock_shifts,
-        "measured_hz": rate(count, first, last) if not duplicates and not reversals else None,
+        "measured_hz": (rate(pairs + 1, 0, elapsed) if not duplicates and not reversals
+                        and "sample_during_pause" not in issues else None),
         "screen_off": [item.report() for item in intervals],
         "issues": sorted(issues),
     }
@@ -248,7 +332,7 @@ def inspect(source, minimum_seconds=None):
             issues.add("incomplete_session")
         duration = number(end["elapsed_ns"]) if "elapsed_ns" in end else None
         require(duration is None or duration >= 0)
-        windows = screen_windows(archive, end, issues)
+        windows, pauses = timeline(archive, end, issues)
         if windows and metadata.get("screen_off_enabled") is False:
             issues.add("screen_mode_inconsistent")
         streams = {}
@@ -258,7 +342,7 @@ def inspect(source, minimum_seconds=None):
                 if name + ".csv" in names:
                     issues.add("unexpected_stream")
                 continue
-            stream = measure(archive, name, metadata, windows, duration)
+            stream = measure(archive, name, metadata, windows, duration, pauses)
             streams[name] = stream
             if stream["issues"]:
                 issues.add("stream_inconsistent")
@@ -289,6 +373,7 @@ def inspect(source, minimum_seconds=None):
         issues.add("screen_off_duration_unverified")
     return {
         "end_reason": end["reason"], "requested_hz": requested,
+        "pause_count": len(pauses.starts), "paused_ns": pauses.duration(duration),
         "screen_off_status": status, "longest_screen_off_ns": longest,
         "gap_limit_ns": GAP, "streams": streams,
         "inactive": {name: s for name, s in capabilities.items() if s != "active"},
@@ -299,6 +384,8 @@ def inspect(source, minimum_seconds=None):
 
 def display(report):
     print("End:", report["end_reason"], "| Requested Hz:", report["requested_hz"] or "unknown")
+    if report["pause_count"]:
+        print("Pauses:", report["pause_count"], "| Total paused (s):", report["paused_ns"] / SECOND)
     print("Screen off:", report["screen_off_status"],
           "| Longest observed interval (s):", report["longest_screen_off_ns"] / SECOND,
           "| Gap limit (ms):", report["gap_limit_ns"] // 1_000_000)
