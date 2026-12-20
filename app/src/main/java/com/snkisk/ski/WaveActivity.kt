@@ -142,7 +142,7 @@ class WaveActivity : Activity() {
         graph.removeAllViews()
         graph.label("波形を読み込んでいます…")
         work = reader.submit {
-            val result = runCatching(load)
+            val result = runCatching { SessionRemoval.readWave(load) }
             runOnUiThread {
                 if (isFinishing || isDestroyed || ticket != generation) return@runOnUiThread
                 graph.removeAllViews()

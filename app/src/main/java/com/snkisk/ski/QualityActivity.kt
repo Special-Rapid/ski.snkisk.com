@@ -21,6 +21,7 @@ class QualityActivity : Activity() {
     private val red = 0xffa52c19.toInt()
     private val leave = Consumer<RecordingState> { if (it.active) finish() }
     private lateinit var page: LinearLayout
+    private var removal: ConfirmRemoval? = null
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
 
@@ -84,6 +85,7 @@ class QualityActivity : Activity() {
     }
 
     override fun onStop() {
+        removal?.dismiss()
         RecordingService.control.remove(leave)
         super.onStop()
     }
@@ -142,6 +144,14 @@ class QualityActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
         recordingDetails(report, separator)
+        if (saved.sessionId != null) {
+            val confirmation = ConfirmRemoval(this, saved)
+            removal = confirmation
+            page.addView(confirmation.action, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(14)
+                bottomMargin = dp(10)
+            })
+        }
         label("センサー別の品質", 18f, title = true)
         label("測定間隔が250 msを超えた回数を表示します。実際に抜けた件数は分かりません。")
         for (row in report.streams) {

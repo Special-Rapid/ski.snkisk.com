@@ -126,6 +126,12 @@ The [standard export](src/main/java/com/snkisk/ski/MotionArchive.kt) copies only
 
 This archive contains precise motion, session identifiers, original clock readings, device status and any annotation history. Keep it private. Any future optional source needs a separate file and an explicit review of what can be shared.
 
+## Removing a recording
+
+Open 記録品質を見る for one saved session and tap この記録を端末から削除. Check the title, time, estimated size and affected data. Confirm only after saving the data you need elsewhere. Standard ZIPs omit GPS, and neither ZIP includes local titles, notes or markers. Removing a recording permanently deletes its files, including any travel and label history, and its local notes and markers. Existing exported ZIPs stay in their chosen locations.
+
+The app reserves the idle recorder during removal. It checks the session ID, header, directory and file snapshot again on the history queue. This serializes removal with edits and exports. An active waveform read finishes before removal. A changed or unrecognized source is left alone. An atomic rename to `.ski-removing-<id>` commits the request without copying the recording. Cleanup removes matching local files and recording members, then the header and directory. Reloading history retries unfinished cleanup and shows a warning if files remain. It never schedules ordinary recordings for deletion.
+
 ## Local titles and notes
 
 Use メモを追加 for a completed recording with samples. Its title is shown in history. Read or change the text with メモを編集. Enter up to 60 UTF-16 code units for the title and 1,500 for the memo. Leading and trailing whitespace is trimmed. Rotation keeps an unsaved draft in memory. Canceling or leaving discards the draft. Confirming deletion clears both fields.
