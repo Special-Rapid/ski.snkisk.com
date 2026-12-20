@@ -175,3 +175,25 @@ Evaluation version 1 pairs events in time order within each window. It maximizes
 - `unreviewed_fraction` measures unknown time divided by reviewed plus unknown time. Pauses and safety interruptions are separate. A zero denominator produces null.
 
 Exit 0 emits a JSON report with aggregates and no source paths or individual event times. Exit 2 means invalid or unsupported input. Files use UTF-8, at most 512 bytes per physical line including its ending, one row per line and at most 50,000 data rows each. The timeline can cover up to three hours. At most 250,000 candidate pairs may fall within tolerance across all windows. Keep the source files and results private. Evaluate different recording days and device placements on held-out sessions before making accuracy claims.
+
+## Estimate rotation changes from attitude alone
+
+This offline experiment identifies changes in the phone's rotation about the vertical. It assumes a fixed device. Torso motion, handling, sensor drift and heading corrections can look like turns. No speed, terrain or acceleration checks are used. A candidate says nothing about skiing technique or safety.
+
+```sh
+python3 -B analysis/turn_candidates.py /path/to/recording.zip --stream game-rotation-vector --output /path/to/new-result
+python3 -B analysis/evaluate_turns.py windows.csv reference.csv /path/to/new-result/predictions.csv \
+  --abstentions /path/to/new-result/unavailable.csv --algorithm vertical-v1 --tolerance-ms 150
+```
+
+Use independent [review windows and reference marks](#evaluate-turn-transitions). Run the quality check before using an Android ZIP. Select exactly one active Android `game-rotation-vector`, `rotation-vector` or `geomagnetic-rotation-vector`. An iOS `attitude` stream requires a verified transform convention. The current phone app marks it unknown. Tests with a declared convention use synthetic data.
+
+The internal reader retains the device-to-reference quaternion so the reference up axis survives any initial mounting angle. Normal replay still uses the starting pose. For successive measurements it multiplies the current orientation by the inverse of the previous orientation. It projects the shortest rotation vector onto up, in radians. Positive rotation about up means left in this experimental convention. See the [Android rotation vector axes](https://developer.android.com/reference/android/hardware/SensorEvent) and [game rotation vector drift](https://source.android.com/docs/core/interaction/sensors/sensor-types).
+
+Version `vertical-v1` smooths this signed angular rate with a 55 ms exponential time constant, using measured elapsed time. A direction needs at least 0.15 rad/s continuously for 200 ms and at least 0.12 rad of accumulated filtered rotation. The first confirmed direction sets a baseline. Each subsequent confirmed reversal marks the start of the new sustained motion. Half a second below threshold clears the direction. Any pause, missing sequence, measurement interval over 250 ms, total rotation step over 1.2 rad or total rotation rate over 8 rad/s resets the detector. All thresholds are provisional.
+
+- `predictions.csv` carries session-relative ns and the new direction. `details.csv` adds the measurement time at confirmation and the signed filtered displacement up to confirmation. Confirmation time excludes delivery and processing latency.
+- `unavailable.csv` covers the edges outside sampled time and intervals skipped between measurements at a reset. The first valid direction after a break is a new baseline. Unavailability does not change manual review windows.
+- `summary.json` and stdout carry the same aggregate report with algorithm, stream, thresholds, counts and timing warnings. Keep all files private. Collect no evaluation labels from these predictions.
+
+Only completed recordings with a declared duration are supported. The tool uses the [waveform](#offline-waveforms) archive and processing limits, accepts up to 50,000 candidates and 50,000 unavailable intervals and creates a new output directory. Exit 0 completes processing. Exit 1 writes the results but flags a timing warning, a rejected step or fewer than two samples. Exit 2 indicates an unusable input, unsupported selection, processing limit or output failure. A successful run does not validate the sensor or the direction convention on your phone.
