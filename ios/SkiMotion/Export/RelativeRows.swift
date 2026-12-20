@@ -26,6 +26,7 @@ private final class ChannelRows {
     private var buffer = Data()
     private var pending = Data("session_id,stream_id,sequence,session_elapsed_ns,received_elapsed_ns,status,values_native\n".utf8)
     private var columnCount = 0
+    private var previous: (measured: Int64, received: Int64)?
 
     init(_ name: String, session: URL, work: URL) throws {
         channel = name
@@ -78,6 +79,27 @@ private final class ChannelRows {
               !fields[8].isEmpty,
               fields[8].split(separator: "|", omittingEmptySubsequences: false).allSatisfy(Self.flags.contains)
         else { throw ArchiveFailure.inconsistentData }
+        // Relative accelerometer shares retain flags from the complete input,
+        // including samples that precede the export window.
+        if channel == "accelerometer" {
+            guard (-start...Int64.max - start).contains(received) else {
+                throw ArchiveFailure.inconsistentData
+            }
+            var flags = [String]()
+            if measured < 0 { flags.append("before_start") }
+            if received < 0 { flags.append("receipt_before_start") }
+            if received < measured { flags.append("early_receipt") }
+            if let last = previous {
+                let interval = measured - last.measured
+                if interval < 0 { flags.append("reversed") }
+                if interval == 0 { flags.append("duplicate") }
+                if received < last.received { flags.append("receipt_reversed") }
+                if interval > 250_000_000 { flags.append("gap") }
+            }
+            let expected = flags.isEmpty ? "ok" : flags.joined(separator: "|")
+            guard fields[8] == expected else { throw ArchiveFailure.inconsistentData }
+            previous = (measured, received)
+        }
         let values = fields[9].split(separator: " ")
         guard values.count == (channel == "attitude" ? 4 : 3) else {
             throw ArchiveFailure.inconsistentData
@@ -111,10 +133,12 @@ private final class ChannelRows {
 
 enum RelativeRows {
     static func convert(session: URL, work: URL, id: String, start: Int64, duration: Int64,
-                        frames: Int, check: () throws -> Void) throws -> (id: String, frames: Int) {
-        let streams = try SessionArchive.channels.map { try ChannelRows($0, session: session, work: work) }
+                        frames: Int, channels: [String],
+                        check: () throws -> Void) throws -> (id: String, frames: Int, warnings: Int) {
+        let streams = try channels.map { try ChannelRows($0, session: session, work: work) }
         let exportID = UUID().uuidString.lowercased()
         var count = 0
+        var warnings = 0
         for firstIndex in stride(from: 0, to: frames, by: 128) {
             try check()
             try archivePool {
@@ -125,6 +149,7 @@ enum RelativeRows {
                     guard let first = frame.first, frame.allSatisfy({
                         $0.measured == first.measured && $0.received == first.received && $0.status == first.status
                     }) else { throw ArchiveFailure.inconsistentData }
+                    if first.status != "ok" { warnings += 1 }
                     if first.measured < 0 || first.received < 0 { continue }
                     count += 1
                     for (stream, row) in zip(streams, frame) {
@@ -134,6 +159,6 @@ enum RelativeRows {
             }
         }
         for stream in streams { try stream.finish() }
-        return (exportID, count)
+        return (exportID, count, warnings)
     }
 }

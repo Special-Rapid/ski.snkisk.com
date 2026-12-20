@@ -15,12 +15,14 @@ COLUMNS = ["session_id", "stream_id", "sequence", "session_elapsed_ns",
            "received_elapsed_ns", "status", "values_native"]
 
 
-def run(exporter, session, output, *, cancel=None, status=0):
+def run(exporter, session, output, *, cancel=None, status=0, acceleration=False):
     before = set(output.iterdir())
     original = {p.name: p.read_bytes() for p in session.iterdir()}
     args = [str(exporter), str(session), str(output)]
     if cancel is not None:
         args.append(str(cancel))
+    if acceleration:
+        args.append("--acceleration")
     result = subprocess.run(args, capture_output=True, text=True, timeout=30)
     assert result.returncode == status, (result.returncode, result.stderr[:150])
     assert original == {p.name: p.read_bytes() for p in session.iterdir()}
@@ -169,3 +171,91 @@ def verify_exports(exporter, synthetic, captured):
         (altered / "end.json").unlink()
         run(exporter, altered, out, status=1)
     print("Verified private projection, relative replay, mismatches, cancellation and unchanged originals.")
+
+
+def verify_acceleration_export(exporter, recording):
+    """Export real writer output with an independent three-sample accelerometer."""
+    with TemporaryDirectory(prefix="ski-acceleration-export-") as folder:
+        root = Path(folder)
+        session = root / recording.name
+        shutil.copytree(recording, session)
+        out = root / "output"
+        out.mkdir()
+        meta = json.loads((session / "metadata.json").read_text())
+        assert meta["record_acceleration"] is True
+        meta["placement"] = {"position": "PRIVATE_FIXTURE"}
+        (session / "metadata.json").write_text(json.dumps(meta))
+        (session / "notes.json").write_text("PRIVATE_FIXTURE")
+        main, _ = read_export(run(exporter, session, out), session, 2)
+        assert "record_acceleration" not in main["metadata.json"]
+        first = run(exporter, session, out, acceleration=True)
+        second = run(exporter, session, out, acceleration=True)
+        assert first.name.startswith("SkiMotion-Acceleration-")
+        with ZipFile(first) as archive, ZipFile(second) as repeat:
+            assert archive.testzip() is None and len(archive.namelist()) == 4
+            assert set(archive.namelist()) == {"accelerometer.csv", "metadata.json",
+                                             "sensor-capabilities.json", "end.json"}
+            exported = json.loads(archive.read("metadata.json"))
+            identity = exported["session_id"]
+            assert UUID(identity).version == 4 and identity != meta["session_id"]
+            assert json.loads(repeat.read("metadata.json"))["session_id"] != identity
+            for member in archive.infolist():
+                assert member.date_time[0] == 2000
+                content = archive.read(member).decode()
+                assert meta["session_id"] not in content and "PRIVATE_FIXTURE" not in content
+                assert "2023-" not in content
+            rows = csv.DictReader(archive.read("accelerometer.csv").decode().splitlines())
+            assert rows.fieldnames == COLUMNS
+            assert [r["values_native"] for r in rows] == ["0.25 -0.5 -1.0"] * 3
+        samples = replay(first)
+        assert [s["measured_ns"] for s in samples] == [10_000_000, 30_000_000, 50_000_000]
+        assert [s["received_ns"] for s in samples] == [11_000_000, 31_000_000, 51_000_000]
+        assert all(s["values"] == [-0.25 * 9.80665, 0.5 * 9.80665, 9.80665] for s in samples)
+        check = Path(__file__).resolve().parents[2] / "analysis" / "verify_backup.py"
+        report = subprocess.run([sys.executable, "-B", str(check), str(first)], check=True,
+                                text=True, capture_output=True)
+        assert json.loads(report.stdout)["recording"]["motion_rows"] == 3
+        for cancel in (1, 2, 5):
+            run(exporter, session, out, acceleration=True, cancel=cancel, status=3)
+
+        for name, changes in [
+                ("metadata", [{"record_acceleration": False}]),
+                ("end", [{"reason": "interrupted"}, {"samples": 9}, {"elapsed_ns": "50000000"}]),
+                ("acceleration", [{"status": reason} for reason in ("silent", "lowStorage", "overloaded",
+                                                                    "unsupported", "sensorError", "writeFailed")]
+                 + [{"schema": 2}, {"sessionID": "other"}, {"requestedHz": 100},
+                    {"timing": {"frames": 1, "warnings": 0}},
+                    {"timing": {"frames": 3, "warnings": 1}}])]:
+            file = session / (name + ".json")
+            saved = file.read_bytes()
+            for change in changes:
+                file.write_text(json.dumps({**json.loads(saved), **change}))
+                run(exporter, session, out, acceleration=True, status=1)
+            file.write_bytes(saved)
+        stream = session / "accelerometer.csv"
+        original = stream.read_text()
+        for damaged in [original[:-2], original.replace(",1,", ",2,", 1),
+                        original.replace(",10000000,", ",9999999,", 1),
+                        original.replace(",ok,", ",gap,", 1),
+                        original.replace("0.25 ", "NaN ", 1)]:
+            assert original != damaged
+            stream.write_text(damaged)
+            run(exporter, session, out, acceleration=True, status=1)
+        lines = original.splitlines()
+        fields = lines[1].split(",")
+        fields[3:5] = [str(int(meta["start_ns"]) - 1), "-1"]
+        fields[8] = "before_start"
+        lines[1] = ",".join(fields)
+        stream.write_text("\n".join(lines) + "\n")
+        summary = session / "acceleration.json"
+        changed = json.loads(summary.read_text())
+        changed["timing"]["warnings"] = 1
+        summary.write_text(json.dumps(changed))
+        trimmed = run(exporter, session, out, acceleration=True)
+        assert [sample["measured_ns"] for sample in replay(trimmed)] == [30_000_000, 50_000_000]
+        with ZipFile(trimmed) as archive:
+            assert json.loads(archive.read("end.json"))["excluded_before_start"] == 1
+        summary.unlink()
+        run(exporter, session, out, acceleration=True, status=1)
+        read_export(run(exporter, session, out), session, 2)
+    print("Verified independent accelerometer export, alignment, private projection and backup checks.")

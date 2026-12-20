@@ -35,6 +35,7 @@ Read each result independently.
 
 - `archive` reports `crc_checked` after every member has been read to its declared length and the ZIP reader has checked its CRC. A truncated, unreadable or unsupported archive cannot pass this step.
 - `recording` reports `counts_match` for a completed export with consistent motion counts. Android checks all active streams, sequence numbers, the end marker and per-stream summaries using the quality reader. Missing current metadata or extra files need review. An interrupted Android capture stays marked as interrupted, even if a byte-for-byte copy is available. Preserve that file for recovery. Optional GPS files are counted separately. Device status, anchors, annotations and GPS payloads receive file checks only.
+- For the [separate accelerometer export](#separate-iphone-accelerometer-export), the iPhone path checks the single stream against its own total and timestamps.
 - The iPhone path checks the seven-file schema 2 export, including the four channels' shared sequence, measured time, receipt time and flags. It does not require a verified direction for the attitude quaternion. Repeated or reversed timestamps appear as quality warnings when all four channels agree. Replay still rejects these timing errors. Counts are for the shared projection. Pre-start omissions appear separately. If the iPhone shared a partial recording after an interruption, overload or error, its projected frames are still checked. It remains marked as interrupted and ineligible for normal replay.
 - `copy` distinguishes a byte-for-byte match, a difference, a second name for the same file, no request and an unverified comparison. For two distinct files the filesystem field compares operating system device IDs. Neither this field nor a match establishes physical independence, authenticity or recovery of everything on the phone. Compare the same ZIP, since a new export can encode the same recording differently.
 
@@ -117,9 +118,21 @@ Replay requires exactly the four motion CSVs, metadata, sensor capabilities and 
 python3 -B analysis/replay.py recording.zip --stream gravity --stream linear-acceleration --stream rotation-rate
 ```
 
+### Separate iPhone accelerometer export
+
+The [separate accelerometer ZIP](../ios/README.md#separate-iphone-accelerometer-export) uses schema 3 and the same seven relative CSV columns as schema 2. It contains a single `accelerometer.csv` with its own sequence and timing plus metadata, sensor capabilities and the end marker. The values are in g **including gravity**. The reader requires a clean main stop, `stream_status` of `finished`, and at most two million samples including exclusions. This file alone cannot verify the main recording. Export IDs are independent. Keep each related pair together privately.
+
+```sh
+python3 -B analysis/verify_backup.py acceleration.zip
+python3 -B analysis/replay.py acceleration.zip --stream accelerometer
+python3 -B analysis/waveform.py acceleration.zip --output local-acceleration
+```
+
+The waveform defaults to this one stream for schema 3. Replay applies the coordinate convention below. You can also use `--stream accelerometer` with the [short comparison tool](#compare-a-short-android-and-iphone-recording) to compare against Android's accelerometer. Confirm the mounting and sign convention with a controlled physical motion before interpreting any differences.
+
 ### Coordinate contract
 
-Both readers use the schema-1 sensor CSV columns. Native values stay in the source ZIP. Axes follow the physical device, with positive Z out of the screen. No body alignment, slope transformation or compass alignment is assumed.
+Schema 1 uses the original CSV columns. Relative iPhone exports omit device uptime and absolute times. Native values stay in the source ZIP. Axes follow the physical device, with positive Z out of the screen. No body alignment, slope transformation or compass alignment is assumed.
 
 | Channel | Android SensorEvent | iOS Core Motion fixture | Common value |
 | --- | --- | --- | --- |

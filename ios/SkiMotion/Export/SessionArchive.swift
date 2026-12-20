@@ -21,8 +21,33 @@ public enum SessionArchive {
         let frames, samples, timing_warnings: Int
     }
 
+    private struct AccelerationChoice: Decodable {
+        let record_acceleration: Bool
+    }
+
+    private struct AccelerationEnd: Decodable {
+        let schema, requestedHz: Int
+        let sessionID, status: String
+        let timing: Counts
+
+        struct Counts: Decodable {
+            let frames, warnings: Int
+        }
+    }
+
     public static func write(session: URL, in parent: URL,
                              cancelled: () -> Bool = { Task.isCancelled }) throws -> URL {
+        try project(session: session, in: parent, acceleration: false, cancelled: cancelled)
+    }
+
+    /// An explicit, separate export. It never joins independent streams by row number.
+    public static func writeAcceleration(session: URL, in parent: URL,
+                                         cancelled: () -> Bool = { Task.isCancelled }) throws -> URL {
+        try project(session: session, in: parent, acceleration: true, cancelled: cancelled)
+    }
+
+    private static func project(session: URL, in parent: URL, acceleration: Bool,
+                                cancelled: () -> Bool) throws -> URL {
         let fm = FileManager.default
         let root = parent.resolvingSymlinksInPath().standardizedFileURL
         let original = session.resolvingSymlinksInPath().standardizedFileURL
@@ -52,31 +77,63 @@ public enum SessionArchive {
             throw ArchiveFailure.inconsistentData
         }
 
+        let selected: [String]
+        let frames, warnings: Int
+        let prefix: String
+        var metadata: [String: Any] = [
+            "source": fields.source, "clock": "sessionElapsed", "start_ns": "0",
+            "requested_hz": fields.requested_hz
+        ]
+        if acceleration {
+            let choice = try load(AccelerationChoice.self, "metadata", from: original)
+            let extra = try load(AccelerationEnd.self, "acceleration", from: original)
+            guard choice.record_acceleration, ["stopped", "time_limit"].contains(end.reason),
+                  extra.schema == 1, extra.status == "finished", extra.sessionID == fields.session_id,
+                  extra.requestedHz == fields.requested_hz, (1...2_000_000).contains(extra.timing.frames),
+                  (0...extra.timing.frames).contains(extra.timing.warnings) else {
+                throw ArchiveFailure.incompleteSession
+            }
+            frames = extra.timing.frames
+            warnings = extra.timing.warnings
+            prefix = "SkiMotion-Acceleration-"
+            selected = ["accelerometer"]
+            metadata["schema"] = 3
+            metadata["stream"] = "accelerometer"
+            metadata["unit"] = "g"
+        } else {
+            frames = end.frames
+            warnings = end.timing_warnings
+            prefix = "SkiMotion-"
+            selected = channels
+            metadata["schema"] = 2
+            metadata["attitude_frame"] = fields.attitude_frame
+            metadata["attitude_direction"] = fields.attitude_direction
+        }
+
         let token = UUID().uuidString
         let work = root.appendingPathComponent(".export-" + token, isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: work) }
         let staged = work.appendingPathComponent("session.zip")
-        let destination = root.appendingPathComponent("SkiMotion-" + token + ".zip")
+        let destination = root.appendingPathComponent(prefix + token + ".zip")
         let output = try RelativeRows.convert(session: original, work: work, id: fields.session_id,
-                                              start: start, duration: duration, frames: end.frames,
-                                              check: check)
+                                              start: start, duration: duration, frames: frames,
+                                              channels: selected, check: check)
         guard output.frames > 0 else { throw ArchiveFailure.incompleteSession }
-        // A new ID links the four exported streams without linking repeat exports.
-        try writeJSON("metadata", in: work, fields: [
-            "schema": 2, "source": fields.source, "session_id": output.id,
-            "clock": "sessionElapsed", "start_ns": "0", "requested_hz": fields.requested_hz,
-            "attitude_frame": fields.attitude_frame, "attitude_direction": fields.attitude_direction
-        ])
-        try writeJSON("end", in: work, fields: [
+        if acceleration && warnings != output.warnings { throw ArchiveFailure.inconsistentData }
+        metadata["session_id"] = output.id
+        try writeJSON("metadata", in: work, fields: metadata)
+        var terminal: [String: Any] = [
             "reason": end.reason, "elapsed_ns": String(duration), "frames": output.frames,
-            "samples": output.frames * channels.count, "excluded_before_start": end.frames - output.frames,
-            "timing_warnings": end.timing_warnings
-        ])
+            "samples": output.frames * selected.count, "excluded_before_start": frames - output.frames,
+            "timing_warnings": warnings
+        ]
+        if acceleration { terminal["stream_status"] = "finished" }
+        try writeJSON("end", in: work, fields: terminal)
         try writeJSON("sensor-capabilities", in: work,
-                      fields: Dictionary(uniqueKeysWithValues: channels.map { ($0, "active") }))
+                      fields: Dictionary(uniqueKeysWithValues: selected.map { ($0, "active") }))
 
-        let members = channels.map { $0 + ".csv" } + ["metadata.json", "end.json", "sensor-capabilities.json"]
+        let members = selected.map { $0 + ".csv" } + ["metadata.json", "end.json", "sensor-capabilities.json"]
         try pack(members: members, in: work, to: staged, check: check)
         try check()
         try fm.moveItem(at: staged, to: destination)

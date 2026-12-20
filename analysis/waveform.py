@@ -162,12 +162,14 @@ def select(source, requested, deadline):
     with ZipFile(source) as archive:
         limit(len(checked_members(archive)) <= MAX_FILES)
         limit(sum(i.file_size for i in archive.infolist()) <= MAX_EXPANDED)
-        platform = read_json(archive, "metadata.json")["source"]
+        metadata = read_json(archive, "metadata.json")
+        platform = metadata["source"]
         require(platform in (ANDROID, IOS))
         states = read_json(archive, "sensor-capabilities.json")
         allowed = SUPPORTED[platform]
         active = {name for name in allowed if states.get(name) == "active"}
-        names = requested if requested is not None else [n for n in DEFAULTS if n in active]
+        defaults = ("accelerometer",) if metadata["schema"] == 3 else DEFAULTS
+        names = requested if requested is not None else [n for n in defaults if n in active]
         require(names and set(names) <= active and len(names) == len(set(names)))
         end = read_json(archive, "end.json")
         duration = number(end["elapsed_ns"]) if "elapsed_ns" in end else None

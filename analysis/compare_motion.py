@@ -18,7 +18,7 @@ from waveform import MAX_FILES, MAX_SPAN, check_directory, limit, seconds
 
 
 CHANNELS = {"gyroscope": "rotation-rate", "gravity": "gravity",
-            "linear-acceleration": "linear-acceleration"}
+            "linear-acceleration": "linear-acceleration", "accelerometer": "accelerometer"}
 MAX_SAMPLES = 20_000
 MAX_ROWS = 2_000_000
 
@@ -47,7 +47,8 @@ def collect(source, platform, name, window, deadline):
         limit(len(archive.infolist()) <= MAX_FILES)
         meta, end, duration, active, frames = checked_session(archive)
         require(meta["source"] == platform and name in active)
-        require(meta["schema"] == (1 if platform == ANDROID else 2))
+        iphone_schema = 3 if name == "accelerometer" else 2
+        require(meta["schema"] == (1 if platform == ANDROID else iphone_schema))
         require(duration is not None and stop <= duration <= MAX_SPAN)
         limit(archive.getinfo(name + ".csv").file_size <= 512 * 1024**2)
         pauses = Pauses()
