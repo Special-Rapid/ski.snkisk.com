@@ -352,9 +352,9 @@ public final class MainActivity extends Activity {
         showMode();
         action.setText(active ? "記録を終了" : "記録を開始");
         action.setBackgroundColor(active ? RED : TEAL);
-        action.setEnabled(state.getPhase() != Phase.STARTING && state.getPhase() != Phase.STOPPING);
-        historyTitle.setVisibility(active ? View.GONE : View.VISIBLE);
-        history.setVisibility(active ? View.GONE : View.VISIBLE);
+        action.setEnabled(!state.getRemoving() && state.getPhase() != Phase.STARTING && state.getPhase() != Phase.STOPPING);
+        historyTitle.setVisibility(active || state.getRemoving() ? View.GONE : View.VISIBLE);
+        history.setVisibility(active || state.getRemoving() ? View.GONE : View.VISIBLE);
         String heading = progress.getTotalSamples() == 0 ? "モーションセンサー"
                 : active ? "全区間の受信件数と平均頻度" : "前回の受信件数と平均頻度";
         if (paused) heading = "開始から " + elapsed(progress.getSeconds());
@@ -430,7 +430,7 @@ public final class MainActivity extends Activity {
                 } else message.setText(R.string.export_available);
                 break;
         }
-        if (!active) refresh();
+        if (!active && !state.getRemoving()) refresh();
     }
 
     static String resultLabel(String reason) {
@@ -450,11 +450,18 @@ public final class MainActivity extends Activity {
     private void refresh() {
         int epoch = ++historyEpoch;
         IO.execute(() -> {
+            boolean cleaned = SessionRemoval.retryPending(getFilesDir(), getNoBackupFilesDir());
             java.util.List<SessionHistory.Entry> entries = SessionHistory.entries(getFilesDir(), getNoBackupFilesDir());
             ui.post(() -> {
                 if (isDestroyed() || epoch != historyEpoch || control.getState().getActive()) return;
                 history.removeAllViews();
-                if (entries.isEmpty()) {
+                if (!cleaned) {
+                    TextView pending = new TextView(this);
+                    pending.setText("削除を完了できない記録があります。履歴を開いたときに再試行します。");
+                    pending.setTextColor(RED);
+                    history.addView(pending);
+                }
+                if (entries.isEmpty() && cleaned) {
                     TextView empty = new TextView(this);
                     empty.setText("保存した記録はありません");
                     empty.setTextColor(INK);
@@ -604,6 +611,10 @@ public final class MainActivity extends Activity {
                 if (!ExportTarget.accepts(target.getScheme(), target.getAuthority(),
                         DocumentsContract.isDocumentUri(this, target), writable)) {
                     throw new IOException("Expected a writable document");
+                }
+                // A recording may have been removed while the document picker was open.
+                if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Recording no longer available");
                 }
                 try (OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
                     if (out == null) throw new IOException();

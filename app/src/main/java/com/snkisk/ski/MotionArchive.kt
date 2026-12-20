@@ -22,6 +22,10 @@ internal object MotionArchive {
 
     private val travelFiles = setOf("travel.csv", "travel-events.csv")
 
+    internal fun recordingFile(name: String, travel: Boolean): Boolean =
+        if (travel) name in travelFiles else name in standardFiles || name == "annotations.tmp" ||
+            (name.endsWith(".json.tmp") && name.removeSuffix(".tmp") in standardFiles)
+
     // Count existing export sources. The recovery marker only exists in an exported ZIP.
     data class StoredFiles(val bytes: Long, val count: Int)
 

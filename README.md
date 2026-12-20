@@ -35,6 +35,8 @@ While recording and stationary in a safe place, tap 目印を付ける to mark t
 
 In history, tap 区間を編集 on a completed session to label spans such as walking or standing still. Enter seconds from the start, leaving the end empty to include the exact recording end. You can fill either endpoint from a marker. The ZIP includes the edit history, including deleted labels.
 
+To free space, first check that you have saved the data you need. Open 記録品質を見る for one recording, then この記録を端末から削除. Confirming permanently removes that recording, its GPS data, label history, local notes and markers from this device. ZIPs already saved elsewhere remain available.
+
 ## iPhone
 
 Open [SkiMotion.xcodeproj](ios/Phone/SkiMotion.xcodeproj) with Xcode 16 or later. Select the SkiMotion scheme and an iPhone running iOS 16 or later. A physical device needs signing and Core Motion support. The simulator can display history without sensors.

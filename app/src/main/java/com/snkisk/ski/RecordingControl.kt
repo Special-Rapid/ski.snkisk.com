@@ -22,7 +22,8 @@ data class Progress(
     val paused: Boolean = false,
     val resumableGps: Boolean = false,
     val earlyReceipt: Boolean = false,
-    val outsideSession: Boolean = false
+    val outsideSession: Boolean = false,
+    val savedDirectory: String? = null
 ) {
     val needsTimingReview get() = clockWarning || earlyReceipt || outsideSession
 
@@ -44,7 +45,8 @@ data class RecordingState(
     val travelRequested: Boolean = false,
     val currentRate: Rate = profile.rate,
     val nextRate: Rate = currentRate,
-    val markers: MarkerState = MarkerState()
+    val markers: MarkerState = MarkerState(),
+    val removing: Boolean = false
 ) {
     val active get() = phase != Phase.IDLE && phase != Phase.FINISHED
 }
@@ -66,9 +68,21 @@ class RecordingControl {
 
     fun remove(callback: Consumer<RecordingState>) { observers.remove(callback) }
 
+    fun beginRemoval(): Boolean {
+        if (state.active || state.removing) return false
+        state = state.copy(removing = true)
+        return true
+    }
+
+    fun finishRemoval(directory: String?) {
+        if (!state.removing) return
+        state = if (directory != null && state.progress.savedDirectory == directory) RecordingState()
+            else state.copy(removing = false)
+    }
+
     fun begin(screenOff: Boolean, profile: CaptureProfile = CaptureProfile(),
               travelRequested: Boolean = false): String? {
-        if (state.active) return null
+        if (state.active || state.removing) return null
         writeMarker = null
         val id = UUID.randomUUID().toString()
         state = RecordingState(id, screenOff, Phase.STARTING, profile = profile, travelRequested = travelRequested)
