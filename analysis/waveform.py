@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import sys
 import time
 from zipfile import BadZipFile, ZipFile
@@ -18,6 +19,10 @@ from waveform_svg import render
 
 MAX_BYTES = 512 * 1024**2
 MAX_EXPANDED = 1536 * 1024**2
+MAX_FILES = 64
+MAX_DIRECTORY = 64 * 1024
+# PKWARE APPNOTE 4.3.16, fixed part of the end of central directory record.
+FOOTER = struct.Struct("<4s4H2IH")
 MAX_ROWS = 5_000_000
 MAX_RUNTIME = 180
 MAX_SPAN = 3 * 3600 * SECOND
@@ -116,11 +121,29 @@ class Trace:
                            "last_ns": self.last, "breaks": self.cuts, "axes": extrema}}
 
 
-def select(source, requested):
-    source.seek(0, os.SEEK_END)
-    limit(source.tell() <= MAX_BYTES)
+def check_directory(source, deadline):
+    """Read a bounded suffix before ZipFile allocates an entry for every member."""
+    limit(time.monotonic() <= deadline)
+    size = source.seek(0, os.SEEK_END)
+    limit(size <= MAX_BYTES)
+    offset = max(0, size - (FOOTER.size + 65535 + 20))
+    source.seek(offset)
+    tail = source.read(size - offset)
+    pos = tail.rfind(b"PK\x05\x06")
+    require(pos >= 0 and pos + FOOTER.size <= len(tail))
+    _, disk, first, local, total, length, start, comment = FOOTER.unpack_from(tail, pos)
+    # Mobile exports are ordinary single-volume archives with no ZIP64 locator.
+    require(disk == first == 0 and local == total)
+    require(pos + FOOTER.size + comment == len(tail) and start + length == offset + pos)
+    require(pos < 20 or tail[pos - 20:pos - 16] != b"PK\x06\x07")
+    limit(total <= MAX_FILES and length <= MAX_DIRECTORY)
+    limit(time.monotonic() <= deadline)
+
+
+def select(source, requested, deadline):
+    check_directory(source, deadline)
     with ZipFile(source) as archive:
-        limit(len(checked_members(archive)) <= 64)
+        limit(len(checked_members(archive)) <= MAX_FILES)
         limit(sum(i.file_size for i in archive.infolist()) <= MAX_EXPANDED)
         platform = read_json(archive, "metadata.json")["source"]
         require(platform in (ANDROID, IOS))
@@ -139,7 +162,7 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
     deadline = time.monotonic() + MAX_RUNTIME
     require(0 <= start < MAX_SPAN and 1 <= width <= 2048)
     require(span is None or 0 < span <= MAX_SPAN)
-    platform, names, duration = select(source, streams)
+    platform, names, duration = select(source, streams, deadline)
     if span is None and duration is None:
         raise TimelineError("The recording has no duration. Provide --seconds.")
     end = duration if span is None else start + span
@@ -147,6 +170,7 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
         end = min(end, duration)
     require(start < end <= MAX_SPAN)
     traces = {name: Trace() for name in names}
+    check_directory(source, deadline)
     for row_number, sample in enumerate(replay(source, names), 1):
         limit(row_number <= MAX_ROWS)
         if row_number % 1024 == 0:

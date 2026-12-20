@@ -117,6 +117,25 @@ class WaveformTests(unittest.TestCase):
         for secret in (PRIVATE, str(BASE), "2026-01-01", "private-path", "optional-private"):
             self.assertNotIn(secret, str(before))
 
+    def test_initial_directory_limits_precede_opening_zip(self):
+        source = single("gravity", XYZ)
+        for key in ("MAX_FILES", "MAX_DIRECTORY", "MAX_BYTES"):
+            with patch.object(waveform, key, 1), patch.object(waveform, "ZipFile") as reader:
+                with self.assertRaises(waveform.LimitError):
+                    waveform.analyze(source)
+                reader.assert_not_called()
+        with patch.object(waveform, "MAX_RUNTIME", -1), patch.object(waveform, "ZipFile") as reader:
+            with self.assertRaises(waveform.LimitError):
+                waveform.analyze(source)
+            reader.assert_not_called()
+
+    def test_standard_zip_comment_and_replay_share_the_same_bounded_reader(self):
+        source = single("gravity", XYZ)
+        original = waveform.analyze(source)
+        with ZipFile(source, "a") as archive:
+            archive.comment = b"local test note"
+        self.assertEqual(original, waveform.analyze(source))
+
     def test_limits_and_legacy_inputs(self):
         rows = [(0, 0, XYZ), (500 * MS, 501 * MS, XYZ)]
         source = make({"gravity": rows}, legacy=True)
