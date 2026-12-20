@@ -5,6 +5,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecordingControlTest {
+    @Test fun notifyClockWarningsWithoutConflatingEarlyReceiptsAndLargeOffsets() {
+        val early = Progress(earlyReceipt = true)
+        assertTrue(early.needsTimingReview)
+        assertEquals(R.string.early_recording, early.timingMessage(false))
+        assertEquals(R.string.early_finished, early.timingMessage(true))
+        val shifted = early.copy(clockWarning = true)
+        assertEquals(R.string.clock_warning, shifted.timingMessage(false))
+        assertEquals(R.string.clock_warning_finished, shifted.timingMessage(true))
+        val outside = shifted.copy(outsideSession = true)
+        assertEquals(R.string.outside_recording, outside.timingMessage(false))
+        assertEquals(R.string.outside_finished, outside.timingMessage(true))
+        assertFalse(Progress().needsTimingReview)
+    }
+
     @Test fun changesArePendingUntilResumeAndDoNotMutateTheStartingProfile() {
         val control = RecordingControl()
         val profile = CaptureProfile(rate = Rate.HIGH, position = Position.WAIST)

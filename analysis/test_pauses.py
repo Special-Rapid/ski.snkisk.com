@@ -130,6 +130,33 @@ class PauseTests(unittest.TestCase):
             with self.assertRaises(TimelineError):
                 list(replay(archive))
 
+    def test_early_measurement_over_pause_edge_does_not_create_a_long_dropout(self):
+        archive = fixture((0, 190, 210, 230, 960, 1000), receive=(0, 150, 170, 190, 920, 965))
+        result = inspect(archive)
+        stream = result["streams"][NAME]
+        self.assertIn("sample_during_pause", stream["issues"])
+        self.assertIn("negative_receipt_delay", stream["issues"])
+        self.assertIsNone(stream["measured_hz"])
+        self.assertEqual([s["count"] for s in stream["segments"]], [2, 2])
+        self.assertEqual((stream["gaps"], stream["max_interval_ns"]), (0, 190 * MS))
+        self.assertNotIn("measurement_gap", result["issues"])
+        self.assertEqual(result["screen_off_status"], "unknown")
+        with self.assertRaises(TimelineError):
+            list(replay(archive))
+
+    def test_pause_clips_the_leading_measurement_in_an_invalid_pair(self):
+        archive = fixture((100, 450, 960), receive=(100, 180, 960))
+        stream = inspect(archive)["streams"][NAME]
+        self.assertIn("sample_during_pause", stream["issues"])
+        self.assertIsNone(stream["measured_hz"])
+        self.assertEqual((stream["gaps"], stream["max_interval_ns"]), (0, 100 * MS))
+
+    def test_real_gap_after_a_pause_with_a_conflicting_sample_stays_visible(self):
+        archive = fixture((100, 220, 1200), duration=1300, receive=(100, 180, 1201))
+        stream = inspect(archive)["streams"][NAME]
+        self.assertIn("sample_during_pause", stream["issues"])
+        self.assertEqual((stream["gaps"], stream["max_interval_ns"]), (1, 300 * MS))
+
     def test_invalid_timeline_cannot_hide_a_gap(self):
         def wrong_count(rows, files):
             files["end.json"].update(pause_count=2)

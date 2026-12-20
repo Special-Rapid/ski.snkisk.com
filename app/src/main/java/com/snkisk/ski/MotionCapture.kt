@@ -180,7 +180,8 @@ internal class MotionCapture(
         }
         return Progress((now - log.start) / 1_000_000_000L, states,
             capabilities.keys.any { log.receiving(it, now) }, log.sampleCount(), log.clockWarning(),
-            travel?.message, travel?.active == true, log.paused(), travel?.resumable == true)
+            travel?.message, travel?.active == true, log.paused(), travel?.resumable == true,
+            log.earlyReceipt(), log.outsideSession())
     }
 
     /** Registration completes on the writer before input is drained, even on an immediate stop. */

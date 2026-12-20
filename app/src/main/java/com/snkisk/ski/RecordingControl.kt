@@ -20,8 +20,19 @@ data class Progress(
     val travel: String? = null,
     val usingGps: Boolean = false,
     val paused: Boolean = false,
-    val resumableGps: Boolean = false
-)
+    val resumableGps: Boolean = false,
+    val earlyReceipt: Boolean = false,
+    val outsideSession: Boolean = false
+) {
+    val needsTimingReview get() = clockWarning || earlyReceipt || outsideSession
+
+    fun timingMessage(finished: Boolean): Int = when {
+        outsideSession -> if (finished) R.string.outside_finished else R.string.outside_recording
+        clockWarning -> if (finished) R.string.clock_warning_finished else R.string.clock_warning
+        earlyReceipt -> if (finished) R.string.early_finished else R.string.early_recording
+        else -> error("No timing warning")
+    }
+}
 
 data class RecordingState(
     val id: String = "",

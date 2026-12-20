@@ -310,7 +310,7 @@ public final class MainActivity extends Activity {
         rows.forEach((type, row) -> {
             String text = progress.getStreams().getOrDefault(type, (String) row.getTag());
             row.setText(text);
-            row.setTextColor(text.contains("なし") || text.contains("失敗") || text.contains("要確認") ? RED : INK);
+            row.setTextColor(text.contains("なし") || text.contains("失敗") || text.contains("要確認") || text.contains("受信先行") ? RED : INK);
         });
         if (progress.getStreams().isEmpty()) showSelectedSensors();
         message.setTextColor(TEAL);
@@ -341,9 +341,9 @@ public final class MainActivity extends Activity {
             case RECORDING:
                 title.setText(elapsed(progress.getSeconds()));
                 String status = !progress.getReceiving() ? "データを受信していません"
-                        : progress.getClockWarning() ? getString(R.string.clock_warning) : "端末内に保存中";
+                        : progress.getNeedsTimingReview() ? getString(progress.timingMessage(false)) : "端末内に保存中";
                 if (!status.contentEquals(message.getText())) message.setText(status);
-                message.setTextColor(progress.getReceiving() && !progress.getClockWarning() ? TEAL : RED);
+                message.setTextColor(progress.getReceiving() && !progress.getNeedsTimingReview() ? TEAL : RED);
                 break;
             case STOPPING:
                 title.setText("保存中");
@@ -362,8 +362,8 @@ public final class MainActivity extends Activity {
                 } else if (progress.getTotalSamples() == 0) {
                     message.setText("受信したデータはありません");
                     message.setTextColor(RED);
-                } else if (progress.getClockWarning()) {
-                    message.setText(R.string.clock_warning_finished);
+                } else if (progress.getNeedsTimingReview()) {
+                    message.setText(progress.timingMessage(true));
                     message.setTextColor(RED);
                 } else message.setText(R.string.export_available);
                 break;

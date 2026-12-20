@@ -4,6 +4,10 @@
     <string name="export_writing">ZIPを書き出しています</string>
     <string name="export_saved">ZIPを保存しました</string>
     <string name="export_failed">ZIP保存失敗。元の記録は端末に残っています</string>
+    <string name="early_recording">測定時刻より早い受信があります。記録は続いています。</string>
+    <string name="early_finished">受信時刻が測定時刻より早い記録です。履歴で記録品質を確認できます。</string>
+    <string name="outside_recording">開始より前の時刻を検出しました。記録は続いています。</string>
+    <string name="outside_finished">記録時間の範囲外のデータがあります。履歴で記録品質を確認できます。</string>
     <string name="clock_warning">時刻のずれを検出しました。記録は続いています。</string>
     <string name="clock_warning_finished">時刻にずれがあります。履歴からZIPを保存して確認してください。</string>
     <string name="travel_off">この記録ではGPSを使いません</string>

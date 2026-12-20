@@ -103,6 +103,15 @@ class Pauses:
             longest = max(longest, self.starts[i] - self.resumes[i - 1])
         return longest
 
+    def active_gap(self, before, now):
+        """Clip an invalid pair to the active timeline for gap diagnostics only."""
+        left, right = bisect_right(self.resumes, before), bisect_right(self.resumes, now)
+        if left < len(self.starts):
+            before = min(before, self.starts[left])
+        if right < len(self.starts):
+            now = min(now, self.starts[right])
+        return self.span(before, left, now, right)
+
     def windows(self, end):
         for i, t in enumerate(self.starts):
             yield t, self.resumes[i] if i < len(self.resumes) else end
@@ -328,7 +337,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan):
         if abs(wall_delta - (received - anchor_elapsed) / SECOND) > 1:
             clock_shifts += 1
             anchor_utc, anchor_elapsed = utc, received
-        if duration is not None and max(t, received) > duration:
+        if min(t, received) < 0 or (duration is not None and max(t, received) > duration):
             issues.add("outside_session")
         if not row["values_native"].strip() or not all(
                 math.isfinite(float(v)) for v in row["values_native"].split()):
@@ -351,11 +360,13 @@ def measure(archive, name, metadata, windows, duration, pauses, plan):
             delta = t - last
             duplicates += delta == 0
             reversals += delta < 0
-            if current == segment:
+            if current is not None and current == segment:
                 pairs += 1
                 elapsed += delta
-            elif not reversals and segment is not None and current is not None:
-                delta = pauses.span(last, segment, t, current)
+            elif delta > 0:
+                # A conflicting timestamp still invalidates the rate and is never
+                # reassigned to a segment. Pause time cannot count as a dropout.
+                delta = pauses.active_gap(last, t)
             gaps += delta > GAP
             max_interval = delta if max_interval is None else max(max_interval, delta)
         last, segment = t, current
@@ -391,7 +402,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan):
         "max_interval_ns": max_interval, "max_delay_ns": max_delay, "min_delay_ns": min_delay,
         "early_receipts": early, "clock_shifts": clock_shifts,
         "measured_hz": (rate(pairs + 1, 0, elapsed) if not duplicates and not reversals
-                        and "sample_during_pause" not in issues else None),
+                        and not {"outside_session", "sample_during_pause"} & issues else None),
         "segments": segments,
         "screen_off": [item.report() for item in intervals],
         "issues": sorted(issues),
@@ -450,6 +461,10 @@ def inspect(source, minimum_seconds=None):
                 issues.add("stream_inconsistent")
             if quality is not None:
                 require(isinstance(quality.get(name), dict))
+                if duration is not None and "outside_session" in quality[name]:
+                    outside = quality[name]["outside_session"]
+                    if type(outside) is not bool or outside != ("outside_session" in stream["issues"]):
+                        issues.add("summary_mismatch")
                 if plan and "resume_failures" in quality[name]:
                     failed = quality[name]["resume_failures"]
                     if type(failed) is not int or failed != sum(name in item.failed for item in plan):

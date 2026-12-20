@@ -152,6 +152,37 @@ class SessionQualityTest {
         assertTrue(row.needsReview)
     }
 
+    @Test fun onlyOutOfBoundsRowsSuppressOtherwiseComputableRates() {
+        for ((measured, received) in listOf(-1L to 2L, 1L to -1L, 2_000_000_001L to 30_000_000L,
+            20_000_000L to 2_000_000_001L)) {
+            val dir = record(0L to 0L, measured to received)
+            val report = SessionQuality.read(dir)
+            assertTrue(report.consistent && report.needsClockReview && report.hasOutsideTimes)
+            assertEquals(2L, report.row().count)
+            assertEquals(true, report.row().outsideSession)
+            assertNull(report.row().measuredHz)
+            val raw = JSONObject(File(dir, "recording-quality.json").readText()).getJSONObject("gravity")
+            assertTrue(raw.has("measured_hz") && raw.isNull("measured_hz"))
+        }
+        val valid = SessionQuality.read(record(0L to 0L, 2_000_000_000L to 2_000_000_000L))
+        assertEquals(false, valid.row().outsideSession)
+        assertEquals(0.5, valid.row().measuredHz)
+    }
+
+    @Test fun invalidBoundsFlagsCannotConfirmAStoredFrequency() {
+        val dir = record(0L to 0L, 20_000_000L to 20_000_000L)
+        val file = File(dir, "recording-quality.json")
+        val summary = JSONObject(file.readText())
+        for (invalid in listOf("false", "true", 0, JSONObject.NULL)) {
+            summary.getJSONObject("gravity").put("outside_session", invalid)
+            file.writeText(summary.toString())
+            val report = SessionQuality.read(dir)
+            assertFalse(report.consistent)
+            assertEquals(2L, report.row().count)
+            assertNull(report.row().measuredHz)
+        }
+    }
+
     @Test fun onlyEarlyReceiptsHaveNoPositiveDelay() {
         val dir = record(12_040_000L to 0L, 22_040_000L to 11_000_000L)
         val report = SessionQuality.read(dir)
@@ -179,12 +210,13 @@ class SessionQualityTest {
         val file = File(dir, "recording-quality.json")
         val old = JSONObject(file.readText())
         val row = old.getJSONObject("gravity")
-        listOf("max_early_ns", "reversals", "duplicates").forEach { row.remove(it) }
+        listOf("max_early_ns", "reversals", "duplicates", "outside_session").forEach { row.remove(it) }
         file.writeText(old.toString())
         val csv = File(dir, "gravity.csv")
         val original = csv.readBytes()
         val report = SessionQuality.read(dir)
         assertTrue(report.consistent && report.needsClockReview)
+        assertNull(report.row().outsideSession)
         assertEquals(50.0, report.row().measuredHz)
         assertNull(report.row().reversals)
         assertNull(report.row().duplicates)

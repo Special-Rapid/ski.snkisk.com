@@ -251,6 +251,67 @@ public class SessionTest {
         assertTrue(archive().get("end.json").contains("unclean"));
     }
 
+    @Test public void earlyReceiptIsDistinctFromClockMismatchAndDoesNotChangeCsv() throws IOException {
+        start();
+        session.sample("gravity", base + 12_000_000L, base, Instant.EPOCH, 3, new float[]{1});
+        assertTrue(session.earlyReceipt());
+        assertFalse(session.clockWarning());
+        assertFalse(session.outsideSession());
+        assertTrue(session.state("gravity", base + 15_000_000L).contains("受信先行"));
+        session.finish("stopped", base + 12_000_000L, Instant.EPOCH.plusMillis(12));
+        assertFalse(session.outsideSession());
+        Map<String,String> files = archive();
+        assertTrue(files.get("gravity.csv").contains(",12000000,0,"));
+        assertTrue(files.get("recording-quality.json").contains("\"outside_session\":false"));
+    }
+
+    @Test public void earlyObservationAtOrAcrossThePauseBoundaryHidesTheRate() throws IOException {
+        start();
+        measured(0);
+        session.sample("gravity", base + 200_000_000L, base + 170_000_000L,
+                Instant.EPOCH.plusMillis(170), 3, new float[]{1});
+        session.pause(base + 200_000_000L);
+        session.resume(base + 900_000_000L, Rate.STANDARD, name -> true);
+        measured(960);
+        measured(1000);
+        session.finish("stopped", base + 1_100_000_000L, Instant.EPOCH.plusMillis(1100));
+        String data = archive().get("recording-quality.json");
+        assertTrue(data.contains("\"measured_hz\":null,"));
+        assertTrue(data.contains("\"outside_session\":false"));
+        assertTrue(data.contains("\"pause_coverage_warning\":true"));
+        assertTrue(data.contains("\"gaps\":null"));
+        assertTrue(data.contains("\"max_interval_ns\":null"));
+    }
+
+    @Test public void pauseCannotBeMisreportedAsALongDropout() throws IOException {
+        start();
+        measured(100);
+        session.sample("gravity", base + 450_000_000L, base + 180_000_000L,
+                Instant.EPOCH.plusMillis(180), 3, new float[]{1});
+        session.pause(base + 200_000_000L);
+        session.resume(base + 900_000_000L, Rate.STANDARD, name -> true);
+        measured(960);
+        session.finish("stopped", base + 1_100_000_000L, Instant.EPOCH.plusMillis(1100));
+        String data = archive().get("recording-quality.json");
+        assertTrue(data.contains("\"measured_hz\":null"));
+        assertTrue(data.contains("\"pause_coverage_warning\":true"));
+        assertTrue(data.contains("\"max_interval_ns\":null"));
+        assertTrue(data.contains("\"gaps\":null"));
+        assertTrue(archive().get("gravity.csv").contains(",450000000,180000000,"));
+    }
+
+    @Test public void finalBoundsCheckIncludesEveryMeasurementAndReceipt() throws IOException {
+        start();
+        session.sample("gravity", base + 27_000_000, base + 1, Instant.EPOCH, 3, new float[]{1});
+        session.sample("gravity", base + 3, base + 2, Instant.EPOCH, 3, new float[]{2});
+        assertFalse(session.outsideSession());
+        session.finish("stopped", base + 20_000_000L, Instant.EPOCH.plusMillis(20));
+        assertTrue(session.outsideSession());
+        assertTrue(session.state("gravity", base + 20_000_000L).contains("時刻要確認"));
+        assertTrue(archive().get("recording-quality.json").contains("\"outside_session\":true"));
+        assertEquals(2, session.sampleCount());
+    }
+
     @Test public void recordsClockStepsWithoutAdjustingNativeTimes() throws IOException {
         start();
         session.sample("gravity", base + 100, base, Instant.EPOCH, 3, new float[]{1});
