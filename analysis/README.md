@@ -40,6 +40,20 @@ Exit 0 means the archive and motion counts passed and the optional copy, if requ
 
 Limits are 2 GiB per recording ZIP, 4 GiB expanded, 64 stored or DEFLATE members with a 64 KiB directory, 16 million motion rows and a 900-second processing budget checked between batches. Use a single-volume mobile export without ZIP64. The existing quality and replay input limits also apply.
 
+## Optional Android GPS checks
+
+Run this command only for a private Android export you want to inspect. It reads the optional [travel files](../app/README.md) and timing metadata. It does not replay individual GPS values or modify the recording. The default motion and waveform commands do not select GPS.
+
+```sh
+python3 -B analysis/travel_quality.py session-gps.zip
+```
+
+- `not_included` means neither optional file is in the ZIP. This is expected in a standard export. It does not establish whether the phone acquired GPS. `incomplete_pair` means one file is missing. `no_receipts` means both files were supplied but the travel table has no measurements. Check `terminal` for a normal stop, denied permission, approximate access, disabled or unavailable GPS, or failure.
+- The requested interval is one second. A gap here is at least five seconds. The report separates measurement gaps between consecutive readings, receipt gaps including each active interval's edges, and the logger's explicit `silent_events`. Delivery delays and scheduling can make the counts differ. The longest initial wait is taken across subscriptions with a first receipt. Intentional pauses reset both clocks. A stopped subscription does not accumulate more waiting time. A gap cannot give an exact number of missing updates.
+- The four field summaries count speed, movement bearing and their accuracy estimates independently. Zero is present. A missing fraction with no rows is `null`. A bearing crossing north never contributes an angle or inferred turn. The report also flags timing, sequence and status inconsistencies. It contains counts and durations, never coordinates or individual measurements. Keep it private.
+
+Exit 0 means no issues reported, including a standard export with neither optional file. Exit 1 calls for reviewing the issues. Exit 2 indicates unreadable or unsupported input, inconsistent events or a processing limit. With both files present, use a completed Android recording of up to three hours. Each travel file is limited to 32 MiB and 100,000 rows. The command allows 60 seconds of processing, a ZIP of up to 2 GiB with at most 64 entries and a 64 KiB directory. It performs no full archive or motion quality check.
+
 ## Replay and comparison
 
 Use Python 3.9 or later. Only data from a normal stop or time limit is replayed. For Android, check the archive first with the quality CLI above. Replay checks the selected streams and does not establish archive completeness, valid skiing movements or real phone alignment.
