@@ -54,14 +54,20 @@ def instant(text):
     return datetime.fromisoformat(whole)
 
 
+def unique_fields(pairs):
+    result = dict(pairs)
+    require(len(pairs) == len(result))
+    return result
+
+
 def read_json(archive, name):
     require(archive.getinfo(name).file_size <= 1024 * 1024)
-    data = json.loads(archive.read(name))
+    data = json.loads(archive.read(name), object_pairs_hook=unique_fields)
     require(isinstance(data, dict))
     return data
 
 
-def read_csv(archive, name, required):
+def read_csv(archive, name, required, *, exact=False):
     # The logger always writes one physical line per sample. Bound the byte
     # count and field count before decoding or asking csv to allocate a row.
     with archive.open(name) as source:
@@ -75,7 +81,10 @@ def read_csv(archive, name, required):
             text = line.decode("utf-8-sig" if header is None else "utf-8")
             fields = next(csv.reader([text], strict=True))
             if header is None:
-                require(required.issubset(fields) and len(set(fields)) == len(fields))
+                if exact:
+                    require(tuple(fields) == tuple(required))
+                else:
+                    require(required.issubset(fields) and len(set(fields)) == len(fields))
                 header = fields
             else:
                 require(len(fields) == len(header))
@@ -251,7 +260,7 @@ class Plan:
     failed: frozenset
 
 
-def recording_plan(pauses, duration, requested, active, end, issues):
+def recording_plan(pauses, duration, requested, active, end, issues, *, projected=False):
     """Bind changes only to their resume instant. Never guess settings after a broken event."""
     if (not duration or end["reason"] not in CLEAN_ENDS or
             issues & {"invalid_pause_transitions", "invalid_event_order", "pause_summary_mismatch"}):
@@ -278,7 +287,8 @@ def recording_plan(pauses, duration, requested, active, end, issues):
     for index, start in enumerate((0,) + pauses.resumes):
         stop = pauses.starts[index] if index < len(pauses.starts) else duration
         missing = frozenset(failed.get(index, ()))
-        if (missing and missing == active) or (index in changes and
+        # A subset may lose every included channel while an omitted sensor keeps recording.
+        if (not projected and missing and missing == active) or (index in changes and
                 (requested not in targets.values() or requested == changes[index])):
             issues.add("invalid_segment_settings")
             return []
