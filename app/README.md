@@ -28,6 +28,14 @@ Open センサーを確認 and tap 5秒間試す while stationary. The dialog re
 
 Each attempt has its own listener. It accepts callbacks on the main thread for up to five seconds, keeps a count and the last reported components in memory and refreshes the display about every 400 ms. The mean rate uses the first and last measurement times. Repeated, reversed or out-of-window measurements invalidate the rate. An early receipt makes it provisional. Ending the trial leaves the last values in the dialog. Closing the dialog, leaving the activity or starting a recording releases the listener. A rotation does not restart the trial.
 
+After a full five seconds, the dialog also estimates phone movement from the selected accelerometer and gyroscope. Place the phone on a stationary surface and leave it untouched. The first second is for setting it down. Only measurements from the last four seconds contribute to this estimate.
+
+- Acceleration spread is the root mean square (RMS) distance from the mean three-axis vector. The peak is the largest such distance. Compare the length of the mean vector with 9.80665 m/s². Angular speed uses the RMS and maximum lengths of the gyroscope vectors.
+- Experimental movement indicators are acceleration spread above 0.15 m/s² or peak above 0.6 m/s², or angular speed above 0.05 rad/s RMS or 0.20 rad/s peak. If none applies but the gravity difference exceeds 0.35 m/s², the result is inconclusive.
+- Both selected streams need 80–2048 samples each, gaps including the edges and delivery delays of at most 250 ms, finite values and an accuracy report of at least low. Each stream also needs consistent measurement times and no early receipts throughout the trial. A missing channel, interruption or insufficient data prevents a low-motion result.
+
+These indicators need testing on physical devices. They cannot distinguish all motion from sensor noise or drift. They do not calibrate the phone, certify safety or block a recording. A retry starts fresh.
+
 No session files, foreground service or wake lock are created. To check isolation, compare the history count before and after the trial. Start a normal recording and verify that each active channel's sequence begins at 1. The preview is unavailable while recording or paused.
 
 ### Additional sensors
