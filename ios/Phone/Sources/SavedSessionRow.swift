@@ -6,12 +6,19 @@ struct SavedSessionRow: View {
     let preparing: Bool
     let request: () -> Void
     let cancel: () -> Void
+    var note: SessionNote? = nil
+    var editNote: (() -> Void)? = nil
     @State private var showingQuality = false
     @Environment(\.colorScheme) private var scheme
     private var colors: PhonePalette { PhonePalette(scheme) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let title = note?.text.title, !title.isEmpty {
+                Text(verbatim: title).font(.title3.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("noteHeading")
+            }
             if let date = session.date {
                 Text(date.formatted(date: .abbreviated, time: .standard))
                     .font(.headline).accessibilityAddTraits(.isHeader)
@@ -62,6 +69,17 @@ struct SavedSessionRow: View {
                 if !session.canShare { Text("共有できるデータがありません。") }
             } else {
                 Text("保存の完了を確認できないため共有できません。").foregroundStyle(colors.warning)
+            }
+            if session.canEditNote, let editNote {
+                if let note {
+                    Button(action: editNote) {
+                        Label(note.text == NoteText() ? "メモを追加" : "メモを編集", systemImage: "square.and.pencil")
+                            .font(.headline).frame(minHeight: 44)
+                    }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
+                        .accessibilityIdentifier("editNote")
+                } else {
+                    Text("メモを読み込めませんでした。").foregroundStyle(colors.warning)
+                }
             }
             if preparing {
                 HStack {

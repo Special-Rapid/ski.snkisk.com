@@ -6,6 +6,7 @@ struct HistoryView: View {
     @StateObject private var model: HistoryModel
     @State private var selected: SavedSession?
     @State private var sharing = false
+    @State private var editing: SavedSession?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
@@ -29,7 +30,8 @@ struct HistoryView: View {
                         ForEach(sessions) { session in
                             SavedSessionRow(session: session, busy: model.preparing != nil,
                                             preparing: model.preparing == session.id,
-                                            request: { selected = session }, cancel: model.cancel)
+                                            request: { selected = session }, cancel: model.cancel,
+                                            note: model.notes[session.id], editNote: { editing = session })
                             Divider()
                         }
                     } else {
@@ -58,6 +60,11 @@ struct HistoryView: View {
         .onChange(of: model.share?.id) { value in
             guard value != nil else { return }
             if phase == .active { sharing = true } else { model.closeShare() }
+        }
+        .sheet(item: $editing) { session in
+            if let note = model.notes[session.id] {
+                NoteEditor(session: session, note: note, model: model)
+            }
         }
         .sheet(isPresented: $sharing, onDismiss: model.closeShare) {
             if let file = model.share {

@@ -434,6 +434,7 @@ struct PhoneTests {
         history.closeShare()
         let remaining = try manager.contentsOfDirectory(atPath: store.temporary.path)
         precondition(remaining.isEmpty && manager.fileExists(atPath: channel.path))
+        try await checkNotes(store, clean: clean, partial: partial)
         try await verifyStorage(store)
         print("Verified phone availability, foreground loss, storage, stop races, rates, late callbacks, history and ZIP lifetime.")
     }
