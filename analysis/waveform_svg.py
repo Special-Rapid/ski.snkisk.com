@@ -8,10 +8,16 @@ from session_quality import SECOND
 NAMES = {
     "gravity": "重力", "accelerometer": "加速度", "linear-acceleration": "線形加速度",
     "gyroscope": "角速度（生ジャイロ）", "rotation-rate": "角速度（処理済み）",
+    "accelerometer-uncalibrated": "未校正の加速度", "gyroscope-uncalibrated": "未校正の角速度",
+    "magnetometer": "磁場", "magnetometer-uncalibrated": "未校正の磁場",
+    "accelerometer-uncalibrated-bias": "加速度の推定バイアス",
+    "gyroscope-uncalibrated-bias": "角速度の推定ドリフト",
+    "magnetometer-uncalibrated-bias": "磁場の推定オフセット",
+    "geomagnetic-rotation-vector": "相対姿勢（地磁気回転ベクトル）",
     "rotation-vector": "相対姿勢（回転ベクトル）",
     "game-rotation-vector": "相対姿勢（ゲーム回転ベクトル）", "attitude": "相対姿勢",
 }
-UNITS = {"m/s^2": "m/s²", "rad/s": "rad/s", "relative_xyzw": "xyzw"}
+UNITS = {"uT": "µT", "m/s^2": "m/s²", "rad/s": "rad/s", "relative_xyzw": "xyzw"}
 COLORS = ("#006b70", "#305cba", "#ac441f", "#713d99")
 INK, MUTE, RULE = "#132d43", "#415b70", "#d9e3eb"
 LEFT, SPAN, LANE = 130, 1092, 70
@@ -92,7 +98,10 @@ def render(report, traces):
         bottom = chart + LANE * max(1, len(trace.columns))
         stats = (f"表示 {trace.in_view:,} 件　　全体 {trace.samples:,} 件　　250 ms超 {trace.gaps:,} 回"
                  f"　　欠番 {trace.missing:,} 件　　受信先行 {trace.early:,} 件")
-        warning = trace.gaps or trace.missing or trace.early or not trace.in_view
+        if trace.bias:
+            stats = (f"表示 {trace.in_view:,} 件　　推定値あり {trace.samples:,} 件"
+                     f"　　推定値なし {trace.unavailable:,} 件")
+        warning = trace.gaps or trace.missing or trace.early or trace.unavailable or not trace.in_view
         out.extend([
             f'<rect x="24" y="{top}" width="1232" height="{bottom - top + 44}" fill="#fff"/>',
             label(44, top + 40, NAMES[name] + "   " + UNITS[trace.unit], 22, INK, 600),
@@ -106,11 +115,12 @@ def render(report, traces):
             if width >= 90 and trace.columns:
                 out.append(label(round(x + width / 2, 3), chart + 23, "一時停止", 14, MUTE, 500, "middle"))
         if not trace.columns:
-            out.append(label(LEFT, chart + 42, "この時間帯には測定値がありません", 18, COLORS[2]))
+            message = "この時間帯には推定値がありません" if trace.bias else "この時間帯には測定値がありません"
+            out.append(label(LEFT, chart + 42, message, 18, COLORS[2]))
         for x, text in ticks:
             out.append(f'<path d="M{x} {chart}V{bottom}" stroke="{RULE}"/>')
             out.append(label(x, bottom + 25, text, 14, MUTE, 400, "end" if x == LEFT + SPAN else "middle"))
-        if trace.columns and (trace.gaps or trace.missing):
+        if trace.columns and (trace.gaps or trace.missing or trace.unavailable):
             markers = []
             for column in trace.columns[0]:
                 if column.warning:

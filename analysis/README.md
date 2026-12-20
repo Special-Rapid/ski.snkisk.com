@@ -35,7 +35,7 @@ By default the tool prints a summary at full speed. The optional `--samples` fla
 
 - `--order measured` is the default. Use `received` to replay batches in receipt order. Equal times across streams use stream name, then sequence. Offsets stay in integer ns relative to session start, including per-stream startup delay. Time reversals and duplicate measurement times stop replay. Missing sequences and intervals over 250 ms are flagged. There is no interpolation.
 - Speed 0 runs immediately. Speeds 0.1 through 1000 schedule events from a shared monotonic origin for up to three hours of recorded offsets. Timing depends on the host and the consumer.
-- Exit 0 means processing finished without timing or matching warnings. Exit 1 indicates missing sequences, measurement gaps, early receipts, unmatched times or incompatible attitude start times. Exit 2 indicates invalid input or an unsupported selection. Review `max_difference` independently of the exit code.
+- Exit 0 means processing finished without timing or matching warnings. Exit 1 indicates missing sequences, measurement gaps, early receipts, unmatched times, unavailable bias estimates on a requested uncalibrated stream or incompatible attitude start times. Exit 2 indicates invalid input or an unsupported selection. Review `max_difference` independently of the exit code.
 - Comparison matches **exact relative measurement times**. It reports unmatched counts and the maximum Euclidean vector distance or shortest angular distance (radians). Different initial attitude times or no overlapping measurements yield a null difference. This is intended for paired synthetic inputs. Two independently started devices require separate synchronization.
 
 ### Android pauses
@@ -88,6 +88,29 @@ The **synthetic iOS contract** uses source `iOS Core Motion`, clock `systemUptim
 
 The conversion fixtures use the [Android motion sensor conventions](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion), [Apple acceleration example](https://developer.apple.com/tutorials/sample-apps/bubblelevel) and [Apple attitude reference frames](https://developer.apple.com/documentation/coremotion/cmattitudereferenceframe).
 
+### Extra Android streams
+
+Select these channels explicitly with `--stream`. Default replay retains its original selections. An archive containing only extra channels needs at least one explicit selection. Android stores the [native sensor values](../app/README.md#additional-sensors) in the original CSV.
+
+| Stream | `values` | Additional data in `--samples` |
+| --- | --- | --- |
+| `accelerometer-uncalibrated` | xyz in m/s² | `bias` in m/s² |
+| `gyroscope-uncalibrated` | xyz in rad/s | `bias` in rad/s |
+| `magnetometer-uncalibrated` | xyz in µT | `bias` in µT |
+| `magnetometer` | xyz in µT | None |
+| `geomagnetic-rotation-vector` | Relative xyzw rotation from the first sample | `heading_accuracy_rad` when supplied and nonnegative |
+
+For an uncalibrated sample, the first three components are measurements. If all six components are present, the last three are device estimates. With only three components the estimate is null. Other component counts are rejected. Replay never subtracts an estimate. Magnetic field units use `uT` in JSON. A missing heading accuracy is null. The fifth rotation component does not affect the orientation calculation.
+
+`bias_samples` and `heading_accuracy_samples` count available estimates. Comparison of two streams of the same uncalibrated type keeps `max_difference` for measurements and reports `bias_matched_times` and `max_bias_difference` separately. Only times with estimates on both sides contribute to that second distance. With no pairs the distance is null.
+
+```sh
+python3 -B analysis/replay.py /path/to/android.zip --stream gyroscope-uncalibrated --samples
+python3 -B analysis/waveform.py /path/to/android.zip --stream gyroscope-uncalibrated --stream geomagnetic-rotation-vector --output /path/to/new-gyro-view
+```
+
+The chart gives estimates their own three axes and a separate scale. A missing estimate breaks only those lines. Each uncalibrated stream in the waveform report nests its estimate counts and visible extrema under `bias`. The measured axes retain their original counts. Choose a subset of streams for large sessions and observe the archive and processing limits below.
+
 ## Offline waveforms
 
 Run [waveform.py](waveform.py) with a completed Android or iPhone recording and a new output directory on a private local volume. Use the Python version and test command at the top of this file.
@@ -103,6 +126,6 @@ The default channels are active gravity, linear acceleration, Android gyroscope 
 
 `summary.json` and stdout carry the same machine-readable report. The `streams` entries include total counts, sequence and timing warnings, largest measurement interval and signed receipt delay bounds in ns. Each `window` reports visible counts, first and last measurement times, breaks and per-axis extrema in the channel unit. A negative delay means an early receipt. The outputs exclude identifiers, device uptime, absolute timestamps, file paths and GPS data. They still contain movement patterns. Keep the entire directory private.
 
-Exit 0 means rendering completed without a detected timing warning. Exit 1 produces both outputs and marks a warning or a channel empty in the window. Exit 2 indicates invalid input, unavailable streams, no visible measurements, a processing limit or an output error. Existing directories are left untouched. This checks the selected motion channels only. Check Android archive completeness separately with the quality CLI.
+Exit 0 means rendering completed without a detected timing warning. Exit 1 produces both outputs and marks a timing warning, missing bias estimates or a channel empty in the window. Exit 2 indicates invalid input, unavailable streams, no visible measurements, a processing limit or an output error. Existing directories are left untouched. This checks the selected motion channels only. Check Android archive completeness separately with the quality CLI.
 
 The tool accepts ordinary single-volume mobile ZIPs up to 512 MiB, 64 entries and 1.5 GiB of declared expanded data. Before each ZIP open, it checks the [end of central directory record](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT) in a bounded suffix and limits the directory to 64 KiB. ZIP64 and split archives are unsupported. It processes at most 5 million selected rows with a 180-second processing budget checked periodically, including after rendering. The visible interval lies within the first three hours. The chart keeps 1 to 2048 columns (default 1000) and up to 2048 in-window breaks per stream. It does not extract the ZIP or buffer the entire stream.

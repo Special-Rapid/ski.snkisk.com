@@ -19,9 +19,13 @@ ANDROID = "Android SensorEvent"
 IOS = "iOS Core Motion"
 ELAPSED = "sessionElapsed"
 RELATIVE_COLUMNS = COLUMNS - {"native_timestamp_ns", "received_utc"} | {"status"}
-ATTITUDES = {"rotation-vector", "game-rotation-vector", "attitude"}
+GEOMAGNETIC = "geomagnetic-rotation-vector"
+UNCALIBRATED = {"accelerometer-uncalibrated": "m/s^2", "gyroscope-uncalibrated": "rad/s",
+                "magnetometer-uncalibrated": "uT"}
+EXTRA = set(UNCALIBRATED) | {"magnetometer", GEOMAGNETIC}
+ATTITUDES = {"rotation-vector", "game-rotation-vector", "attitude", GEOMAGNETIC}
 COMMON = {"gravity", "linear-acceleration", "gyroscope", "accelerometer"}
-SUPPORTED = {ANDROID: COMMON | {"rotation-vector", "game-rotation-vector"},
+SUPPORTED = {ANDROID: COMMON | EXTRA | {"rotation-vector", "game-rotation-vector"},
              IOS: COMMON | {"attitude", "rotation-rate"}}
 
 
@@ -75,6 +79,16 @@ class Sample:
     interval_ns: int = None
 
 
+@dataclass(frozen=True)
+class UncalibratedSample(Sample):
+    bias: tuple = None
+
+
+@dataclass(frozen=True)
+class GeomagneticSample(Sample):
+    heading_accuracy_rad: float = None
+
+
 def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses()):
     start = number(metadata["start_ns"])
     require(start >= 0)
@@ -105,6 +119,7 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
                 raise TimelineError("Reversed receipt timestamps.")
         raw = tuple(float(v) for v in row["values_native"].split())
         require(all(math.isfinite(v) and abs(v) <= 1e12 for v in raw))
+        kind, extra = Sample, ()
         if name in ATTITUDES:
             q = device_to_reference(raw, metadata)
             if origin is None:
@@ -113,6 +128,17 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
             if last_rotation and sum(a*b for a, b in zip(last_rotation, values)) < 0:
                 values = tuple(-v for v in values)
             last_rotation, unit = values, "relative_xyzw"
+            if name == GEOMAGNETIC:
+                # The optional fifth value describes heading accuracy, not orientation.
+                accuracy = raw[4] if len(raw) == 5 and raw[4] >= 0 else None
+                kind, extra = GeomagneticSample, (accuracy,)
+        elif name in UNCALIBRATED:
+            require(len(raw) in (3, 6))
+            values, unit = raw[:3], UNCALIBRATED[name]
+            kind, extra = UncalibratedSample, (raw[3:] or None,)
+        elif name == "magnetometer":
+            require(len(raw) == 3)
+            values, unit = raw, "uT"
         else:
             require(len(raw) == 3)
             if name in ("gyroscope", "rotation-rate"):
@@ -127,7 +153,8 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
         interval = (pauses.span(None, 0, t, segment) if previous is None else
                     pauses.span(previous.measured_ns, previous.segment, t, segment))
         gap = interval is not None and interval > GAP
-        previous = Sample(name, t, receipt, sample, values, unit, sample - sequence - 1, gap, segment, interval)
+        previous = kind(name, t, receipt, sample, values, unit, sample - sequence - 1,
+                        gap, segment, interval, *extra)
         sequence = sample
         yield previous
     require(previous is not None and (frames is None or sequence == frames))
@@ -163,7 +190,8 @@ def replay(source, streams=None, order="measured"):
             require(set(capabilities) == active)
             require(set(members) == {name + ".csv" for name in active} |
                     {"metadata.json", "sensor-capabilities.json", "end.json"})
-        selected = set(streams) if streams is not None else active
+        # Preserve existing output for a default replay, including eight-channel Android logs.
+        selected = set(streams) if streams is not None else active - EXTRA
         require(selected and selected <= active)
         pauses = Pauses()
         if platform == ANDROID:
@@ -213,7 +241,8 @@ def compare(first, second, left_name, right_name):
     same_reference_time = not rotation or a.measured_ns == b.measured_ns
     unit = "rad" if rotation else a.unit
     matched = missing_left = missing_right = 0
-    maximum = None
+    maximum = bias_maximum = None
+    bias_matches = 0
     timing_warning = False
     while a or b:
         if any(s and (s.gap or s.missing or s.received_ns < s.measured_ns) for s in (a, b)):
@@ -232,12 +261,18 @@ def compare(first, second, left_name, right_name):
                 distance = 2 * math.atan2(math.hypot(*delta[:3]), abs(delta[3]))
             else:
                 distance = math.dist(a.values, b.values)
+                if left_name in UNCALIBRATED and a.bias is not None and b.bias is not None:
+                    bias_maximum = max(bias_maximum or 0.0, math.dist(a.bias, b.bias))
+                    bias_matches += 1
             matched += 1
             maximum = max(maximum or 0.0, distance)
             a, b = next(left, None), next(right, None)
-    return {"timing_warning": timing_warning, "same_reference_time": same_reference_time, "matched_times": matched,
-            "only_left": missing_right, "only_right": missing_left, "unit": unit,
-            "max_difference": maximum if same_reference_time else None}
+    result = {"timing_warning": timing_warning, "same_reference_time": same_reference_time, "matched_times": matched,
+              "only_left": missing_right, "only_right": missing_left, "unit": unit,
+              "max_difference": maximum if same_reference_time else None}
+    if left_name in UNCALIBRATED:
+        result.update(bias_matched_times=bias_matches, max_bias_difference=bias_maximum)
+    return result
 
 
 def summarize(events, write=None):
@@ -253,6 +288,11 @@ def summarize(events, write=None):
         item["missing_sequences"] += sample.missing
         item["gaps"] += int(sample.gap)
         item["early_receipts"] += int(sample.received_ns < sample.measured_ns)
+        if sample.stream in UNCALIBRATED:
+            item["bias_samples"] = item.get("bias_samples", 0) + int(sample.bias is not None)
+        if sample.stream == GEOMAGNETIC:
+            item["heading_accuracy_samples"] = item.get("heading_accuracy_samples", 0) + int(
+                sample.heading_accuracy_rad is not None)
         if write:
             write(json.dumps(vars(sample), allow_nan=False))
     return report
@@ -274,7 +314,8 @@ def main():
                     and args.speed == 0 and args.order == "measured")
             report = compare(args.archive, args.compare, args.stream[0], args.against)
             incomplete = (report["max_difference"] is None or report["timing_warning"]
-                          or report["only_left"] or report["only_right"])
+                          or report["only_left"] or report["only_right"]
+                          or report.get("bias_matched_times", report["matched_times"]) != report["matched_times"])
         else:
             require(args.against is None)
             events = replay(args.archive, args.stream, args.order)
@@ -283,7 +324,8 @@ def main():
                 def writer(line):
                     print(line, flush=bool(args.speed))
             report = summarize(paced(events, args.order, args.speed), writer)
-            incomplete = any(s["missing_sequences"] or s["gaps"] or s["early_receipts"] for s in report.values())
+            incomplete = any(s["missing_sequences"] or s["gaps"] or s["early_receipts"]
+                             or s.get("bias_samples", s["count"]) != s["count"] for s in report.values())
         print(json.dumps(report, sort_keys=True, allow_nan=False), file=sys.stderr if args.samples else sys.stdout)
         return 1 if incomplete else 0
     except TimelineError as error:
