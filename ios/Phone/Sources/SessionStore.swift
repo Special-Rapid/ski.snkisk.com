@@ -1,6 +1,11 @@
 import Foundation
 import SkiMotionArchive
 
+struct ShareRequest: Sendable {
+    let session: SavedSession
+    let acceleration: Bool
+}
+
 struct SavedSession: Identifiable, Sendable {
     let id: URL
     let date: Date?
@@ -13,6 +18,12 @@ struct SavedSession: Identifiable, Sendable {
     let warnings: Int
     let timing: FrameTiming?
     let clockShifts: Int?
+    let requestedAcceleration: Bool
+    let acceleration: AccelerationSummary?
+    var canShareAcceleration: Bool {
+        guard canShare, reason?.normal == true, requestedAcceleration, let acceleration else { return false }
+        return acceleration.status == .finished && acceleration.timing.frames > 0
+    }
     var canShare: Bool { reason != nil && frames > 0 }
 
     private struct Header: Decodable {
@@ -23,6 +34,8 @@ struct SavedSession: Identifiable, Sendable {
         let reason, elapsed_ns: String
         let frames, samples, timing_warnings: Int
     }
+
+    private struct Choice: Decodable { let record_acceleration: Bool }
 
     private struct LocalStop: Decodable { let stop_detail: String }
 
@@ -45,6 +58,9 @@ struct SavedSession: Identifiable, Sendable {
         let data = try? read("metadata.json")
         let header = data.flatMap { try? JSONDecoder().decode(Header.self, from: $0) }
         let fields = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        requestedAcceleration = data.flatMap {
+            try? JSONDecoder().decode(Choice.self, from: $0)
+        }?.record_acceleration == true
         placement = Placement(fields: fields?["placement"] as? [String: String])
         recordingApp = RecordingApp(version: fields?["app_version"] as? String, build: fields?["app_build"] as? String)
         let marker = try? read("end.json")
@@ -68,11 +84,22 @@ struct SavedSession: Identifiable, Sendable {
             warnings = 0
             timing = nil
             clockShifts = nil
+            acceleration = nil
             return
         }
         let detail = marker.flatMap { try? JSONDecoder().decode(LocalStop.self, from: $0) }
         reason = status == .interrupted && detail?.stop_detail == SessionEnd.lowStorage.rawValue
             ? .lowStorage : status
+        if requestedAcceleration, let bytes = try? read("acceleration.json"),
+           let summary = try? JSONDecoder().decode(AccelerationSummary.self, from: bytes),
+           summary.schema == 1, summary.sessionID == header.session_id, summary.requestedHz == header.requested_hz,
+           summary.status != .waiting, summary.status != .receiving,
+           summary.status != .finished || summary.timing.frames > 0,
+           summary.timing.matches(frames: summary.timing.frames, warnings: summary.timing.warnings, elapsedNs: elapsed) {
+            acceleration = summary
+        } else {
+            acceleration = nil
+        }
         seconds = Double(elapsed) / 1e9
         frames = end.frames
         warnings = end.timing_warnings
@@ -123,14 +150,16 @@ struct SessionStore: Sendable {
         }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
-    func export(_ session: SavedSession) throws -> SharedLog {
-        guard session.canShare,
+    func export(_ session: SavedSession, acceleration: Bool = false) throws -> SharedLog {
+        guard session.canShare, !acceleration || session.canShareAcceleration,
               session.id.deletingLastPathComponent().standardizedFileURL.path == records.standardizedFileURL.path
         else { throw ArchiveFailure.incompleteSession }
         let folder = temporary.appendingPathComponent("ski-share-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         do {
-            let url = try SessionArchive.write(session: session.id, in: folder)
+            let url = acceleration
+                ? try SessionArchive.writeAcceleration(session: session.id, in: folder)
+                : try SessionArchive.write(session: session.id, in: folder)
             try Task.checkCancellation()
             return SharedLog(id: url)
         } catch {

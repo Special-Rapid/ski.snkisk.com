@@ -45,6 +45,8 @@ Tap 記録を開始 and keep the app visible. The optional 今回の記録中は
 
 Open 履歴 and choose 記録品質を見る to inspect the measured rate, long intervals and receipt delays. After a normal or time-limit stop, メモを追加 saves a local title and memo. Only the title appears in the list. Uninstalling removes these notes. ZIPを共有 exports motion and elapsed times without the notes. Share only with trusted recipients.
 
+For this recording only, select 重力を含む加速度も記録 to save accelerometer readings including gravity. This uses extra storage and battery. The five-second check covers only the usual four channels. If both recordings finish normally or at the time limit, use 追加の加速度だけを共有 in history for the [separate ZIP](analysis/README.md#separate-iphone-accelerometer-export). The standard ZIP excludes this stream.
+
 ## Indoor checks on physical phones
 
 1. **Android screen off.** Start with the default sensors at 50 Hz, GPS off and notifications allowed. Check that events arrive, turn off the screen for at least 30 continuous minutes, then stop using 記録を終了 in the notification. Check history and save the ZIP. Separately, try a pause, change frequency, resume and check the intervals.

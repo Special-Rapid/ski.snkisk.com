@@ -8,9 +8,36 @@ struct SavedSessionRow: View {
     let cancel: () -> Void
     var note: SessionNote? = nil
     var editNote: (() -> Void)? = nil
+    var requestAcceleration: (() -> Void)? = nil
+    var preparingAcceleration = false
     @State private var showingQuality = false
     @Environment(\.colorScheme) private var scheme
     private var colors: PhonePalette { PhonePalette(scheme) }
+
+    @ViewBuilder private var accelerationDetails: some View {
+        if let extra = session.acceleration {
+            let timing = extra.timing
+            VStack(alignment: .leading, spacing: 3) {
+                Text("追加の加速度　\(extra.status.label)").fontWeight(.semibold)
+                    .foregroundStyle(extra.status.failed ? colors.warning : colors.ink)
+                if timing.frames > 0 {
+                    let hz = timing.measuredHz.map { String(format: "%.1f Hz", $0) } ?? "算出不可"
+                    Text("\(timing.frames) 件　実測 \(hz)").monospacedDigit()
+                    if timing.warnings > 0 {
+                        Text("時刻に注意が必要な測定が \(timing.warnings) 件あります。").foregroundStyle(colors.warning)
+                    }
+                }
+                if session.reason?.normal != true {
+                    Text("通常の記録が完了しなかったため、追加分は共有できません。")
+                } else if !session.canShareAcceleration {
+                    Text("追加の加速度は共有できません。")
+                }
+            }
+            .font(.subheadline)
+        } else {
+            Text("追加の加速度の保存を確認できません。").font(.subheadline).foregroundStyle(colors.warning)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -66,6 +93,9 @@ struct SavedSessionRow: View {
                 } else if session.frames > 0 {
                     Text("時刻の詳細は確認できません。").font(.subheadline)
                 }
+                if session.requestedAcceleration {
+                    accelerationDetails
+                }
                 if !session.canShare { Text("共有できるデータがありません。") }
             } else {
                 Text("保存の完了を確認できないため共有できません。").foregroundStyle(colors.warning)
@@ -84,7 +114,7 @@ struct SavedSessionRow: View {
             if preparing {
                 HStack {
                     ProgressView()
-                    Text("ZIPを作成中")
+                    Text(preparingAcceleration ? "加速度のZIPを作成中" : "ZIPを作成中")
                 }
                 Button("作成を取り消す", action: cancel).frame(minHeight: 44)
             } else if session.canShare {
@@ -94,6 +124,13 @@ struct SavedSessionRow: View {
                         .frame(minHeight: 44)
                 }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
                     .accessibilityIdentifier("export")
+                if session.canShareAcceleration, let requestAcceleration {
+                    Button(action: requestAcceleration) {
+                        Label("追加の加速度だけを共有", systemImage: "waveform.path.ecg")
+                            .font(.headline).frame(minHeight: 44)
+                    }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
+                        .accessibilityIdentifier("exportAcceleration")
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

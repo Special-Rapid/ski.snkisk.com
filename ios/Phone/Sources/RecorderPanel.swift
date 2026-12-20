@@ -15,6 +15,24 @@ extension SessionEnd {
     var normal: Bool { self == .stopped || self == .timeLimit }
 }
 
+extension AccelerationStatus {
+    var label: String {
+        switch self {
+        case .waiting: return "最初のデータを待っています"
+        case .receiving: return "受信中"
+        case .finished: return "保存しました"
+        case .unsupported: return "この端末では取得できません"
+        case .silent: return "受信できず停止しました"
+        case .sensorError: return "取得エラーで停止しました"
+        case .overloaded: return "保存が追いつかず停止しました"
+        case .lowStorage: return "空き容量が少ないため停止しました"
+        case .writeFailed: return "保存できませんでした"
+        }
+    }
+
+    var failed: Bool { self != .waiting && self != .receiving && self != .finished }
+}
+
 func clockText(_ seconds: Double) -> String {
     let total = Int(max(0, seconds))
     return String(format: "%02d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
@@ -201,6 +219,11 @@ struct RecorderPanel: View {
                 if let result = model.result {
                     Text(result.finalized ? "\(result.frames) フレームを保存" : "履歴で状態を確認してください")
                         .font(.subheadline.bold())
+                    if let extra = result.acceleration {
+                        Text("追加の加速度　\(extra.label)")
+                            .font(.subheadline).foregroundStyle(extra.failed ? colors.warning : colors.ink)
+                            .accessibilityIdentifier("accelerationResult")
+                    }
                     if result.timingWarnings > 0 {
                         Text("時刻に注意が必要なフレームが \(result.timingWarnings) 件あります。")
                             .font(.subheadline).foregroundStyle(colors.warning)
@@ -219,7 +242,12 @@ struct RecorderPanel: View {
             if idle {
                 rates
                 PlacementControls(model: model)
-                if model.available { displayOption }
+                if model.available {
+                    VStack(alignment: .leading, spacing: 8) {
+                        accelerationOption
+                        displayOption
+                    }
+                }
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("記録頻度").font(.headline)
@@ -229,6 +257,12 @@ struct RecorderPanel: View {
                         metric("平均受付数", average)
                     }.fixedSize(horizontal: false, vertical: true)
                     Text("開始からの1秒あたりの平均です。").font(.subheadline)
+                    if model.phase == .recording, let extra = model.progress?.acceleration {
+                        Text("追加の加速度　\(extra.label)")
+                            .font(.subheadline).foregroundStyle(extra.failed ? colors.warning : colors.ink)
+                            .accessibilityIdentifier("accelerationLive")
+                        if extra.failed { Text("通常の記録は続いています。").font(.subheadline) }
+                    }
                     if model.phase == .recording && model.keepDisplayOn {
                         Label("画面の自動消灯を一時的にオフにしています", systemImage: "sun.max")
                             .font(.subheadline).accessibilityIdentifier("displayHeld")
@@ -262,6 +296,36 @@ struct RecorderPanel: View {
         .disabled(model.testing)
         .sheet(isPresented: $checkingSensors, onDismiss: model.closeTrial) {
             TrialSheet(model: model)
+        }
+    }
+
+    private var accelerationOption: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if model.hasAccelerometer {
+                Button {
+                    model.chooseAcceleration(!model.includeAcceleration)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: model.includeAcceleration ? "checkmark.square.fill" : "square")
+                            .font(.title2).foregroundStyle(colors.teal)
+                        Text("重力を含む加速度も記録").font(.headline)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("accelerationOption")
+                .accessibilityLabel("重力を含む加速度も記録")
+                .accessibilityValue(model.includeAcceleration ? "オン" : "オフ")
+                .accessibilityAddTraits(model.includeAcceleration ? .isSelected : [])
+                if model.includeAcceleration {
+                    Text("通常の4種類に加えて保存します。電池と容量を多く使います。5秒間の確認には含まれません。")
+                        .font(.subheadline).lineSpacing(3)
+                }
+            } else {
+                Text("重力を含む加速度は追加できません。").font(.subheadline)
+            }
         }
     }
 
