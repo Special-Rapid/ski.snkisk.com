@@ -43,7 +43,8 @@ internal object MotionArchive {
                 val file = source.resolve(name)
                 if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) continue
                 val attrs = Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-                if (!attrs.isRegularFile || attrs.size() !in 0L..(Long.MAX_VALUE - total)) return null
+                if (!attrs.isRegularFile || !Files.isReadable(file)) return null
+                if (attrs.size() !in 0L..(Long.MAX_VALUE - total)) return null
                 total += attrs.size()
                 count++
             }

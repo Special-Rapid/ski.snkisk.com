@@ -7,6 +7,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.time.Instant
 import java.util.zip.ZipInputStream
 
@@ -60,6 +61,27 @@ class MotionArchiveTest {
         val absent = File(dir, "missing").toPath()
         assertNull(MotionArchive.standardSize(absent))
         assertNull(MotionArchive.travelSize(absent))
+    }
+
+    @Test fun unreadableContentWithVisibleSizeOnlyInvalidatesItsOwnGroup() {
+        val dir = folder.newFolder()
+        val gps = File(dir, TravelLog.SUBDIRECTORY).apply { mkdir() }
+        val standard = File(dir, "gravity.csv").apply { writeText("data") }
+        val travel = File(gps, "travel.csv").apply { writeText("gps") }
+        for (file in listOf(standard, travel)) {
+            try {
+                assertTrue(file.setReadable(false, false))
+                // A privileged process may retain read access even with no read bits.
+                org.junit.Assume.assumeFalse(Files.isReadable(file.toPath()))
+                assertTrue(Files.size(file.toPath()) > 0)
+                assertEquals(if (file == standard) null else MotionArchive.StoredFiles(4, 1),
+                    MotionArchive.standardSize(dir.toPath()))
+                assertEquals(if (file == travel) null else MotionArchive.StoredFiles(3, 1),
+                    MotionArchive.travelSize(dir.toPath()))
+            } finally {
+                assertTrue(file.setReadable(true, true))
+            }
+        }
     }
 
     @Test fun sparseRecordingSizeDoesNotRequireLoadingTheStreamOrFittingInAnInt() {
