@@ -27,6 +27,48 @@ class MotionArchiveTest {
         return files
     }
 
+    @Test fun sizesCountOnlyTheStoredMembersOfEachExportChoice() {
+        val dir = folder.newFolder()
+        File(dir, "metadata.json").writeText("記録")
+        File(dir, "gravity.csv").writeText("data")
+        File(dir, "notes.txt").writeText("private")
+        val standard = MotionArchive.standardSize(dir.toPath())
+        assertEquals(MotionArchive.StoredFiles(10, 2), standard)
+        assertEquals(MotionArchive.StoredFiles(0, 0), MotionArchive.travelSize(dir.toPath()))
+        assertEquals(10L, export(dir).filterKeys { it != "end.json" }.values.sumOf { it.encodeToByteArray().size.toLong() })
+        assertFalse(File(dir, "end.json").exists())
+        val gps = File(dir, TravelLog.SUBDIRECTORY).apply { mkdir() }
+        File(gps, "travel.csv").writeText("travel")
+        File(gps, "travel-events.csv").writeText("events")
+        File(gps, "other.csv").writeText("unrelated")
+        assertEquals(standard, MotionArchive.standardSize(dir.toPath()))
+        assertEquals(MotionArchive.StoredFiles(12, 2), MotionArchive.travelSize(dir.toPath()))
+        val full = export(dir, withTravel = true)
+        assertEquals(22L, full.filterKeys { it != "end.json" }.values.sumOf { it.encodeToByteArray().size.toLong() })
+    }
+
+    @Test fun brokenMembersNeverProduceAPartialOrZeroByteTotal() {
+        val dir = folder.newFolder()
+        File(dir, "gravity.csv").writeText("data")
+        File(dir, "pressure.csv").mkdir()
+        assertNull(MotionArchive.standardSize(dir.toPath()))
+        val gps = File(dir, TravelLog.SUBDIRECTORY).apply { mkdir() }
+        File(gps, "travel.csv").createNewFile()
+        assertEquals(MotionArchive.StoredFiles(0, 1), MotionArchive.travelSize(dir.toPath()))
+        File(gps, "travel-events.csv").mkdir()
+        assertNull(MotionArchive.travelSize(dir.toPath()))
+        val absent = File(dir, "missing").toPath()
+        assertNull(MotionArchive.standardSize(absent))
+        assertNull(MotionArchive.travelSize(absent))
+    }
+
+    @Test fun sparseRecordingSizeDoesNotRequireLoadingTheStreamOrFittingInAnInt() {
+        val dir = folder.newFolder()
+        val expected = Int.MAX_VALUE + 1024L
+        java.io.RandomAccessFile(File(dir, "gravity.csv"), "rw").use { it.setLength(expected) }
+        assertEquals(MotionArchive.StoredFiles(expected, 1), MotionArchive.standardSize(dir.toPath()))
+    }
+
     @Test fun keepsExistingStreamsAndExcludesUnselectedData() {
         val log = Session(folder.root.toPath(), 0, Instant.EPOCH, false,
             CaptureProfile(selection = MotionSelection.from(MotionSensors.entries)))

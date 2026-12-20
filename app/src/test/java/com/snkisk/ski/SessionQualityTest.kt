@@ -30,6 +30,46 @@ class SessionQualityTest {
     private fun SessionQuality.row(sensor: MotionSensors = MotionSensors.GRAVITY) =
         streams.single { it.sensor == sensor }
 
+    @Test fun settingsReflectCaptureEvenBeforeARecordingHasAnEndMarker() {
+        val profile = CaptureProfile(Rate.HIGH, Position.WAIST, TopEdge.DOWN, Attachment.FIXED)
+        val log = Session(folder.root.toPath(), base, Instant.EPOCH, true, profile)
+        val dir = log.dir.toFile()
+        val file = File(dir, "metadata.json")
+        val metadata = JSONObject(file.readText()).put("app_version", "0.0.7").put("app_build", 123)
+        file.writeText(metadata.toString())
+        val original = file.readText()
+        val report = SessionQuality.read(dir)
+        assertFalse(report.consistent)
+        assertEquals(RecordedSettings("0.0.7", 123, true, Position.WAIST, TopEdge.DOWN, Attachment.FIXED),
+            report.settings)
+        assertTrue(report.standardSize!!.bytes >= file.length())
+        assertEquals(0, report.travelSize!!.count)
+        assertEquals(original, file.readText())
+        assertFalse(File(dir, "end.json").exists())
+    }
+
+    @Test fun oldAndInvalidSettingsStayUnknownWithoutOverridingTheSummary() {
+        val dir = record(0L to 0L, 10_000_000L to 10_000_000L)
+        val file = File(dir, "metadata.json")
+        val meta = JSONObject(file.readText())
+        val unknown = RecordedSettings(null, null, null, null, null, null)
+        val initial = SessionQuality.read(dir).settings
+        assertEquals(RecordedSettings(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, false,
+            Position.UNKNOWN, TopEdge.UNKNOWN, Attachment.UNKNOWN), initial)
+        for (key in listOf("app_version", "app_build", "screen_off_enabled", "placement")) meta.remove(key)
+        file.writeText(meta.toString())
+        val older = SessionQuality.read(dir)
+        assertTrue(older.consistent)
+        assertEquals(unknown, older.settings)
+        meta.put("app_version", "1.00.1").put("app_build", 0).put("screen_off_enabled", "false")
+        meta.put("placement", JSONObject().put("source", "other").put("position", "chest"))
+        file.writeText(meta.toString())
+        assertEquals(unknown, SessionQuality.read(dir).settings)
+        meta.put("session_id", "mismatch").put("app_version", "1.2.3").put("app_build", 7)
+        file.writeText(meta.toString())
+        assertEquals(unknown, SessionQuality.read(dir).settings)
+    }
+
     @Test fun lowSpaceKeepsAnInterruptionReasonAndPreviousRows() {
         val dir = record(0L to 0L, 10_000_000L to 10_000_000L, reason = "low_storage")
         val saved = SavedSession.read(dir)

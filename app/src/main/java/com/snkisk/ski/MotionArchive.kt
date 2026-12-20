@@ -5,6 +5,7 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -20,6 +21,39 @@ internal object MotionArchive {
     )
 
     private val travelFiles = setOf("travel.csv", "travel-events.csv")
+
+    // Count existing export sources. The recovery marker only exists in an exported ZIP.
+    data class StoredFiles(val bytes: Long, val count: Int)
+
+    fun standardSize(directory: Path) = measure(directory, standardFiles)
+
+    fun travelSize(directory: Path) = measure(directory, travelFiles, TravelLog.SUBDIRECTORY)
+
+    private fun measure(directory: Path, allowed: Set<String>, subdirectory: String? = null): StoredFiles? {
+        try {
+            if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) return null
+            val source = if (subdirectory == null) directory else directory.resolve(subdirectory)
+            if (subdirectory != null) {
+                if (Files.notExists(source, LinkOption.NOFOLLOW_LINKS)) return StoredFiles(0, 0)
+                if (!Files.isDirectory(source, LinkOption.NOFOLLOW_LINKS)) return null
+            }
+            var total = 0L
+            var count = 0
+            for (name in allowed) {
+                val file = source.resolve(name)
+                if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) continue
+                val attrs = Files.readAttributes(file, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                if (!attrs.isRegularFile || attrs.size() !in 0L..(Long.MAX_VALUE - total)) return null
+                total += attrs.size()
+                count++
+            }
+            return StoredFiles(total, count)
+        } catch (_: IOException) {
+            return null
+        } catch (_: SecurityException) {
+            return null
+        }
+    }
 
     fun hasTravel(directory: Path): Boolean {
         val source = directory.resolve(TravelLog.SUBDIRECTORY)
