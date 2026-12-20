@@ -16,11 +16,10 @@ import android.widget.*;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
 public final class MainActivity extends Activity {
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private static final ExecutorService IO = SessionHistory.io;
     private final Map<Integer,TextView> rows = new LinkedHashMap<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final RecordingControl control = RecordingService.control;
@@ -311,40 +310,68 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         int epoch = ++historyEpoch;
-        history.removeAllViews();
         IO.execute(() -> {
-            File[] dirs = getFilesDir().listFiles(f -> f.isDirectory() && f.getName().startsWith("ski-session-"));
-            Map<String,String> buttons = new LinkedHashMap<>();
-            if (dirs != null) {
-                Arrays.sort(dirs, Comparator.comparingLong(File::lastModified).reversed());
-                for (File dir : dirs) {
-                    String stamp = android.text.format.DateFormat.format("MM/dd HH:mm:ss", dir.lastModified()).toString();
-                    String state = "未完了";
-                    try {
-                        byte[] bytes = Files.readAllBytes(new File(dir, "end.json").toPath());
-                        String json = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-                        String reason = new org.json.JSONObject(json).getString("reason");
-                        state = reason.equals("stopped") ? "" : resultLabel(reason);
-                    } catch (IOException | org.json.JSONException ignored) { /* Recover unfinished sessions. */ }
-                    buttons.put(dir.getName(), getString(R.string.export_action, state, stamp).trim());
-                }
-            }
+            java.util.List<SavedSession> entries = SessionHistory.list(getFilesDir());
             ui.post(() -> {
                 if (isDestroyed() || epoch != historyEpoch || control.getState().getActive()) return;
-                if (buttons.isEmpty()) {
+                history.removeAllViews();
+                if (entries.isEmpty()) {
                     TextView empty = new TextView(this);
                     empty.setText("保存した記録はありません");
                     empty.setTextColor(INK);
                     history.addView(empty);
                 }
-                buttons.forEach((name, text) -> button(history, text, v -> {
-                    selected = name;
-                    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
-                            .putExtra(Intent.EXTRA_TITLE, selected + ".zip"), 1);
-                }));
+                entries.forEach(this::historyRow);
             });
         });
+    }
+
+    private void historyRow(SavedSession session) {
+        String name = session.getDir().getName();
+        String reason = session.getReason();
+        String stamp = android.text.format.DateFormat.format("MM/dd HH:mm:ss", session.getStartMs()).toString();
+        String state = reason.isEmpty() ? "未完了" : resultLabel(reason);
+        String duration = session.getDurationNs() > 0
+                ? String.format(Locale.ROOT, "　%.1f 秒", session.getDurationNs() / 1e9) : "";
+        TextView summary = new TextView(this);
+        summary.setText(getString(R.string.session_summary, stamp, state, duration));
+        summary.setTextColor(INK);
+        summary.setTextSize(16);
+        summary.setPadding(0, dp(18), 0, 0);
+        history.addView(summary);
+
+        LinearLayout actions = new LinearLayout(this);
+        boolean stack = getResources().getConfiguration().fontScale > 1.3f ||
+                getResources().getConfiguration().screenWidthDp < 360;
+        actions.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        history.addView(actions);
+        if (session.getEditable()) {
+            Button edit = button(actions, "区間を編集", v -> {
+                if (!control.getState().getActive())
+                    startActivity(new Intent(this, IntervalActivity.class).putExtra("session", name));
+            });
+            edit.setContentDescription(stamp + "　区間を編集");
+            edit.setBackgroundColor(0xffd9eeec);
+            edit.setTextColor(TEAL);
+            if (!stack) {
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+                p.topMargin = dp(10);
+                p.setMarginEnd(dp(10));
+                edit.setLayoutParams(p);
+            }
+        }
+        Button export = button(actions, getString(R.string.export_action), v -> {
+            selected = name;
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+                    .putExtra(Intent.EXTRA_TITLE, selected + ".zip"), 1);
+        });
+        export.setContentDescription(stamp + "　" + getString(R.string.export_action));
+        if (!stack && session.getEditable()) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            p.topMargin = dp(10);
+            export.setLayoutParams(p);
+        }
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -397,6 +424,8 @@ public final class MainActivity extends Activity {
             }
             message.setTextColor(color);
             message.setText(result);
+            if (!message.getLocalVisibleRect(new android.graphics.Rect()))
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show();
         });
     }
 }

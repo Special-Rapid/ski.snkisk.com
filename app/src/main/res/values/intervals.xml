@@ -1,0 +1,21 @@
+<resources>
+    <string name="session_summary">%1$s　%2$s%3$s</string>
+    <string-array name="interval_kind">
+        <item>停止</item>
+        <item>歩行</item>
+        <item>準備</item>
+        <item>通常滑走</item>
+        <item>大回り</item>
+        <item>小回り</item>
+        <item>リフト</item>
+        <item>移動</item>
+        <item>端末の出し入れ</item>
+        <item>不明</item>
+    </string-array>
+    <string-array name="interval_confidence">
+        <item>不明</item>
+        <item>低い</item>
+        <item>中くらい</item>
+        <item>高い</item>
+    </string-array>
+</resources>
