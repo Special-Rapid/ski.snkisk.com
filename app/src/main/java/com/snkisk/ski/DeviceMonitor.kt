@@ -1,17 +1,65 @@
 package com.snkisk.ski
 
+import android.hardware.SensorManager
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.view.View
 import android.widget.TextView
 
 /** Query only while visible. Never run storage diagnostics on the UI thread. */
-internal class DeviceMonitor(private val view: TextView, private val ink: Int, private val red: Int) {
+internal class DeviceMonitor(
+    private val view: TextView, private val plan: TextView,
+    private val ink: Int, private val red: Int
+) {
+    private val sensors = view.context.getSystemService(SensorManager::class.java)
+    private var profile: CaptureProfile? = null
+    private var availableMiB: Long? = null
     private val handler = Handler(Looper.getMainLooper())
     private var generation = 0
     private val refresh = Runnable { update() }
 
+    fun preview(next: CaptureProfile?) {
+        profile = next
+        showEstimate()
+    }
+
+    private fun showEstimate() {
+        val next = profile
+        plan.visibility = if (next == null) View.GONE else View.VISIBLE
+        if (next == null) return
+        val amount = RecordingEstimate.forProfile(next) { sensors.getDefaultSensor(it.type) != null }
+        if (amount == null) {
+            plan.setTextColor(red)
+            plan.setText(R.string.sensors_unavailable)
+            return
+        }
+        val warning = when (amount.notice(availableMiB)) {
+            RecordingEstimate.Notice.BLOCKED -> plan.context.getString(R.string.capacity_blocked, RecordingSpace.START_MIB)
+            RecordingEstimate.Notice.HALF_HOUR -> plan.context.getString(R.string.capacity_short)
+            RecordingEstimate.Notice.TWO_HOURS -> plan.context.getString(R.string.capacity_long)
+            null -> null
+        }
+        val estimate = plan.context.getString(R.string.capacity_estimate, amount.halfHourMiB, amount.twoHoursMiB)
+        plan.showStatus(estimate, warning)
+    }
+
+    private fun TextView.showStatus(summary: String, warning: String?) {
+        setTextColor(ink)
+        text = SpannableStringBuilder(summary).apply {
+            if (!warning.isNullOrEmpty()) {
+                append('\n')
+                append(warning, ForegroundColorSpan(red), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+    }
+
     fun start() {
         stop()
+        availableMiB = null
+        showEstimate()
         update()
     }
 
@@ -27,9 +75,9 @@ internal class DeviceMonitor(private val view: TextView, private val ink: Int, p
             val status = DeviceStatus.read(app)
             handler.post {
                 if (generation != current) return@post
-                val notice = status.notice
-                view.text = listOf(status.summary(), notice).filter { it.isNotEmpty() }.joinToString("\n")
-                view.setTextColor(if (notice.isEmpty()) ink else red)
+                availableMiB = status.availableMiB
+                showEstimate()
+                view.showStatus(status.summary(), status.notice)
                 handler.postDelayed(refresh, 15_000L)
             }
         }

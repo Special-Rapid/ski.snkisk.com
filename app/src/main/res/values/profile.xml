@@ -1,4 +1,8 @@
 <resources>
+    <string name="capacity_estimate">センサーの保存量の目安\n30分 約%1$,d MiB ／ 2時間 約%2$,d MiB\n実際の量は変わります。GPSとZIPは別です。</string>
+    <string name="capacity_blocked">記録の開始には%1$d MiB以上の空きが必要です。</string>
+    <string name="capacity_short">30分以内に空きが足りなくなる可能性があります。</string>
+    <string name="capacity_long">2時間以内に空きが足りなくなる可能性があります。</string>
     <string name="profile_edit">記録条件を変更</string>
     <string name="resume_frequency">再開後の取得頻度</string>
     <string name="profile_before_pause">休止前の記録条件</string>

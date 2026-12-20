@@ -141,7 +141,8 @@ public final class MainActivity extends Activity {
         settings = button(page, "通知設定を開く", v -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
-        monitor = new DeviceMonitor(label("端末の状態を確認中", 14, INK), INK, RED);
+        monitor = new DeviceMonitor(label("端末の状態を確認中", 14, INK),
+                label("", 14, INK), INK, RED);
         trial = new SensorTrialDialog(this, () -> resumed && !isFinishing() && !isDestroyed()
                 && !control.getState().getActive() && waitingForGrant == null && startAfterGrant == null
                 && !travel.getAwaitingDecision());
@@ -220,6 +221,7 @@ public final class MainActivity extends Activity {
             if (control.getState().getActive()) return;
             profile = applied;
             profileButton.setText(editor.summary(profile));
+            monitor.preview(profile);
             if (control.getState().getProgress().getStreams().isEmpty()) showSelectedSensors();
         });
     }
@@ -311,6 +313,7 @@ public final class MainActivity extends Activity {
             editor.dismiss();
         }
         profileButton.setEnabled(!active);
+        monitor.preview(active ? null : profile);
         editor.showResumeOptions(state);
         String summary = editor.summary(profile, state);
         if (!summary.contentEquals(profileButton.getText())) profileButton.setText(summary);
