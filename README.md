@@ -2,7 +2,7 @@
 
 # Ski Motion
 
-Ski Motion aims to turn real ski turns into rhythm practice on Android and iOS. The **indoor motion loggers** work offline and store data on the device. Both apps let you export one ZIP per session. GPS is optional on Android and stays off by default.
+Ski Motion aims to turn real ski turns into rhythm practice on Android and iOS. The **indoor motion loggers** work offline and store data on the device. Both apps let you export recordings as ZIP files. GPS is optional on Android and stays off by default.
 
 ## Android
 
@@ -33,7 +33,9 @@ In history, tap メモを追加 on a completed recording to add a title and note
 
 While recording and stationary in a safe place, tap 目印を付ける to mark the elapsed time. Check the saved count. The marker list stays on this device.
 
-In history, tap 区間を編集 on a completed session to label spans such as walking or standing still. Enter seconds from the start, leaving the end empty to include the exact recording end. You can fill either endpoint from a marker. The ZIP includes the edit history, including deleted labels.
+In history, tap 区間を編集 on a completed session to label spans such as walking or standing still. Enter seconds from the start, leaving the end empty to include the exact recording end. You can fill either endpoint from a marker. The standard ZIP includes the edit history, including deleted labels.
+
+For a smaller [motion-only ZIP](analysis/README.md#android-motion-only-zip), open 記録品質を見る and tap 動きだけをZIPで保存. Review the sensors and counts before choosing a trusted destination. This copy keeps elapsed times and omits the recording date, original ID, GPS, device details, annotations and notes. Movement patterns may still be recognizable. Keep the standard ZIP for screen-off and battery checks.
 
 To free space, first check that you have saved the data you need. Open 記録品質を見る for one recording, then この記録を端末から削除. Confirming permanently removes that recording, its GPS data, label history, local notes and markers from this device. ZIPs already saved elsewhere remain available.
 
@@ -53,7 +55,7 @@ In history, open 容量と削除 to check one recording’s size before compress
 
 ## Indoor checks on physical phones
 
-1. **Android screen off.** Start with the default sensors at 50 Hz, GPS off and notifications allowed. Check that events arrive, turn off the screen for at least 30 continuous minutes, then stop using 記録を終了 in the notification. Check history and save the ZIP. Separately, try a pause, change frequency, resume and check the intervals.
+1. **Android screen off.** Start with the default sensors at 50 Hz, GPS off and notifications allowed. Check that events arrive, turn off the screen for at least 30 continuous minutes, then stop using 記録を終了 in the notification. Check history and save the standard ZIP. Separately, try a pause, change frequency, resume and check the intervals.
 2. **iPhone foreground.** Make a short recording and export it. On another attempt, switch apps. Confirm the interruption in history. Returning to the app should leave recording stopped.
 3. **Both phones.** Secure them in the same orientation indoors. Record a short movement with one identifiable common event. Use its measured time in each recording for a [short comparison](analysis/README.md#compare-a-short-android-and-iphone-recording). This does not establish axis alignment or correct clock drift.
 
@@ -67,7 +69,7 @@ python3 -B analysis/verify_backup.py /path/to/session.zip --copy /other/volume/s
 
 Check the [transfer report](analysis/README.md#check-a-transfer-and-a-second-copy) for `crc_checked`, `counts_match` and `identical`. A second file on the same drive cannot protect against drive failure. Keep the originals even if the command reports a problem. Check measurement quality separately.
 
-For the Android screen-off test, run both commands on its ZIP.
+For the Android screen-off test, run both commands on its standard ZIP.
 
 ```sh
 python3 -B analysis/session_quality.py /path/to/android.zip --segments --min-screen-off-seconds 1800

@@ -352,9 +352,9 @@ public final class MainActivity extends Activity {
         showMode();
         action.setText(active ? "記録を終了" : "記録を開始");
         action.setBackgroundColor(active ? RED : TEAL);
-        action.setEnabled(!state.getRemoving() && state.getPhase() != Phase.STARTING && state.getPhase() != Phase.STOPPING);
-        historyTitle.setVisibility(active || state.getRemoving() ? View.GONE : View.VISIBLE);
-        history.setVisibility(active || state.getRemoving() ? View.GONE : View.VISIBLE);
+        action.setEnabled(!state.getFilesBusy() && state.getPhase() != Phase.STARTING && state.getPhase() != Phase.STOPPING);
+        historyTitle.setVisibility(active || state.getFilesBusy() ? View.GONE : View.VISIBLE);
+        history.setVisibility(active || state.getFilesBusy() ? View.GONE : View.VISIBLE);
         String heading = progress.getTotalSamples() == 0 ? "モーションセンサー"
                 : active ? "全区間の受信件数と平均頻度" : "前回の受信件数と平均頻度";
         if (paused) heading = "開始から " + elapsed(progress.getSeconds());
@@ -430,7 +430,8 @@ public final class MainActivity extends Activity {
                 } else message.setText(R.string.export_available);
                 break;
         }
-        if (!active && !state.getRemoving()) refresh();
+        if (state.getSavingMotion()) message.setText(R.string.motion_writing);
+        if (!active && !state.getFilesBusy()) refresh();
     }
 
     static String resultLabel(String reason) {

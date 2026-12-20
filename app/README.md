@@ -134,6 +134,14 @@ Each export gets a new random ID and fixed member timestamps. It contains accele
 
 Conversion reads bounded rows from one channel at a time. It allows up to 2 million readings and 512 MiB of input per eligible channel, 1 MiB of events and three hours per recording. Keep the standard archive for diagnostics and recovery. The [PC tools](../analysis/README.md#android-motion-only-zip) can check, replay and plot the separate archive. CI uses a synthetic Kotlin fixture under `app/build/test-recordings/`.
 
+## Saving only motion
+
+In 記録品質を見る, choose 動きだけをZIPで保存 for a completed recording. Check the time, duration, included sensors and counts on the device. The time shown here identifies the local session. It is absent from the archive. Choose a trusted destination for the new random filename. The two existing full-data choices remain available in history.
+
+The app checks the confirmed recording again before opening the selected document. Conversion runs on the history queue, with new recording and removal disabled until the write finishes. The progress count measures converted rows. Wait for the completion message after the destination closes. The job survives rotation. Losing the process discards the confirmation. Start again from history if the result is unknown. If the recording changes while the picker is open, the app stops before writing. The provider may already have created an empty file. After stopping or a write failure, check the destination for an incomplete file. The app leaves provider documents and the original recording in place.
+
+If a recording is incomplete or its counts, times or rows disagree, keep a standard ZIP. For a transfer check, follow the [motion-only ZIP instructions](../analysis/README.md#android-motion-only-zip). The date of the file itself can reflect when or where you saved it.
+
 ## Removing a recording
 
 Open 記録品質を見る for one saved session and tap この記録を端末から削除. Check the title, time, estimated size and affected data. Confirm only after saving the data you need elsewhere. Standard ZIPs omit GPS, and neither ZIP includes local titles, notes or markers. Removing a recording permanently deletes its files, including any travel and label history, and its local notes and markers. Existing exported ZIPs stay in their chosen locations.
