@@ -11,6 +11,8 @@ from test_replay import single
 
 TOOLS = {
     "session_quality": ["a.zip"],
+    "compare_motion": ["a.zip", "b.zip", "--stream", "gravity", "--aligned-axes", "--android-at", "1",
+                       "--iphone-at", "1", "--before", "1", "--after", "1", "--tolerance-ms", "5"],
     "check_attitude": ["a.zip"],
     "prepare_review": ["a.zip", "--output", "out"],
     "replay": ["a.zip"],

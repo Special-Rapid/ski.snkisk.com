@@ -1,0 +1,154 @@
+"""Compare a short motion window from an aligned Android phone and iPhone offline."""
+import csv
+from dataclasses import dataclass
+import json
+import math
+from pathlib import Path
+from statistics import median
+import sys
+import time
+from zipfile import BadZipFile, ZipFile
+import zlib
+
+from evaluate_turns import MS, fraction, match
+from private_args import PrivateParser
+from replay import ANDROID, IOS, checked_session, decode_stream
+from session_quality import GAP, SECOND, Pauses, require, timeline
+from waveform import MAX_FILES, MAX_SPAN, check_directory, limit, seconds
+
+
+CHANNELS = {"gyroscope": "rotation-rate", "gravity": "gravity",
+            "linear-acceleration": "linear-acceleration"}
+MAX_SAMPLES = 20_000
+MAX_ROWS = 2_000_000
+
+
+@dataclass(frozen=True)
+class Window:
+    android_at: int
+    iphone_at: int
+    before: int
+    after: int
+    tolerance: int
+
+    def __post_init__(self):
+        require(0 <= self.before and 0 <= self.after and 0 < self.before + self.after <= 60 * SECOND)
+        require(0 <= self.tolerance <= 20 * MS)
+        for anchor in (self.android_at, self.iphone_at):
+            require(self.before <= anchor <= MAX_SPAN - self.after)
+
+
+def collect(source, platform, name, window, deadline):
+    """Read the entire chosen channel. Keep only measurements inside the closed window."""
+    at = window.android_at if platform == ANDROID else window.iphone_at
+    start, stop = at - window.before, at + window.after
+    check_directory(source, deadline, max_bytes=2 * 1024**3)
+    with ZipFile(source) as archive:
+        limit(len(archive.infolist()) <= MAX_FILES)
+        meta, end, duration, active, frames = checked_session(archive)
+        require(meta["source"] == platform and name in active)
+        require(meta["schema"] == (1 if platform == ANDROID else 2))
+        require(duration is not None and stop <= duration <= MAX_SPAN)
+        limit(archive.getinfo(name + ".csv").file_size <= 512 * 1024**2)
+        pauses = Pauses()
+        if platform == ANDROID:
+            issues = set()
+            _, pauses = timeline(archive, end, issues)
+            require(not issues & {"invalid_pause_transitions", "pause_summary_mismatch", "invalid_event_order"})
+            require(pauses.segment(start, start) is not None and
+                    pauses.segment(start, start) == pauses.segment(stop, stop))
+        stamps, vectors = [], []
+        missing = early = 0
+        previous, longest = start, 0
+        samples = decode_stream(archive, meta, name, duration, frames, pauses)
+        for row, sample in enumerate(samples, 1):
+            limit(row <= MAX_ROWS and time.monotonic() <= deadline)
+            stamp = sample.measured_ns
+            if start <= stamp <= stop:
+                limit(len(stamps) < MAX_SAMPLES)
+                early += int(sample.received_ns < stamp)
+                missing += sample.missing
+                longest = max(longest, stamp - previous)
+                previous = stamp
+                stamps.append(stamp - at)
+                vectors.append(sample.values)
+        longest = max(longest, stop - previous)
+        return stamps, vectors, {
+            "stream": name, "measurements": len(stamps), "longest_interval_ns": longest,
+            "early_receipts": early, "missing_sequences_before_samples": missing,
+        }
+
+
+def differences(pairs, left, right):
+    if len(pairs) < 2:
+        return None
+    result = {}
+    for k, axis in enumerate("xyz"):
+        errors = [left[i][k] - right[j][k] for i, j in pairs]
+        result[axis] = {
+            "mean": math.fsum(errors) / len(errors),
+            "rmse": math.sqrt(math.fsum(value * value for value in errors) / len(errors)),
+        }
+    return result
+
+
+def compare(android, iphone, name, window):
+    require(name in CHANNELS)
+    deadline = time.monotonic() + 120
+    left, av, a = collect(android, ANDROID, name, window, deadline)
+    right, iv, b = collect(iphone, IOS, CHANNELS[name], window, deadline)
+    pairs, _ = match(left, right, window.tolerance)
+    offsets = sorted(abs(left[i] - right[j]) for i, j in pairs)
+    issues = []
+    if not pairs:
+        issues.append("no_matches")
+    elif len(pairs) == 1:
+        issues.append("single_match")
+    for key, side in (("android", a), ("iphone", b)):
+        count = side["measurements"]
+        side["unmatched"] = count - len(pairs)
+        side["unmatched_fraction"] = fraction(side["unmatched"], count)
+        if side["unmatched"]:
+            issues.append(key + "_unmatched")
+        if side["longest_interval_ns"] > GAP or side["missing_sequences_before_samples"] or side["early_receipts"]:
+            issues.append(key + "_timing")
+    report = {
+        "format": 1, "android": a, "iphone": b, "matched": len(pairs), "issues": issues,
+        "unit": "rad/s" if name == "gyroscope" else "m/s^2",
+        "tolerance_ns": window.tolerance, "before_ns": window.before, "after_ns": window.after,
+        "median_absolute_offset_ns": median(offsets) if pairs else None,
+        "p95_absolute_offset_ns": offsets[(95 * len(pairs) + 99) // 100 - 1] if pairs else None,
+        "max_absolute_offset_ns": max(offsets, default=None),
+        "android_minus_iphone": differences(pairs, av, iv),
+    }
+    limit(time.monotonic() <= deadline)
+    return report
+
+
+def main(argv=None):
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("android", type=Path, help="Android session ZIP")
+    parser.add_argument("iphone", type=Path, help="iPhone session ZIP")
+    parser.add_argument("--stream", required=True, choices=tuple(CHANNELS))
+    parser.add_argument("--aligned-axes", required=True, action="store_true",
+                        help="Confirm both phones were fixed with the same physical orientation")
+    parser.add_argument("--android-at", type=seconds, required=True, help="Android anchor in elapsed seconds")
+    parser.add_argument("--iphone-at", type=seconds, required=True, help="iPhone anchor in elapsed seconds")
+    parser.add_argument("--before", type=seconds, required=True, help="Seconds before the anchor")
+    parser.add_argument("--after", type=seconds, required=True, help="Seconds after the anchor")
+    parser.add_argument("--tolerance-ms", type=int, required=True, help="0 to 20 milliseconds, inclusive")
+    args = parser.parse_args(argv)
+    try:
+        window = Window(args.android_at, args.iphone_at, args.before, args.after, args.tolerance_ms * MS)
+        with args.android.open("rb") as android, args.iphone.open("rb") as iphone:
+            report = compare(android, iphone, args.stream, window)
+    except (ValueError, OSError, BadZipFile, RuntimeError, TypeError, KeyError, csv.Error,
+            EOFError, OverflowError, zlib.error):
+        print("Cannot compare. Check the ZIPs, selected streams, anchors and uninterrupted window.", file=sys.stderr)
+        return 2
+    print(json.dumps(report, sort_keys=True, indent=2, allow_nan=False))
+    return 1 if report["issues"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
