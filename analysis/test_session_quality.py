@@ -9,7 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_LZMA, ZIP_STORED, ZipFile
 
 import session_quality as quality
 
@@ -24,7 +24,7 @@ def utc(ns):
 
 
 def session(times=(0, 100, 200, 300, 400, 500), *, events=((0, "screen_on"), (100, "screen_off"),
-            (500, "screen_on")), reason="stopped", duration=600, receive=None, change=None):
+            (500, "screen_on")), reason="stopped", duration=600, receive=None, change=None, compression=ZIP_STORED, csv_override=None):
     rows = []
     for i, ms in enumerate(times):
         t = ms * 1_000_000
@@ -51,9 +51,9 @@ def session(times=(0, 100, 200, 300, 400, 500), *, events=((0, "screen_on"), (10
     writer = csv.DictWriter(table, fieldnames=sorted(quality.COLUMNS))
     writer.writeheader()
     writer.writerows(rows)
-    members[NAME + ".csv"] = table.getvalue()
+    members[NAME + ".csv"] = csv_override if csv_override is not None else table.getvalue()
     result = io.BytesIO()
-    with ZipFile(result, "w") as archive:
+    with ZipFile(result, "w", compression=compression) as archive:
         for name, value in members.items():
             archive.writestr(name, json.dumps(value) if isinstance(value, dict) else value)
     result.seek(0)
@@ -196,10 +196,23 @@ class QualityTests(unittest.TestCase):
         result = quality.inspect(session((0, 200), events=((10, "screen_off"), (20, "screen_on"))))
         self.assertEqual(result["screen_off_status"], "insufficient_coverage")
 
+    def test_limits_apply_to_headers_and_data_before_csv_parsing(self):
+        header = ",".join(sorted(quality.COLUMNS)) + "\n"
+        for row in ["x" * (quality.MAX_ROW_BYTES + 1), "," * quality.MAX_COLUMNS,
+                    '"a\nb"']:
+            for prefix in ("", header):
+                with self.subTest(prefix=bool(prefix), size=len(row)), self.assertRaises((ValueError, csv.Error)):
+                    quality.inspect(session(csv_override=prefix + row))
+
+    def test_supports_logger_compression(self):
+        self.assertEqual(quality.inspect(session(compression=ZIP_DEFLATED))["issues"], [])
+
     def test_cli_never_prints_session_ids_absolute_dates_or_paths(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / (PRIVATE + ".zip")
             for content, expected in [(session(), 0), (session(reason="unclean"), 1),
+                                      (session(compression=ZIP_LZMA), 2),
+                                      (session(csv_override="," * quality.MAX_COLUMNS), 2),
                                       (io.BytesIO(b"not a ZIP"), 2)]:
                 path.write_bytes(content.getvalue())
                 proc = subprocess.run([sys.executable, "-B", quality.__file__, "--json", str(path)],
@@ -207,7 +220,10 @@ class QualityTests(unittest.TestCase):
                 self.assertEqual(proc.returncode, expected)
                 for private in (PRIVATE, folder, "2026-01-01", "0.01 -1.23"):
                     self.assertNotIn(private, proc.stdout + proc.stderr)
-                if expected != 2:
+                if expected == 2:
+                    self.assertNotIn("Traceback", proc.stderr)
+                    self.assertIn("Cannot verify", proc.stderr)
+                else:
                     self.assertEqual(json.loads(proc.stdout)["streams"][NAME]["count"], 6)
 
 

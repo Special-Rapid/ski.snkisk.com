@@ -1,7 +1,6 @@
 """Stream Ski Motion schema-1 ZIPs locally. Do not copy raw rows into reports."""
 import argparse
 import csv
-import io
 import json
 import math
 import sys
@@ -9,10 +8,12 @@ import zlib
 from datetime import datetime
 from bisect import bisect_right
 from dataclasses import dataclass
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 SECOND = 1_000_000_000
 GAP = SECOND // 4
+MAX_ROW_BYTES = 8192
+MAX_COLUMNS = 32
 SENSORS = (
     "accelerometer", "gyroscope", "rotation-vector", "game-rotation-vector",
     "gravity", "linear-acceleration", "magnetometer", "pressure",
@@ -53,13 +54,24 @@ def read_json(archive, name):
 
 
 def read_csv(archive, name, required):
-    with archive.open(name) as source, io.TextIOWrapper(source, encoding="utf-8-sig", newline="") as text:
-        rows = csv.DictReader(text, strict=True)
-        require(rows.fieldnames and required.issubset(rows.fieldnames))
-        require(len(set(rows.fieldnames)) == len(rows.fieldnames))
-        for row in rows:
-            require(None not in row and None not in row.values())
-            yield row
+    # The logger always writes one physical line per sample. Bound the byte
+    # count and field count before decoding or asking csv to allocate a row.
+    with archive.open(name) as source:
+        header = None
+        while True:
+            line = source.readline(MAX_ROW_BYTES + 1)
+            if not line:
+                require(header is not None)
+                return
+            require(len(line) <= MAX_ROW_BYTES and line.count(b",") < MAX_COLUMNS)
+            text = line.decode("utf-8-sig" if header is None else "utf-8")
+            fields = next(csv.reader([text], strict=True))
+            if header is None:
+                require(required.issubset(fields) and len(set(fields)) == len(fields))
+                header = fields
+            else:
+                require(len(fields) == len(header))
+                yield dict(zip(header, fields))
 
 
 def screen_windows(archive, end, issues):
@@ -205,7 +217,8 @@ def inspect(source, minimum_seconds=None):
     with ZipFile(source) as archive:
         names = archive.namelist()
         require(len(names) == len(set(names)))
-        require(all(info.file_size <= 2**31 for info in archive.infolist()))
+        require(all(info.compress_type in (ZIP_STORED, ZIP_DEFLATED) and info.file_size <= 2**31
+                    for info in archive.infolist()))
         metadata = read_json(archive, "metadata.json")
         require(type(metadata["schema"]) is int and metadata["schema"] == 1 and metadata["clock"] == "elapsedRealtimeNanos")
         require(isinstance(metadata["session_id"], str) and metadata["session_id"])
