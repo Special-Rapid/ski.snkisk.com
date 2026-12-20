@@ -182,6 +182,47 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
+    func testRemoveOnlyAfterConfirmation() {
+        let app = launch(synthetic: true)
+        app.buttons["accelerationOption"].tap()
+        app.buttons["capture"].tap()
+        expectStatus("記録中", in: app)
+        let receiving = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "受信中"),
+                                                 object: app.staticTexts["accelerationLive"])
+        XCTAssertEqual(XCTWaiter.wait(for: [receiving], timeout: 8), .completed)
+        app.buttons["capture"].tap()
+        expectStatus("記録を保存しました", in: app)
+        app.buttons["history"].tap()
+        let inspect = app.buttons["inspectRecording"]
+        XCTAssertTrue(inspect.waitForExistence(timeout: 8))
+        if !inspect.isHittable { app.swipeUp() }
+        inspect.tap()
+        let confirm = app.buttons["confirmRemoval"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["removalSize"].exists)
+        XCTAssertTrue(app.staticTexts["removalContents"].label.contains("追加の加速度"))
+        let warning = XCTAttachment(screenshot: app.screenshot())
+        warning.name = "記録の容量と削除の確認"
+        warning.lifetime = .keepAlways
+        add(warning)
+        app.buttons["cancelRemoval"].tap()
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: confirm)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed)
+        XCTAssertTrue(app.buttons["exportAcceleration"].isEnabled)
+        inspect.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["emptyHistory"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["removalNotice"].waitForExistence(timeout: 6))
+        XCTAssertFalse(inspect.exists)
+        closeHistory(in: app)
+        expectStatus("記録できます", in: app)
+        app.buttons["history"].tap()
+        XCTAssertTrue(app.staticTexts["emptyHistory"].waitForExistence(timeout: 6))
+        closeHistory(in: app)
+    }
+
+    @MainActor
     func testLeavingTheAppInterruptsRecording() {
         let app = launch(synthetic: true)
         app.buttons["rate-25"].tap()

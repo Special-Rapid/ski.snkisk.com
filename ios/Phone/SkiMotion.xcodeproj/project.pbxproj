@@ -25,6 +25,7 @@
 		07C594618BC34E71BAC16711 /* MotionTrial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07C594618BC34E71BAC16712 /* MotionTrial.swift */; };
 		07C594618BC34E71BAC16713 /* TrialPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07C594618BC34E71BAC16714 /* TrialPanel.swift */; };
 		7B8024091D69452C80AF9011 /* SessionNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8024091D69452C80AF9012 /* SessionNotes.swift */; };
+		7B8024091D69452C80AF9111 /* SessionRemoval.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8024091D69452C80AF9112 /* SessionRemoval.swift */; };
 		7B8024091D69452C80AF9013 /* NoteEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8024091D69452C80AF9014 /* NoteEditor.swift */; };
 		DFB5CEF727CF7423C4101E5D /* SessionWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E69FEE81C5397410B6C5D04D /* SessionWriter.swift */; };
 		EA3EAD8AF42915AFBF503D1A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 73DFBE25C0852C1087D1F6BD /* PrivacyInfo.xcprivacy */; };
@@ -51,6 +52,7 @@
 		07C594618BC34E71BAC16712 /* MotionTrial.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MotionTrial.swift; sourceTree = "<group>"; };
 		07C594618BC34E71BAC16714 /* TrialPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TrialPanel.swift; sourceTree = "<group>"; };
 		7B8024091D69452C80AF9012 /* SessionNotes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionNotes.swift; sourceTree = "<group>"; };
+		7B8024091D69452C80AF9112 /* SessionRemoval.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionRemoval.swift; sourceTree = "<group>"; };
 		7B8024091D69452C80AF9014 /* NoteEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NoteEditor.swift; sourceTree = "<group>"; };
 		97926AC306CF7035BA6E5D4A /* SkiMotion.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SkiMotion.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D81A68B1268579D9634AEBC4 /* MotionCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MotionCapture.swift; sourceTree = "<group>"; };
@@ -117,6 +119,7 @@
 				07C594618BC34E71BAC16712 /* MotionTrial.swift */,
 				07C594618BC34E71BAC16714 /* TrialPanel.swift */,
 				7B8024091D69452C80AF9012 /* SessionNotes.swift */,
+				7B8024091D69452C80AF9112 /* SessionRemoval.swift */,
 				7B8024091D69452C80AF9014 /* NoteEditor.swift */,
 				E4919C71B452712A6A9D5924 /* SkiMotionApp.swift */,
 			);
@@ -279,6 +282,7 @@
 				07C594618BC34E71BAC16711 /* MotionTrial.swift in Sources */,
 				07C594618BC34E71BAC16713 /* TrialPanel.swift in Sources */,
 				7B8024091D69452C80AF9011 /* SessionNotes.swift in Sources */,
+				7B8024091D69452C80AF9111 /* SessionRemoval.swift in Sources */,
 				7B8024091D69452C80AF9013 /* NoteEditor.swift in Sources */,
 				5F98B3F47F6F8C7F517C463A /* SkiMotionApp.swift in Sources */,
 				230885FDBB07413B9524DBC1 /* CoreMotionSource.swift in Sources */,

@@ -46,7 +46,8 @@ struct SavedSession: Identifiable, Sendable {
     }
 
     init(directory: URL) {
-        id = directory
+        // FileManager can return a different spelling of the temporary-volume prefix.
+        id = directory.standardizedFileURL
         func read(_ name: String) throws -> Data {
             let input = try FileHandle(forReadingFrom: directory.appendingPathComponent(name))
             defer { try? input.close() }
@@ -122,7 +123,11 @@ struct SavedSession: Identifiable, Sendable {
 
 struct SharedLog: Identifiable, Sendable {
     let id: URL
-    func discard() { try? FileManager.default.removeItem(at: id.deletingLastPathComponent()) }
+    let use: SessionUse
+    func discard() {
+        try? FileManager.default.removeItem(at: id.deletingLastPathComponent())
+        use.end()
+    }
 }
 
 struct SessionStore: Sendable {
@@ -151,7 +156,8 @@ struct SessionStore: Sendable {
     }
 
     func export(_ session: SavedSession, acceleration: Bool = false) throws -> SharedLog {
-        guard session.canShare, !acceleration || session.canShareAcceleration,
+        try Task.checkCancellation()
+        guard let use = SessionUse(self), session.canShare, !acceleration || session.canShareAcceleration,
               session.id.deletingLastPathComponent().standardizedFileURL.path == records.standardizedFileURL.path
         else { throw ArchiveFailure.incompleteSession }
         let folder = temporary.appendingPathComponent("ski-share-" + UUID().uuidString, isDirectory: true)
@@ -161,7 +167,7 @@ struct SessionStore: Sendable {
                 ? try SessionArchive.writeAcceleration(session: session.id, in: folder)
                 : try SessionArchive.write(session: session.id, in: folder)
             try Task.checkCancellation()
-            return SharedLog(id: url)
+            return SharedLog(id: url, use: use)
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error

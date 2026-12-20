@@ -10,6 +10,8 @@ struct SavedSessionRow: View {
     var editNote: (() -> Void)? = nil
     var requestAcceleration: (() -> Void)? = nil
     var preparingAcceleration = false
+    var inspect: (() -> Void)? = nil
+    var inspecting = false
     @State private var showingQuality = false
     @Environment(\.colorScheme) private var scheme
     private var colors: PhonePalette { PhonePalette(scheme) }
@@ -132,6 +134,13 @@ struct SavedSessionRow: View {
                         .accessibilityIdentifier("exportAcceleration")
                 }
             }
+            if session.date != nil, let inspect {
+                Button(action: inspect) {
+                    Label(inspecting ? "容量を確認中…" : "容量と削除", systemImage: "internaldrive")
+                        .font(.headline).frame(minHeight: 44)
+                }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
+                    .accessibilityIdentifier("inspectRecording")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 12)
@@ -172,5 +181,53 @@ struct TimingDetails: View {
         .foregroundStyle(PhonePalette(scheme).ink)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.bottom, 8)
+    }
+}
+
+struct RemovalDetails: View {
+    let plan: RemovalPlan
+    let removing: Bool
+    let cancel: () -> Void
+    let confirm: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let colors = PhonePalette(scheme)
+        VStack(alignment: .leading, spacing: 18) {
+            Text("この記録を削除しますか？")
+                .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 6) {
+                if let title = plan.title {
+                    Text(verbatim: title).font(.headline)
+                }
+                if let date = plan.session.date {
+                    Text(date.formatted(date: .abbreviated, time: .standard)).monospacedDigit()
+                }
+                Text("保存容量（圧縮前）　\(plan.size)")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(colors.teal)
+                    .accessibilityIdentifier("removalSize")
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(plan.contents)をこの端末から削除します。")
+                    .accessibilityIdentifier("removalContents")
+                Text("元に戻せません。").fontWeight(.semibold).foregroundStyle(colors.warning)
+            }
+            Text("書き出したZIPは保存先に残ります。必要なデータを退避したか確認してください。")
+                .font(.subheadline)
+            Button(action: cancel) {
+                Text("キャンセル").font(.headline).frame(maxWidth: .infinity, minHeight: 52)
+                    .background(colors.teal).foregroundStyle(colors.onAccent)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            }.buttonStyle(.plain).accessibilityIdentifier("cancelRemoval")
+            Button(role: .destructive, action: confirm) {
+                Text(removing ? "削除中…" : "この記録を削除する").font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .foregroundStyle(colors.warning)
+            }.buttonStyle(.plain).accessibilityIdentifier("confirmRemoval")
+        }
+        .padding(.horizontal, 22).padding(.vertical, 30)
+        .foregroundStyle(colors.ink).background(colors.background)
+        .disabled(removing)
     }
 }

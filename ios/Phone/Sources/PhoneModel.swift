@@ -112,8 +112,12 @@ final class PhoneModel: ObservableObject {
         trialResult = nil
     }
 
+    func didRemove(_ directory: URL) {
+        if result?.directory.standardizedFileURL.path == directory.standardizedFileURL.path { result = nil }
+    }
+
     func start() {
-        guard !testing, foreground, available, phase == .idle else { return }
+        guard !testing, foreground, available, phase == .idle, let use = SessionUse(store) else { return }
         trialResult = nil
         let id = UUID()
         request = id
@@ -131,7 +135,10 @@ final class PhoneModel: ObservableObject {
                                              source: makeSource(), deferStart: true,
                                              recordAcceleration: includeAcceleration, storage: storage,
                                              placement: placement, app: recordingApp) { [weak self] result in
-                        Task { @MainActor in self?.complete(result, for: id) }
+                        Task { @MainActor in
+                            use.end()
+                            self?.complete(result, for: id)
+                        }
                     }
                 }.value
                 guard let self, self.request == id else {
@@ -151,6 +158,7 @@ final class PhoneModel: ObservableObject {
                     try? await Task.sleep(nanoseconds: 250_000_000)
                 }
             } catch {
+                use.end()
                 guard let self, self.request == id else { return }
                 self.startFailure = error as? CaptureError ?? .preparation
                 self.request = nil
@@ -193,24 +201,88 @@ final class HistoryModel: ObservableObject {
     private let store: SessionStore
     private var request: UUID?
     private var job: Task<SharedLog, Error>?
+    @Published private var editing: SessionUse?
+    private var checking: UUID?
+    @Published private(set) var removal: RemovalPlan?
+    @Published private(set) var inspecting: URL?
+    @Published private(set) var removing = false
+    @Published private(set) var notice: String?
+    private let didRemove: @MainActor (URL) -> Void
 
-    init(store: SessionStore) { self.store = store }
+    var busy: Bool {
+        preparing != nil || share != nil || editing != nil || inspecting != nil || removal != nil || removing
+    }
+
+    init(store: SessionStore, didRemove: @escaping @MainActor (URL) -> Void = { _ in }) {
+        self.store = store
+        self.didRemove = didRemove
+    }
 
     func reload() async {
         let id = UUID()
         loading = id
         error = nil
         do {
-            let rows = try await Task.detached { [store] in try store.history() }.value
-            let current = await SessionNotes.shared.load(rows, in: store)
+            let (rows, current, cleaned) = try await SessionNotes.shared.list(store)
             guard loading == id else { return }
             notes = current
             sessions = rows
+            if !cleaned { error = "削除を完了できない記録があります。履歴を開き直すと再試行します。" }
         } catch {
             guard loading == id else { return }
             notes = [:]
             sessions = []
             self.error = "記録を読み込めませんでした。"
+        }
+    }
+
+    func beginEditing() -> Bool {
+        guard !busy, let use = SessionUse(store) else { return false }
+        editing = use
+        notice = nil
+        return true
+    }
+
+    func endEditing() {
+        editing?.end()
+        editing = nil
+    }
+
+    func inspect(_ session: SavedSession) async {
+        guard !busy, sessions?.contains(where: { $0.id == session.id }) == true else { return }
+        let ticket = UUID()
+        checking = ticket
+        inspecting = session.id
+        notice = nil
+        error = nil
+        let plan = try? await SessionNotes.shared.previewRemoval(session, in: store)
+        guard checking == ticket else { return }
+        checking = nil
+        inspecting = nil
+        if let plan { removal = plan }
+        else { error = "記録を確認できません。ほかの操作が終わってから履歴を開き直してください。" }
+    }
+
+    func cancelRemoval() {
+        guard !removing else { return }
+        checking = nil
+        inspecting = nil
+        removal = nil
+    }
+
+    func confirmRemoval(_ plan: RemovalPlan) async {
+        guard !removing, removal?.id == plan.id, let confirmed = removal else { return }
+        removing = true
+        loading = nil
+        let outcome = await SessionNotes.shared.remove(confirmed, in: store)
+        if outcome != .unchanged { didRemove(confirmed.session.id) }
+        await reload()
+        removal = nil
+        removing = false
+        if outcome == .unchanged {
+            error = "削除できませんでした。記録と使用状況を確認してください。"
+        } else if error == nil {
+            notice = "この端末から記録を1件削除しました。"
         }
     }
 
@@ -221,8 +293,8 @@ final class HistoryModel: ObservableObject {
     }
 
     func export(_ session: SavedSession, acceleration: Bool = false) {
-        guard session.canShare, !acceleration || session.canShareAcceleration,
-              preparing == nil, share == nil else { return }
+        guard !busy, session.canShare, !acceleration || session.canShareAcceleration else { return }
+        notice = nil
         let id = UUID()
         request = id
         error = nil

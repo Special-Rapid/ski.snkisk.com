@@ -11,37 +11,52 @@ struct HistoryView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
 
-    init(store: SessionStore) {
-        _model = StateObject(wrappedValue: HistoryModel(store: store))
+    init(store: SessionStore, didRemove: @escaping @MainActor (URL) -> Void) {
+        _model = StateObject(wrappedValue: HistoryModel(store: store, didRemove: didRemove))
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    if let error = model.error {
-                        Text(error).foregroundStyle(PhonePalette(scheme).warning)
-                        Button("再読み込み") { Task { await model.reload() } }.frame(minHeight: 44)
-                    }
                     if let sessions = model.sessions {
                         if sessions.isEmpty && model.error == nil {
                             Text("記録はまだありません。").accessibilityIdentifier("emptyHistory")
                         }
                         ForEach(sessions) { session in
-                            SavedSessionRow(session: session, busy: model.preparing != nil,
+                            SavedSessionRow(session: session, busy: model.busy,
                                             preparing: model.preparing?.session.id == session.id,
                                             request: { selected = ShareRequest(session: session, acceleration: false) },
                                             cancel: model.cancel, note: model.notes[session.id],
-                                            editNote: { editing = session },
+                                            editNote: { if model.beginEditing() { editing = session } },
                                             requestAcceleration: {
                                                 selected = ShareRequest(session: session, acceleration: true)
-                                            }, preparingAcceleration: model.preparing?.acceleration == true)
+                                            }, preparingAcceleration: model.preparing?.acceleration == true,
+                                            inspect: { Task { await model.inspect(session) } },
+                                            inspecting: model.inspecting == session.id)
                             Divider()
                         }
                     } else {
                         ProgressView("読み込み中")
                     }
                 }.padding(.horizontal, 22).padding(.vertical, 14)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let error = model.error {
+                    VStack(alignment: .leading) {
+                        Text(error).foregroundStyle(PhonePalette(scheme).warning)
+                        Button("再読み込み") { Task { await model.reload() } }.frame(minHeight: 44)
+                    }
+                    .padding(.horizontal, 22).padding(.top, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(PhonePalette(scheme).background)
+                } else if let notice = model.notice {
+                    Text(notice).font(.subheadline.weight(.semibold))
+                        .foregroundStyle(PhonePalette(scheme).teal)
+                        .padding().frame(maxWidth: .infinity)
+                        .background(PhonePalette(scheme).background)
+                        .accessibilityIdentifier("removalNotice")
+                }
             }
             .background(PhonePalette(scheme).background)
             .navigationTitle("記録履歴")
@@ -71,7 +86,17 @@ struct HistoryView: View {
             guard value != nil else { return }
             if phase == .active { sharing = true } else { model.closeShare() }
         }
-        .sheet(item: $editing) { session in
+        .sheet(item: Binding(get: { model.removal }, set: { if $0 == nil { model.cancelRemoval() } })) { plan in
+            ScrollView {
+                RemovalDetails(plan: plan, removing: model.removing, cancel: model.cancelRemoval) {
+                    if phase == .active { Task { await model.confirmRemoval(plan) } }
+                }
+            }
+            .background(PhonePalette(scheme).background.ignoresSafeArea())
+            .interactiveDismissDisabled(model.removing)
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $editing, onDismiss: model.endEditing) { session in
             if let note = model.notes[session.id] {
                 NoteEditor(session: session, note: note, model: model)
             }
@@ -81,7 +106,12 @@ struct HistoryView: View {
                 ActivitySheet(url: file.id) { sharing = false }
             }
         }
-        .onChange(of: phase) { if $0 != .active { model.cancel() } }
+        .onChange(of: phase) {
+            if $0 != .active {
+                model.cancel()
+                model.cancelRemoval()
+            }
+        }
         .onDisappear {
             model.cancel()
             if !sharing { model.closeShare() }

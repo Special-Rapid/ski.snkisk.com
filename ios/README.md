@@ -72,6 +72,14 @@ Open メモを追加 or メモを編集 in history after a normal or time-limit 
 
 The app stores notes under `notes/<session UUID>.json` in the backup-excluded private records directory, outside each recording. The shared ZIP and its filename contain neither field. A single actor checks the session and previous revision, replaces the file atomically and reads it back. Clearing retains an empty entry with a newer revision. A missing entry starts blank. An unreadable entry blocks editing for that session only. Deleting the app removes these notes.
 
+## Removing one recording
+
+Open 容量と削除 in history. Check the title, date, size before compression and the data listed. Save any needed copies first. The standard ZIP omits notes and optional acceleration. Choosing この記録を削除する permanently removes the private recording, any optional acceleration and the corresponding note. Exported copies remain at their destinations. Canceling keeps the source unchanged.
+
+The history actor serializes edits and removal. Recording and finalization, note editing, ZIP creation and a presented share sheet hold the store in use. An old confirmation cannot remove a different or changed session. A recording with a valid header can be removed even if its end marker is missing. Unknown members prevent removal.
+
+After rechecking the source, the app renames the directory within the same parent to `.ski-removing-<session UUID>` without replacing another directory. This commits the decision without copying the recording. Cleanup removes only the matching note and recording files, keeping the header until last. Opening history retries committed cleanup and reports unresolved failures. Ordinary sessions are never selected for automatic removal.
+
 ## Export on explicit request
 
 Call `SessionArchive.write(session:in:)` away from the UI thread, with the closed recording directory and a separate, app-private temporary parent. The caller must share only the returned file on user confirmation and remove it after sharing. The package uses [ZIPFoundation 0.9.21](https://github.com/weichsel/ZIPFoundation/tree/0.9.21) for DEFLATE and ZIP bookkeeping. SwiftPM locks the revision in `Package.resolved`.
