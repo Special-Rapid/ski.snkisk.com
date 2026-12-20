@@ -83,11 +83,33 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
+    private func checkTrialBeforeRecording(in app: XCUIApplication) {
+        app.buttons["openTrial"].tap()
+        let run = app.buttons["runTrial"]
+        XCTAssertTrue(run.waitForExistence(timeout: 6))
+        run.tap()
+        XCTAssertTrue(app.staticTexts["trialRunning"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["trialResult"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["trialHz"].waitForExistence(timeout: 6))
+        let result = XCTAttachment(screenshot: app.screenshot())
+        result.name = "5秒間のセンサー確認"
+        result.lifetime = .keepAlways
+        add(result)
+        app.buttons["closeTrial"].tap()
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: run)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed)
+        app.buttons["history"].tap()
+        XCTAssertTrue(app.staticTexts["emptyHistory"].waitForExistence(timeout: 6))
+        closeHistory(in: app)
+    }
+
+    @MainActor
     func testRecordStopAndInspectHistory() {
         let app = launch(synthetic: true)
         XCTAssertTrue(app.staticTexts["自動テスト用の合成データ"].exists)
         app.buttons["rate-100"].tap()
         XCTAssertTrue(app.buttons["rate-100"].isSelected)
+        checkTrialBeforeRecording(in: app)
         let placement = app.buttons["placement"]
         placement.tap()
         app.buttons["position"].tap()

@@ -16,6 +16,10 @@ final class PhoneModel: ObservableObject {
     private var capture: MotionCapture?
     private var pendingEnd: SessionEnd?
     private var foreground = false
+    private var trial: MotionTrial?
+    @Published private(set) var testing = false
+    @Published private(set) var trialProgress = TrialProgress()
+    @Published private(set) var trialResult: TrialResult?
 
     private let setIdleTimerDisabled: @MainActor (Bool) -> Void
     private var holdingDisplay = false
@@ -51,30 +55,53 @@ final class PhoneModel: ObservableObject {
     }
 
     func select(_ hz: Int) {
-        guard phase == .idle, [25, 50, 100].contains(hz) else { return }
+        guard !testing, phase == .idle, [25, 50, 100].contains(hz) else { return }
         rate = hz
     }
 
     func place(_ selection: Placement) {
-        guard phase == .idle else { return }
+        guard !testing, phase == .idle else { return }
         placement = selection
     }
 
     func chooseDisplay(_ enabled: Bool) {
-        guard foreground, available, phase == .idle else { return }
+        guard !testing, foreground, available, phase == .idle else { return }
         keepDisplayOn = enabled
     }
 
     func setActive(_ active: Bool) {
         foreground = active
         if !active {
+            trial?.stop(.interrupted)
             end(.interrupted)
             keepDisplayOn = false
         }
     }
 
+    func startTrial() {
+        guard !testing, foreground, available, phase == .idle else { return }
+        trialResult = nil
+        trialProgress = TrialProgress()
+        testing = true
+        trial = MotionTrial(source: makeSource(), hz: rate) { [weak self] progress in
+            self?.trialProgress = progress
+        } completed: { [weak self] result in
+            self?.trial = nil
+            self?.trialResult = result
+            self?.testing = false
+        }
+    }
+
+    func stopTrial() { trial?.stop(.stopped) }
+
+    func closeTrial() {
+        stopTrial()
+        trialResult = nil
+    }
+
     func start() {
-        guard foreground, available, phase == .idle else { return }
+        guard !testing, foreground, available, phase == .idle else { return }
+        trialResult = nil
         let id = UUID()
         request = id
         pendingEnd = nil
