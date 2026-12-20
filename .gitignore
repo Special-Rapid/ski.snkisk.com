@@ -1,0 +1,17 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+*.jks
+*.keystore
+*.apk
+*.aab
+*.zip
+*.csv
+ski-session-*/
+.env*
+.DS_Store
+AGENTS.md
+node_modules/
+docs/
