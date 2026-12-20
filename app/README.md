@@ -126,6 +126,14 @@ The [standard export](src/main/java/com/snkisk/ski/MotionArchive.kt) copies only
 
 This archive contains precise motion, session identifiers, original clock readings, device status and any annotation history. Keep it private. Any future optional source needs a separate file and an explicit review of what can be shared.
 
+## Motion-only export format
+
+The [schema 4 writer](src/main/java/com/snkisk/ski/MotionOnlyZip.kt) builds a separate archive. The original recording and the two existing ZIP choices stay intact. Only a clean stop or time limit with consistent summaries and at least one nonempty eligible channel qualifies. The [plan](src/main/java/com/snkisk/ski/MotionOnlyPlan.kt) lists each channel and row count for confirmation. It checks the recording again at write time and before adding the final counts. Changed sources, inconsistent rows, cancellation and write or close failures must never report success. An incomplete file may remain at the destination.
+
+Each export gets a new random ID and fixed member timestamps. It contains acceleration, angular velocity, gravity, linear acceleration and relative rotation when recorded. It keeps independent sample times and receipt times relative to the start, counts, accuracy, timing flags, pauses, rate changes and failed resumes for these channels. It omits the original ID, calendar and uptime readings, GPS, pressure, magnetic field, north-referenced rotation, uncalibrated readings, device information, placement, annotations and private text. Motion itself can be recognizable. File services may record the time of export.
+
+Conversion reads bounded rows from one channel at a time. It allows up to 2 million readings and 512 MiB of input per eligible channel, 1 MiB of events and three hours per recording. Keep the standard archive for diagnostics and recovery. The [PC tools](../analysis/README.md#android-motion-only-zip) can check, replay and plot the separate archive. CI uses a synthetic Kotlin fixture under `app/build/test-recordings/`.
+
 ## Removing a recording
 
 Open 記録品質を見る for one saved session and tap この記録を端末から削除. Check the title, time, estimated size and affected data. Confirm only after saving the data you need elsewhere. Standard ZIPs omit GPS, and neither ZIP includes local titles, notes or markers. Removing a recording permanently deletes its files, including any travel and label history, and its local notes and markers. Existing exported ZIPs stay in their chosen locations.
