@@ -62,6 +62,7 @@ final class SkiMotionUITests: XCTestCase {
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app)
         XCTAssertFalse(placement.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["displayHeld"].exists)
         XCTAssertFalse(app.buttons["history"].isEnabled)
         app.buttons["capture"].tap()
         expectStatus("記録を保存しました", in: app)
@@ -95,8 +96,14 @@ final class SkiMotionUITests: XCTestCase {
     func testLeavingTheAppInterruptsRecording() {
         let app = launch(synthetic: true)
         app.buttons["rate-25"].tap()
+        let option = app.buttons["displayOption"]
+        XCTAssertFalse(option.isSelected)
+        option.tap()
+        XCTAssertTrue(option.isSelected)
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "displayHeld")
+            .firstMatch.waitForExistence(timeout: 6))
         // Switch to another foreground app without depending on a particular
         // background/suspension state or changing any simulator settings.
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
@@ -109,6 +116,9 @@ final class SkiMotionUITests: XCTestCase {
         app.activate()
         let reason = "画面を離れたため中断しました"
         expectStatus(reason, in: app)
+        XCTAssertTrue(option.waitForExistence(timeout: 6))
+        XCTAssertFalse(option.isSelected)
+        XCTAssertFalse(app.descendants(matching: .any)["displayHeld"].exists)
         XCTAssertTrue(app.buttons["history"].isEnabled)
         app.buttons["history"].tap()
         XCTAssertTrue(app.staticTexts[reason].waitForExistence(timeout: 10))

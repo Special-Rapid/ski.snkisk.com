@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 
 @main
 struct SkiMotionApp: App {
@@ -22,15 +23,17 @@ struct SkiMotionApp: App {
 
     private static func makeModel() -> PhoneModel {
         let temporary = FileManager.default.temporaryDirectory
+        let display: @MainActor (Bool) -> Void = { UIApplication.shared.isIdleTimerDisabled = $0 }
         #if DEBUG && targetEnvironment(simulator)
         if CommandLine.arguments.contains("-ski-synthetic-fixture") {
             let isolated = temporary.appendingPathComponent("ski-fixture-" + UUID().uuidString, isDirectory: true)
             let store = SessionStore(records: isolated, temporary: temporary)
-            return PhoneModel(store: store, simulated: true) { SimulatorFixture() }
+            return PhoneModel(store: store, simulated: true, setIdleTimerDisabled: display) { SimulatorFixture() }
         }
         #endif
         let directory = URL.applicationSupportDirectory.appendingPathComponent("SkiMotion", isDirectory: true)
-        return PhoneModel(store: SessionStore(records: directory, temporary: temporary)) { CoreMotionSource() }
+        return PhoneModel(store: SessionStore(records: directory, temporary: temporary),
+                          setIdleTimerDisabled: display) { CoreMotionSource() }
     }
 }
 

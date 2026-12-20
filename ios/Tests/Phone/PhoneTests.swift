@@ -62,19 +62,24 @@ struct PhoneTests {
     static func verifyStorage(_ store: SessionStore) async throws {
         let source = TestSource()
         let space = TestSpace()
-        let phone = PhoneModel(store: store, storage: RecordingStorage { _ in space.read() }) { source }
+        var timer = [Bool]()
+        let phone = PhoneModel(store: store, storage: RecordingStorage { _ in space.read() },
+                               setIdleTimerDisabled: { timer.append($0) }) { source }
         phone.setActive(true)
+        phone.chooseDisplay(true)
         let before = try store.history().count
         phone.start()
         try await waitFor { phone.phase == .idle }
         let after = try store.history().count
         precondition(before == after && source.starts.isEmpty && phone.startFailure == .lowStorage)
+        precondition(!phone.keepDisplayOn && timer.isEmpty)
         try render(RecorderPanel(model: phone) {}, "storage-blocked", width: 320, size: .accessibility3)
 
         space.set(RecordingStorage.startBytes)
+        phone.chooseDisplay(true)
         phone.start()
         try await waitFor { source.starts == [50] }
-        precondition(phone.startFailure == nil)
+        precondition(phone.startFailure == nil && timer == [true])
         space.set(RecordingStorage.recordingBytes - 1)
         for _ in 0..<450 where phone.phase == .recording {
             source.send(0)
@@ -85,6 +90,7 @@ struct PhoneTests {
         guard let result = phone.result else { preconditionFailure("No completion") }
         precondition(result.reason == .lowStorage, "Unexpected ending \(result.reason)")
         precondition(result.finalized && result.frames > 0)
+        precondition(!phone.keepDisplayOn && timer == [true, false])
         guard let saved = try store.history().first(where: {
             $0.id.standardizedFileURL.path == result.directory.standardizedFileURL.path
         }) else { preconditionFailure("Missing storage stop in history") }
@@ -106,6 +112,18 @@ struct PhoneTests {
         try JSONSerialization.data(withJSONObject: fields).write(to: marker)
         precondition(SavedSession(directory: saved.id).reason == .stopped)
         try original.write(to: marker)
+
+        space.set(RecordingStorage.startBytes)
+        phone.chooseDisplay(true)
+        phone.start()
+        try await waitFor { source.starts == [50, 50] }
+        precondition(timer == [true, false, true])
+        source.send(0)
+        phone.setActive(false)
+        precondition(!phone.keepDisplayOn && timer == [true, false, true, false])
+        phone.setActive(true)
+        try await waitFor { phone.phase == .idle }
+        precondition(phone.result?.reason == .interrupted && timer == [true, false, true, false])
     }
 
     static func checkPlacementMetadata(_ session: SavedSession) throws {
@@ -143,24 +161,37 @@ struct PhoneTests {
         defer { try? manager.removeItem(at: root) }
         let missing = PhoneModel(store: store) { TestSource(available: false) }
         missing.setActive(true)
+        missing.chooseDisplay(true)
+        precondition(!missing.keepDisplayOn)
         missing.start()
         precondition(missing.phase == .idle && !missing.available)
         try render(RecorderPanel(model: missing) {}, "unavailable", width: 320, dark: true)
         let source = TestSource()
         let app = RecordingApp(version: "1.2.3", build: "27")
-        let phone = PhoneModel(store: store, recordingApp: app) { source }
+        var timer = [Bool]()
+        let phone = PhoneModel(store: store, recordingApp: app,
+                               setIdleTimerDisabled: { timer.append($0) }) { source }
+        phone.chooseDisplay(true)
+        precondition(!phone.keepDisplayOn)
         precondition(phone.placement == Placement() && phone.placement.summary.isEmpty)
         phone.start()
         precondition(phone.phase == .idle && phone.rate == 50)
         phone.setActive(true)
         try render(RecorderPanel(model: phone) {}, "ready")
         try render(RecorderPanel(model: phone) {}, "large-text", width: 320, size: .accessibility3)
+        phone.chooseDisplay(true)
+        try render(RecorderPanel(model: phone) {}, "display-on", width: 320, size: .accessibility3)
+        phone.setActive(false)
+        phone.setActive(true)
+        precondition(!phone.keepDisplayOn && timer.isEmpty)
+        phone.chooseDisplay(true)
         phone.start()
         phone.setActive(false)
         phone.setActive(true)
         phone.stop()
         try await waitFor { phone.phase == .idle }
         precondition(phone.result?.reason == .interrupted && source.starts.isEmpty)
+        precondition(!phone.keepDisplayOn && timer.isEmpty)
         phone.start()
         phone.stop()
         phone.stop()
@@ -175,7 +206,10 @@ struct PhoneTests {
                    "placement", width: 320)
         try render(PlacementControls(model: phone, expanded: true, editing: "position").padding().background(Color.black),
                    "placement-large", width: 320, dark: true, size: .accessibility3)
+        phone.chooseDisplay(true)
         phone.start()
+        phone.chooseDisplay(false)
+        precondition(phone.keepDisplayOn && timer.isEmpty)
         phone.place(Placement())
         precondition(phone.phase == .preparing && phone.placement == placement)
         phone.start()
@@ -188,11 +222,14 @@ struct PhoneTests {
         try await waitFor { phone.progress?.accepted == 3 }
         precondition(phone.phase == .recording && phone.rate == 100)
         phone.place(Placement())
+        phone.chooseDisplay(false)
+        precondition(phone.keepDisplayOn && timer == [true])
         precondition(phone.placement == placement)
         try render(RecorderPanel(model: phone) {}, "recording", dark: true)
         phone.stop()
         phone.place(Placement())
         precondition(phone.phase == .finishing && phone.placement == placement)
+        precondition(!phone.keepDisplayOn && timer == [true, false])
         phone.setActive(false)
         try await waitFor { phone.phase == .idle }
         precondition(phone.result?.reason == .stopped && phone.result?.frames == 3)
@@ -205,6 +242,7 @@ struct PhoneTests {
         try render(RecorderPanel(model: phone) {}, "placement-selected", width: 320, size: .accessibility3)
         phone.start()
         try await waitFor { source.starts == [100, 25] }
+        precondition(!phone.keepDisplayOn && timer == [true, false])
         source.send(0)
         source.send(1)
         phone.setActive(false)
