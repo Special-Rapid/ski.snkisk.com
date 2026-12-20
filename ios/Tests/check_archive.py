@@ -74,7 +74,13 @@ if __name__ == "__main__":
     ios = Path(__file__).resolve().parents[1]
     with TemporaryDirectory(prefix="ski-recording-") as folder:
         executable = Path(folder) / "recording-tests"
-        compiler = sys.argv[1:] or ["swiftc"]
+        args = sys.argv[1:]
+        exporter = None
+        if args[:1] == ["--exporter"]:
+            exporter = Path(args[1]).resolve()
+            args = args[2:]
+        compiler = args or ["swiftc"]
+        sessions = []
         recording = ios / "SkiMotion/Recording"
         for harness, sources, check in [
             ("RecordingTests.swift", ["SessionWriter.swift"], verify),
@@ -85,4 +91,9 @@ if __name__ == "__main__":
                             str(ios / "Tests" / harness), "-o", str(executable)], check=True)
             result = subprocess.run([str(executable), folder], check=True, text=True,
                                     stdout=subprocess.PIPE, timeout=60)
-            check(Path(folder) / result.stdout.strip())
+            session = Path(folder) / result.stdout.strip()
+            check(session)
+            sessions.append(session)
+        if exporter:
+            from check_export import verify_exports
+            verify_exports(exporter, *sessions)

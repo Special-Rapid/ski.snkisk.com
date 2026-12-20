@@ -1,6 +1,6 @@
 # iOS recording core
 
-The Swift layer connects [Core Motion device updates](https://developer.apple.com/documentation/coremotion/cmmotionmanager/startdevicemotionupdates%28using%3Ato%3Awithhandler%3A%29) to a Foundation writer. This library has no phone UI or export action yet. A host app must supply the [motion usage description](https://developer.apple.com/documentation/bundleresources/information-property-list/nsmotionusagedescription), include the privacy manifest and keep the recording directory private and excluded from backup.
+The Swift layer connects [Core Motion device updates](https://developer.apple.com/documentation/coremotion/cmmotionmanager/startdevicemotionupdates%28using%3Ato%3Awithhandler%3A%29) to a Foundation writer. The export package writes a separate elapsed-time ZIP. There is no phone UI yet. A host app must supply the [motion usage description](https://developer.apple.com/documentation/bundleresources/information-property-list/nsmotionusagedescription), include the privacy manifest and keep the recording directory private and excluded from backup.
 
 ## Foreground capture
 
@@ -22,12 +22,21 @@ Create one `SessionWriter` in an existing private directory on a serial write qu
 
 The [replay tool](../analysis/README.md#replay-and-comparison) handles unit and attitude conversions. Genuine paired device measurements are still needed to verify direction, signs and uptime behavior. This test does not establish background collection on iOS.
 
+## Export on explicit request
+
+Call `SessionArchive.write(session:in:)` away from the UI thread, with the closed recording directory and a separate, app-private temporary parent. The caller must share only the returned file on user confirmation and remove it after sharing. The package uses [ZIPFoundation 0.9.21](https://github.com/weichsel/ZIPFoundation/tree/0.9.21) for DEFLATE and ZIP bookkeeping. SwiftPM locks the revision in `Package.resolved`.
+
+- The original files remain private and unchanged. The projection rebuilds seven entries from an allowlist. It omits device uptime, actual dates, the original session ID, time anchors, absolute and native timestamps and extra fields. ZIP member dates are fixed. Each export has a fresh random ID. Motion and elapsed time can still be sensitive.
+- The exporter requires final metadata, consistent counts and four channels with the same sequence and timing. It skips an entire frame if its measurement or receipt predates the start and reports that count. A malformed row or mismatched stream aborts the export. A non-successful terminal reason stays visible and prevents normal replay.
+- The work directory holds the projected CSVs and ZIP, so allow enough free space for both. The operation checks cancellation between batches and during compression. Errors or cancellation before the final move discard the scratch directory. The caller can retry using the original recording. A process kill can leave temporary files for the OS or caller to clean up.
+
 ## Verify
 
 With a Swift 6 compiler and Python 3.9 or later, run from the repository root.
 
 ```sh
-python3 -B ios/Tests/check_archive.py
+swift build --package-path ios --scratch-path ios/build/swift -c release --product ArchiveChecks
+python3 -B ios/Tests/check_archive.py --exporter ios/build/swift/release/ArchiveChecks
 ```
 
-The test compiles the core and a synthetic recording harness into a temporary directory. It checks timing, clock changes, invalid frames, completion failures and periodic writes. Python creates a test ZIP and validates all four streams with both replay orders. A second harness simulates delayed writes, an absent source, sensor failures, interruption, stop races, queue saturation, late callbacks and the two-hour boundary. Only generated test values enter CI. A separate macOS job checks the manifest and compiles the recording layer against the iOS Simulator SDK without signing. The SDK check does not establish sensor behavior, background support or hardware acceptance.
+The test compiles the core and a synthetic recording harness into a temporary directory. It checks timing, clock changes, invalid frames, completion failures and periodic writes. Python creates a test ZIP and validates all four streams with both replay orders. A second harness simulates delayed writes, an absent source, sensor failures, interruption, stop races, queue saturation, late callbacks and the two-hour boundary. The export checks compare results across clock changes, exercise cancellation, process multiple buffers and match the relative ZIP to Python replay. Only generated test values enter CI. A separate macOS job checks the manifest and compiles the recording layer against the iOS Simulator SDK without signing. The SDK check does not establish sensor behavior, background support or hardware acceptance.

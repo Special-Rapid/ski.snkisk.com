@@ -1,4 +1,4 @@
-"""Replay selected schema-1 streams without resampling or exposing device identifiers."""
+"""Replay selected motion streams without resampling or exposing device identifiers."""
 import argparse
 import csv
 from dataclasses import dataclass
@@ -17,6 +17,8 @@ from session_quality import (CLEAN_ENDS, COLUMNS, GAP, SECOND, checked_members,
 G = 9.80665
 ANDROID = "Android SensorEvent"
 IOS = "iOS Core Motion"
+ELAPSED = "sessionElapsed"
+RELATIVE_COLUMNS = COLUMNS - {"native_timestamp_ns", "received_utc"} | {"status"}
 ATTITUDES = {"rotation-vector", "game-rotation-vector", "attitude"}
 COMMON = {"gravity", "linear-acceleration", "gyroscope", "accelerometer"}
 SUPPORTED = {ANDROID: COMMON | {"rotation-vector", "game-rotation-vector"},
@@ -71,11 +73,13 @@ class Sample:
     gap: bool
 
 
-def decode_stream(archive, metadata, name, duration):
+def decode_stream(archive, metadata, name, duration, frames=None):
     start = number(metadata["start_ns"])
     require(start >= 0)
     previous, sequence, origin, last_rotation = None, 0, None, None
-    for row in read_csv(archive, name + ".csv", COLUMNS):
+    relative = metadata["clock"] == ELAPSED
+    columns = RELATIVE_COLUMNS if relative else COLUMNS
+    for row in read_csv(archive, name + ".csv", columns):
         require(row["session_id"] == metadata["session_id"] and row["stream_id"] == name)
         sample = number(row["sequence"])
         t = number(row["session_elapsed_ns"])
@@ -83,7 +87,10 @@ def decode_stream(archive, metadata, name, duration):
         require(t >= 0 and receipt >= 0)
         if duration is not None:
             require(max(t, receipt) <= duration)
-        require(number(row["native_timestamp_ns"]) == start + t)
+        if relative:
+            require(sample == sequence + 1 and set(row) == RELATIVE_COLUMNS)
+        else:
+            require(number(row["native_timestamp_ns"]) == start + t)
         if sample <= sequence:
             raise TimelineError("Sequence repeated or reversed.")
         if previous is not None:
@@ -116,19 +123,23 @@ def decode_stream(archive, metadata, name, duration):
         previous = Sample(name, t, receipt, sample, values, unit, sample - sequence - 1, gap)
         sequence = sample
         yield previous
-    require(previous is not None)
+    require(previous is not None and (frames is None or sequence == frames))
 
 
 def replay(source, streams=None, order="measured"):
     """Keep one pending sample per stream, preserving session-relative time."""
     require(order in ("measured", "received"))
     with ZipFile(source) as archive:
-        checked_members(archive)
+        members = checked_members(archive)
         metadata = read_json(archive, "metadata.json")
-        require(type(metadata["schema"]) is int and metadata["schema"] == 1)
+        schema = metadata["schema"]
+        require(type(schema) is int and schema in (1, 2))
         platform = metadata["source"]
         require(platform in SUPPORTED and isinstance(metadata["session_id"], str) and metadata["session_id"])
-        require(metadata["clock"] == ("elapsedRealtimeNanos" if platform == ANDROID else "systemUptime"))
+        if schema == 2:
+            require(platform == IOS and metadata["clock"] == ELAPSED and metadata["start_ns"] == "0")
+        else:
+            require(metadata["clock"] == ("elapsedRealtimeNanos" if platform == ANDROID else "systemUptime"))
         end = read_json(archive, "end.json")
         require(end["reason"] in CLEAN_ENDS)
         # Early Android schema-1 archives only carry a terminal reason.
@@ -136,10 +147,29 @@ def replay(source, streams=None, order="measured"):
         require(duration is None or duration > 0)
         capabilities = read_json(archive, "sensor-capabilities.json")
         active = {k for k, v in capabilities.items() if v == "active"} & SUPPORTED[platform]
+        frames = None
+        if schema == 2:
+            frames = end["frames"]
+            require(duration is not None and type(frames) is int and frames > 0 and
+                    type(end["samples"]) is int and end["samples"] == 4 * frames)
+            require(active == {"gravity", "linear-acceleration", "attitude", "rotation-rate"})
+            require(set(capabilities) == active)
+            require(set(members) == {name + ".csv" for name in active} |
+                    {"metadata.json", "sensor-capabilities.json", "end.json"})
         selected = set(streams) if streams is not None else active
         require(selected and selected <= active)
-        sources = [decode_stream(archive, metadata, name, duration) for name in sorted(selected)]
-        yield from heapq.merge(*sources, key=lambda s: timestamp(s, order))
+        sources = [decode_stream(archive, metadata, name, duration, frames) for name in sorted(selected)]
+        if schema == 2:
+            # A processed frame has a shared sequence and both timestamps across channels.
+            for index in range(1, frames + 1):
+                frame = [next(source, None) for source in sources]
+                require(all(item is not None and item.sequence == index for item in frame))
+                require(all(item.measured_ns == frame[0].measured_ns and
+                            item.received_ns == frame[0].received_ns for item in frame))
+                yield from frame
+            require(all(next(source, None) is None for source in sources))
+        else:
+            yield from heapq.merge(*sources, key=lambda s: timestamp(s, order))
 
 
 def timestamp(sample, order):

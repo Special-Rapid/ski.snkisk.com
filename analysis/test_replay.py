@@ -56,7 +56,46 @@ def single(name, values, **options):
     return make({name: [(1, 2, values)]}, **options)
 
 
+def elapsed_fixture(*, start="0", clock="sessionElapsed", frames=1, omit=None, skew=0, extra=False):
+    names = ["attitude", "gravity", "linear-acceleration", "rotation-rate"]
+    output = io.BytesIO()
+    with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("metadata.json", json.dumps({
+            "schema": 2, "clock": clock, "source": replay.IOS, "start_ns": start, "session_id": "id",
+            "attitude_direction": "device_to_reference", "attitude_frame": "xArbitraryZVertical",
+        }))
+        archive.writestr("end.json", json.dumps({
+            "reason": "stopped", "elapsed_ns": "100", "frames": frames, "samples": 4 * frames,
+        }))
+        archive.writestr("sensor-capabilities.json", json.dumps({n: "active" for n in names}))
+        for name in names:
+            if name == omit:
+                continue
+            fields = "session_id,stream_id,sequence,session_elapsed_ns,received_elapsed_ns,status,values_native"
+            values = "0 0 0 1" if name == "attitude" else "0 0 -1"
+            tick = 10 + (skew if name == "gravity" else 0)
+            row = f"id,{name},1,{tick},22,ok,{values}"
+            if extra:
+                fields += ",received_utc"
+                row += ",2026-01-01T00:00:00Z"
+            archive.writestr(name + ".csv", fields + "\n" + row + "\n")
+    output.seek(0)
+    return output
+
+
 class ReplayTests(unittest.TestCase):
+    def test_elapsed_channels_use_a_shared_clock_and_require_no_native_time(self):
+        for order in ["measured", "received"]:
+            samples = list(replay.replay(elapsed_fixture(), order=order))
+            self.assertEqual(len(samples), 4)
+            self.assertEqual({(s.measured_ns, s.received_ns) for s in samples}, {(10, 22)})
+
+    def test_inconsistent_relative_formats_do_not_fall_back_to_local_ones(self):
+        for changes in [{"start": "1"}, {"clock": "systemUptime"}, {"frames": 2},
+                        {"skew": 1}, {"omit": "gravity"}, {"extra": True}]:
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                list(replay.replay(elapsed_fixture(**changes)))
+
     def test_independent_starts_and_receipt_order_are_preserved(self):
         archive = make({"gravity": [(11, 25, XYZ), (19, 25, XYZ)],
                         "gyroscope": [(12, 15, XYZ)]}, legacy=True)
