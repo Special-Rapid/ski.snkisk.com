@@ -42,6 +42,19 @@ Exit 0 means the archive and motion counts passed and the optional copy, if requ
 
 Limits are 2 GiB per recording ZIP, 4 GiB expanded, 64 stored or DEFLATE members with a 64 KiB directory, 16 million motion rows and a 900-second processing budget checked between batches. Use a single-volume mobile export without ZIP64. The existing quality and replay input limits also apply.
 
+## Android device snapshots
+
+```sh
+python3 -B analysis/device_report.py session.zip
+```
+
+This optional report reads [device status](../app/README.md#device-diagnostics), metadata, end information and pause events. It skips GPS and motion samples. The logger takes snapshots about once per minute and at extra transitions, including during pauses. Counts describe observations. They do not measure time spent in each state.
+
+- Each field has its own valid count, first and last elapsed times and longest gap, including the start and any known end. Blank values are missing. A single instant cannot measure change. Battery changes are percentage points. Available space changes are MiB across the whole volume. Both are last minus first. Charging and other processes can affect them.
+- The legacy four-column table has no space or thermal keys. `unsupported` counts reports from a system without thermal status. `none` means no throttling reported. The highest reported level is not a temperature. No charging, energy use, storage consumption or safety limit is inferred.
+- `paused_observations` counts snapshots from pause up to, but excluding, resume. It is null without a completed recording and consistent pause history. An unclean session can lack a duration, so its trailing gap is unknown.
+- Exit 0 includes older ZIPs without this table (`not_included`). Exit 1 calls for review, for example an incomplete session, unavailable pause history, an empty table, missing fields, duplicate times, an interval of at least two minutes between snapshots or at the edges, or no snapshot at the known end. Exit 2 indicates unreadable input, backwards timestamps, invalid fields or exceeded limits. The ZIP limit is 2 GiB with at most 64 entries and a 64 KiB directory. The table limit is 8 MiB or 50,000 rows. Check at most three hours of elapsed time within 30 seconds of processing. Keep all results private.
+
 ## Optional Android GPS checks
 
 Run this command only for a private Android export you want to inspect. It reads the optional [travel files](../app/README.md) and timing metadata. It does not replay individual GPS values or modify the recording. The default motion and waveform commands do not select GPS.
