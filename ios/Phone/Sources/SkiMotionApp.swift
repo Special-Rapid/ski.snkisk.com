@@ -32,8 +32,9 @@ struct SkiMotionApp: App {
         }
         #endif
         let directory = URL.applicationSupportDirectory.appendingPathComponent("SkiMotion", isDirectory: true)
+        let motion = CoreMotionSource()
         return PhoneModel(store: SessionStore(records: directory, temporary: temporary),
-                          setIdleTimerDisabled: display) { CoreMotionSource() }
+                          setIdleTimerDisabled: display) { motion }
     }
 }
 

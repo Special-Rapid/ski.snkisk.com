@@ -149,6 +149,7 @@ struct PlacementControls: View {
 struct RecorderPanel: View {
     @ObservedObject var model: PhoneModel
     var history: () -> Void
+    @State private var checkingSensors = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     private var colors: PhonePalette { PhonePalette(scheme) }
@@ -258,6 +259,10 @@ struct RecorderPanel: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 20)
         .background(colors.background)
+        .disabled(model.testing)
+        .sheet(isPresented: $checkingSensors, onDismiss: model.closeTrial) {
+            TrialSheet(model: model)
+        }
     }
 
     private var displayOption: some View {
@@ -291,7 +296,20 @@ struct RecorderPanel: View {
 
     private var rates: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("記録頻度").font(.headline).accessibilityAddTraits(.isHeader)
+            let header = typeSize.isAccessibilitySize ?
+                AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+            header {
+                Text("記録頻度").font(.headline).accessibilityAddTraits(.isHeader)
+                if model.available {
+                    if !typeSize.isAccessibilitySize { Spacer() }
+                    Button { checkingSensors = true } label: {
+                        Label("センサーを確認", systemImage: "waveform.path.ecg")
+                            .font(.headline).frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(colors.teal)
+                    .accessibilityIdentifier("openTrial")
+                }
+            }
             let layout = typeSize.isAccessibilitySize ?
                 AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
             layout {

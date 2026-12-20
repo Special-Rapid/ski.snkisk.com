@@ -1,7 +1,7 @@
 import CoreMotion
 import Foundation
 
-/// The owner starts and stops a fresh source serially. Core Motion owns delivery
+/// The owner starts and stops a single source serially. Core Motion owns delivery
 /// on a separate serial operation queue, never on the main thread or disk queue.
 final class CoreMotionSource: MotionSource, @unchecked Sendable {
     private let manager = CMMotionManager()

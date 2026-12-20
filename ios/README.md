@@ -31,6 +31,14 @@ A separate worker checks about every five seconds with at most one request pendi
 
 The [disk space declaration](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons) uses E174.1. No capacity value is recorded. The local end marker retains `reason=interrupted` and adds `stop_detail=low_storage` so the recorder and history can explain the stop. The ZIP has the same contents as an ordinary interruption apart from its new export ID. Space for export is a separate requirement.
 
+## Five-second sensor check
+
+Before recording, choose a rate and open センサーを確認. Place the phone on a level surface indoors and tap 5秒間試す. The test uses the same [Core Motion manager](https://developer.apple.com/documentation/coremotion/cmmotionmanager) as the recorder. It has no file writer, location access or display hold. It ends on an independent five-second deadline, cancellation, loss of foreground or sensor error. No callbacks carry over into another test or a recording.
+
+The four processed channels arrive in one frame. The panel counts those frames and derives one [measured rate](https://developer.apple.com/documentation/coremotion/cmmotionmanager/devicemotionupdateinterval) from their measurement timestamps. It distinguishes no frames, one frame, long gaps, timing problems and a last receipt more than 250 ms before the deadline.
+
+The first second is for placing the phone. The remaining four seconds require at least 80 samples, no interval over 250 ms including the edges, valid values and consistent timing with delivery delays from 0 to 250 ms. The panel then shows mean gravity magnitude in g, root mean square and peak angular speed in rad/s and root mean square user acceleration in g. These describe processed readings. They cannot certify stillness, calibration or suitability for skiing.
+
 ## Recording contract
 
 Create one `SessionWriter` in an existing private directory on a serial write queue. Pass the capture start, measured time and receipt time as seconds in the same uptime domain. Pass the receipt's UTC clock reading separately. The caller supplies the attitude direction or marks it unknown and uses the arbitrary horizontal reference with vertical Z. The writer never reads a system sensor or requests permissions.
