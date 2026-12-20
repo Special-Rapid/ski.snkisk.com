@@ -136,11 +136,11 @@ class Trace:
                            "last_ns": self.last, "breaks": self.cuts, "axes": extrema}}
 
 
-def check_directory(source, deadline):
+def check_directory(source, deadline, *, max_bytes=None):
     """Read a bounded suffix before ZipFile allocates an entry for every member."""
     limit(time.monotonic() <= deadline)
     size = source.seek(0, os.SEEK_END)
-    limit(size <= MAX_BYTES)
+    limit(size <= (MAX_BYTES if max_bytes is None else max_bytes))
     offset = max(0, size - (FOOTER.size + 65535 + 20))
     source.seek(offset)
     tail = source.read(size - offset)

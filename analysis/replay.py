@@ -190,7 +190,7 @@ def attitude_samples(source, stream):
     yield from _replay(source, [stream], "measured", keep_reference=True)
 
 
-def checked_session(archive):
+def checked_session(archive, *, allow_interrupted_ios=False):
     """Validate the shared mobile archive contract before selecting streams."""
     members = checked_members(archive)
     metadata = read_json(archive, "metadata.json")
@@ -203,7 +203,9 @@ def checked_session(archive):
     else:
         require(metadata["clock"] == ("elapsedRealtimeNanos" if platform == ANDROID else "systemUptime"))
     end = read_json(archive, "end.json")
-    require(end["reason"] in CLEAN_ENDS)
+    # A transfer check can inspect a partial iPhone share. Normal replay stays strict.
+    require(end["reason"] in CLEAN_ENDS or (allow_interrupted_ios and schema == 2 and
+            end["reason"] in ("interrupted", "overloaded", "error")))
     # Early Android schema-1 archives only carry a terminal reason.
     duration = number(end["elapsed_ns"]) if "elapsed_ns" in end else None
     require(duration is None or duration > 0)
