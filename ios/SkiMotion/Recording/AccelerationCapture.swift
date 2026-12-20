@@ -1,0 +1,217 @@
+import Dispatch
+import Foundation
+
+struct AccelerationReading: Sendable {
+    let measured: Double
+    let receipt: MotionTime
+    let x, y, z: Double
+}
+
+protocol AccelerationSource: AnyObject, Sendable {
+    var accelerationAvailable: Bool { get }
+    func startAcceleration(hz: Int, receive: @escaping @Sendable (AccelerationReading?) -> Void)
+    func stopAcceleration()
+}
+
+enum AccelerationStatus: String, Codable, Sendable {
+    case waiting, receiving, finished, unsupported, silent, sensorError, overloaded, lowStorage, writeFailed
+}
+
+struct AccelerationSummary: Codable, Sendable {
+    let schema: Int
+    let sessionID: String
+    let requestedHz: Int
+    let status: AccelerationStatus
+    let timing: FrameTiming
+}
+
+/// One independent CSV. Only the auxiliary queue accesses the file and timing counters.
+private final class AccelerationWriter {
+    private let directory: URL
+    private let id: String
+    private let hz: Int
+    private let start: Int64
+    private let formatter = ISO8601DateFormatter()
+    private var handle: FileHandle?
+    private var pending = Data()
+    private var first: Int64?
+    private var previous: (measured: Int64, received: Int64)?
+    private var checkpoint: Int64
+    private var timing = FrameTiming()
+    private var writeFailed = false
+
+    init(writer: SessionWriter, hz: Int) {
+        directory = writer.directory
+        id = writer.id
+        self.hz = hz
+        start = writer.start
+        checkpoint = writer.start
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    }
+
+    private func open() throws {
+        let path = directory.appendingPathComponent("accelerometer.csv")
+        let header = "session_id,stream_id,sequence,native_timestamp_ns,session_elapsed_ns,received_elapsed_ns,"
+            + "received_utc,accuracy,status,values_native,native_time_s\n"
+        try Data(header.utf8).write(to: path, options: .withoutOverwriting)
+        handle = try FileHandle(forWritingTo: path)
+        try handle?.seekToEnd()
+    }
+
+    func append(_ reading: AccelerationReading) -> Bool {
+        guard !writeFailed else { return false }
+        do {
+            if handle == nil { try open() }
+            let measured = try SessionWriter.nanoseconds(reading.measured)
+            let received = try SessionWriter.nanoseconds(reading.receipt.uptime)
+            let flag = timing.append(measured: measured, received: received, start: start,
+                                     first: first, previous: previous)
+            if first == nil { first = measured }
+            previous = (measured, received)
+            let time = formatter.string(from: reading.receipt.utc)
+            let row = "\(id),accelerometer,\(timing.frames),\(measured),\(measured - start),\(received - start),"
+                + "\(time),,\(flag),\(reading.x) \(reading.y) \(reading.z),\(reading.measured)\n"
+            pending.append(contentsOf: row.utf8)
+            if received - checkpoint >= 1_000_000_000 || timing.frames % 128 == 0 {
+                try flush()
+                checkpoint = received
+            }
+            return true
+        } catch {
+            writeFailed = true
+            return false
+        }
+    }
+
+    private func flush() throws {
+        guard !pending.isEmpty, let handle else { return }
+        try handle.write(contentsOf: pending)
+        pending.removeAll(keepingCapacity: true)
+    }
+
+    func finish(_ status: AccelerationStatus) -> AccelerationStatus {
+        do {
+            defer {
+                try? handle?.close()
+                handle = nil
+            }
+            if !writeFailed {
+                try flush()
+                try handle?.synchronize()
+                try handle?.close()
+                handle = nil
+            }
+            let state = writeFailed ? .writeFailed : status
+            let summary = AccelerationSummary(schema: 1, sessionID: id, requestedHz: hz, status: state,
+                                              timing: writeFailed ? FrameTiming() : timing)
+            try JSONEncoder().encode(summary).write(
+                to: directory.appendingPathComponent("acceleration.json"), options: .atomic)
+            return state
+        } catch {
+            return .writeFailed
+        }
+    }
+}
+
+/// The same control queue starts and stops both Core Motion feeds. Each has
+/// separate admission, delivery and disk queues, and its own silence deadline.
+final class AccelerationCapture: @unchecked Sendable {
+    static let reserveBytes: Int64 = 96 * 1024 * 1024
+    private let controls: DispatchQueue
+    private let disk: DispatchQueue
+    private let source: AccelerationSource?
+    private let writer: AccelerationWriter
+    private let hz: Int
+    private let limit: Int
+    private let lock = NSLock()
+    private var lastReceipt: Double
+    private var state = AccelerationStatus.waiting
+    private var pending = 0
+    private var received = false
+
+    init(writer: SessionWriter, hz: Int, source: MotionSource, controls: DispatchQueue,
+         target: DispatchQueue? = nil, limit: Int = 256) {
+        self.controls = controls
+        self.hz = hz
+        self.limit = limit
+        self.source = source as? AccelerationSource
+        self.writer = AccelerationWriter(writer: writer, hz: hz)
+        lastReceipt = Double(writer.start) / 1e9
+        disk = DispatchQueue(label: "com.snkisk.ski.accelerometer-writer", qos: .utility, target: target)
+    }
+
+    var status: AccelerationStatus {
+        lock.withLock { state == .receiving && !received ? .waiting : state }
+    }
+
+    /// Called on controls. A source may deliver a callback synchronously.
+    func begin() {
+        guard let source, source.accelerationAvailable else { end(.unsupported); return }
+        lock.lock()
+        guard state == .waiting else { lock.unlock(); return }
+        state = .receiving
+        lock.unlock()
+        source.startAcceleration(hz: hz) { [weak self] reading in self?.accept(reading) }
+    }
+
+    private func accept(_ reading: AccelerationReading?) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard state == .receiving else { return }
+        guard let reading, reading.measured >= 0, reading.measured.isFinite,
+              reading.receipt.uptime >= 0, reading.receipt.uptime.isFinite,
+              reading.receipt.utc.timeIntervalSince1970.isFinite,
+              [reading.x, reading.y, reading.z].allSatisfy({ $0.isFinite && abs($0) <= 1e12 })
+        else { endLocked(.sensorError); return }
+        guard reading.receipt.uptime - lastReceipt < 2 else { endLocked(.silent); return }
+        guard pending < limit else { endLocked(.overloaded); return }
+        lastReceipt = max(lastReceipt, reading.receipt.uptime)
+        received = true
+        pending += 1
+        disk.async { [self] in
+            let ok = writer.append(reading)
+            lock.lock()
+            pending -= 1
+            if !ok { endLocked(.writeFailed) }
+            lock.unlock()
+        }
+    }
+
+    func check(_ now: Double) {
+        lock.withLock {
+            if state == .receiving && now - lastReceipt >= 2 { endLocked(.silent) }
+        }
+    }
+
+    /// The main admission lock is already held. Stamp the shared end while
+    /// holding both locks so no later receipt can enter either writer.
+    func finishRecording(trigger: MotionTime, now: () -> MotionTime) -> MotionTime {
+        lock.withLock {
+            let boundary = now()
+            let end = boundary.uptime >= trigger.uptime ? boundary : trigger
+            endLocked(end.uptime - lastReceipt >= 2 ? .silent : .finished)
+            return end
+        }
+    }
+
+    func end(_ reason: AccelerationStatus) { lock.withLock { endLocked(reason) } }
+
+    private func endLocked(_ reason: AccelerationStatus) {
+        guard state == .receiving || state == .waiting else { return }
+        if state == .receiving, let source {
+            controls.async { source.stopAcceleration() }
+        }
+        let terminal: AccelerationStatus = reason == .finished && !received ? .silent : reason
+        state = terminal
+        disk.async { [self] in
+            let stored = writer.finish(terminal)
+            lock.withLock { state = stored }
+        }
+    }
+
+    /// Called after admission has closed. Disk work already submitted on either
+    /// queue can finish independently of the other file's synchronization.
+    func drained(_ completion: @escaping @Sendable (AccelerationStatus) -> Void) {
+        disk.async { [self] in completion(status) }
+    }
+}

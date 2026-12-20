@@ -3,7 +3,7 @@ import Foundation
 
 /// The owner starts and stops a single source serially. Core Motion owns delivery
 /// on a separate serial operation queue, never on the main thread or disk queue.
-final class CoreMotionSource: MotionSource, @unchecked Sendable {
+final class CoreMotionSource: MotionSource, AccelerationSource, @unchecked Sendable {
     private let manager = CMMotionManager()
     private let callbacks: OperationQueue = {
         let queue = OperationQueue()
@@ -12,6 +12,34 @@ final class CoreMotionSource: MotionSource, @unchecked Sendable {
         queue.qualityOfService = .userInitiated
         return queue
     }()
+
+    private let accelerationCallbacks: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.snkisk.ski.accelerometer"
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    var accelerationAvailable: Bool { manager.isAccelerometerAvailable }
+
+    func startAcceleration(hz: Int, receive: @escaping @Sendable (AccelerationReading?) -> Void) {
+        manager.accelerometerUpdateInterval = 1 / Double(hz)
+        manager.startAccelerometerUpdates(to: accelerationCallbacks) { event, error in
+            let receipt = MotionTime.now()
+            guard error == nil, let event else {
+                receive(nil)
+                return
+            }
+            let a = event.acceleration
+            receive(AccelerationReading(measured: event.timestamp, receipt: receipt, x: a.x, y: a.y, z: a.z))
+        }
+    }
+
+    func stopAcceleration() {
+        manager.stopAccelerometerUpdates()
+        accelerationCallbacks.cancelAllOperations()
+    }
 
     var available: Bool {
         manager.isDeviceMotionAvailable &&

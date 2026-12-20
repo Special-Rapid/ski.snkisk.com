@@ -93,7 +93,7 @@ if __name__ == "__main__":
         recording = ios / "SkiMotion/Recording"
         for harness, sources, check in [
             ("RecordingTests.swift", ["SessionWriter.swift"], verify),
-            ("CaptureTests.swift", ["SessionWriter.swift", "MotionCapture.swift"], verify_capture),
+            ("CaptureTests.swift", ["SessionWriter.swift", "MotionCapture.swift", "AccelerationCapture.swift"], verify_capture),
         ]:
             subprocess.run([*compiler, "-swift-version", "6", "-warnings-as-errors",
                             *(str(recording / src) for src in sources),

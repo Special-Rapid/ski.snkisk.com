@@ -284,8 +284,8 @@ final class SessionWriter {
     }
 
     let directory: URL
-    private let id: String
-    private let start: Int64
+    let id: String
+    let start: Int64
     private let formatter = ISO8601DateFormatter()
     private var files = [Stream: Sink]()
     private var anchor: (Int64, Date)
@@ -300,7 +300,8 @@ final class SessionWriter {
     var timingWarnings: Int { timing.warnings }
 
     init(parent: URL, uptime: Double, utc: Date, requestedHz: Int,
-         attitudeDirection: AttitudeDirection, placement: Placement? = nil, app: RecordingApp? = nil) throws {
+         attitudeDirection: AttitudeDirection, placement: Placement? = nil, app: RecordingApp? = nil,
+         recordAcceleration: Bool = false) throws {
         guard [25, 50, 100].contains(requestedHz) else { throw RecordingError.invalidRate }
         guard utc.timeIntervalSince1970.isFinite else { throw RecordingError.invalidTimestamp }
         start = try Self.nanoseconds(uptime)
@@ -317,6 +318,7 @@ final class SessionWriter {
                 "start_utc": formatter.string(from: utc), "requested_hz": requestedHz,
                 "attitude_frame": "xArbitraryZVertical", "attitude_direction": attitudeDirection.rawValue
             ]
+            if recordAcceleration { metadata["record_acceleration"] = true }
             metadata["placement"] = placement?.fields
             metadata["app_version"] = app?.version
             metadata["app_build"] = app?.build
