@@ -12,6 +12,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 import zlib
 
+from private_args import PrivateParser
 from replay import ANDROID, IOS, SUPPORTED, UNCALIBRATED, TimelineError, replay
 from session_quality import SECOND, checked_members, number, read_json, require, timeline
 from waveform_svg import render
@@ -244,7 +245,7 @@ def save_report(directory, report, files):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--output", type=Path, required=True, help="New private directory for SVG and JSON")
     parser.add_argument("--start", type=seconds, default=0, help="First elapsed second to show")

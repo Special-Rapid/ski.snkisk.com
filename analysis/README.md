@@ -1,5 +1,7 @@
 # Session quality
 
+Use the full option names shown in `--help`. Each tool rejects abbreviated options and omits the supplied arguments from parsing errors. For example, background logs should never request `--samples`, which deliberately prints individual measurements. This does not clear shell history or hide arguments from the operating system.
+
 Run with Python 3.9+ and the standard library. Keep actual recordings outside the repository. The CLI reads ZIP members as streams without extracting them and makes no network requests.
 
 ```sh

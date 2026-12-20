@@ -1,5 +1,4 @@
 """Offline candidates for changes in the phone's rotation about the vertical."""
-import argparse
 import csv
 from dataclasses import dataclass
 import io
@@ -11,6 +10,7 @@ import time
 from zipfile import BadZipFile
 import zlib
 
+from private_args import PrivateParser
 from replay import ANDROID, ATTITUDES, G, IOS, TimelineError, attitude_samples, inverse, multiply, replay
 from reversal_time import CrossingClock
 from session_quality import GAP, SECOND, require
@@ -295,7 +295,7 @@ def save(directory, report, transitions, unavailable):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--stream", required=True, choices=sorted(ATTITUDES | set(GYRO_STREAMS.values())),
                         help="An attitude stream, or gyroscope / rotation-rate paired with gravity")

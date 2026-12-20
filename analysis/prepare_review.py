@@ -12,6 +12,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 import zlib
 
+from private_args import PrivateParser
 from activity_hints import current_intervals, hints, seconds_text
 from evaluate_turns import DIRECTIONS, Event, MAX_NS, MAX_ROWS, NEGATIVES, rows, Window
 from replay import ANDROID, checked_session
@@ -166,7 +167,7 @@ def prepare(source, output, review=None):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--output", required=True, type=Path, help="New private directory")
     parser.add_argument("--review", type=Path, help="Compile an existing review with the same ZIP")
