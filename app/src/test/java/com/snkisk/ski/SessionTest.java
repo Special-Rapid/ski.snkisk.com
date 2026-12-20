@@ -4,6 +4,7 @@ import org.junit.*;
 import org.junit.rules.TemporaryFolder;
 import java.io.*;
 import java.nio.file.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import java.time.Instant;
 import java.util.*;
 import java.util.zip.*;
@@ -37,6 +38,28 @@ public class SessionTest {
     private void measured(long ms) throws IOException {
         session.sample("gravity", base + ms * 1_000_000L, base + ms * 1_000_000L,
                 Instant.EPOCH.plusMillis(ms), 3, new float[]{1, 2, 3});
+    }
+
+    @Test public void archiveIdentifiesTheRecordingBuildWithoutRelabelingOlderFiles() throws IOException, org.json.JSONException {
+        start();
+        measured(0);
+        session.finish("stopped", base + 20_000_000L, Instant.EPOCH.plusMillis(20));
+        Path file = session.dir.resolve("metadata.json");
+        String original = new String(Files.readAllBytes(file), UTF_8);
+        assertEquals(original, archive().get("metadata.json"));
+        org.json.JSONObject meta = new org.json.JSONObject(original);
+        assertEquals(1, meta.getInt("schema"));
+        assertEquals(BuildConfig.VERSION_NAME, meta.get("app_version"));
+        assertEquals(BuildConfig.VERSION_CODE, meta.get("app_build"));
+        assertTrue(BuildConfig.VERSION_NAME.matches("(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*)){2}"));
+        assertTrue(BuildConfig.VERSION_CODE > 0 && BuildConfig.VERSION_CODE <= 2_100_000_000);
+
+        meta.remove("app_version");
+        meta.remove("app_build");
+        String oldMetadata = meta.toString();
+        Files.write(file, oldMetadata.getBytes(UTF_8));
+        assertEquals(oldMetadata, archive().get("metadata.json"));
+        assertEquals(oldMetadata, new String(Files.readAllBytes(file), UTF_8));
     }
 
     @Test public void rateMarkersRecordOnlySuccessfulChangesWithoutAlteringOriginalProfile() throws IOException {
