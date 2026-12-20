@@ -102,7 +102,7 @@ struct FrameTiming: Codable, Sendable {
     func check(session: String, elapsedNs: Int64, shifts: Int) -> String {
         let counts = [frames, warnings, beforeStart, receiptBeforeStart, reversals,
                       duplicates, receiptReversals, gaps, earlyReceipts, shifts]
-        let durations = [elapsedNs, spanNs ?? -1, maxIntervalNs ?? -1, maxDelayNs ?? -1, maxEarlyNs ?? -1]
+        let durations: [Int64] = [elapsedNs, spanNs ?? -1, maxIntervalNs ?? -1, maxDelayNs ?? -1, maxEarlyNs ?? -1]
         // CRC-32/ISO-HDLC over the UUID and fixed-width little-endian integers.
         // Durations are nonnegative. -1 denotes a missing value in version 1.
         var bytes = Array(session.utf8)
