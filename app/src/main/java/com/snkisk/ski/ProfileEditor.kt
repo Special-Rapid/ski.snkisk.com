@@ -33,17 +33,78 @@ class ProfileEditor(private val owner: Activity) {
     private fun available(sensor: MotionSensors) = manager.getDefaultSensor(sensor.type) != null
     fun canStart(profile: CaptureProfile) = profile.selection.anyAvailable(::available)
 
-    fun summary(profile: CaptureProfile, active: Boolean): String {
+    @JvmOverloads fun summary(profile: CaptureProfile, state: RecordingState? = null): String {
+        val active = state?.takeIf { it.active }
+        val rate = active?.currentRate ?: profile.rate
         val placement = listOfNotNull(
             positions[profile.position.ordinal].takeIf { profile.position != Position.UNKNOWN },
             edges[profile.topEdge.ordinal].takeIf { profile.topEdge != TopEdge.UNKNOWN },
             attachments[profile.attachment.ordinal].takeIf { profile.attachment != Attachment.UNKNOWN }
         ).joinToString("・")
-        val prefix = owner.getString(if (active) R.string.profile_active else R.string.profile_edit)
+        val prefix = owner.getString(when (active?.phase) {
+            null -> R.string.profile_edit
+            Phase.PAUSED, Phase.RESUMING -> R.string.profile_before_pause
+            else -> R.string.profile_active
+        })
         val count = profile.selection.sensors.size
-        val request = "$prefix　${profile.rate.hz} Hz" + if (count == MotionSensors.entries.size) ""
+        val request = "$prefix　${rate.hz} Hz" + if (count == MotionSensors.entries.size) ""
             else "　" + owner.getString(R.string.sensors_selected, count)
         return if (placement.isEmpty()) request else "$request\n$placement"
+    }
+
+    private fun rateOptions(column: LinearLayout, initial: Rate): RadioGroup {
+        val frequencies = RadioGroup(owner).apply {
+            orientation = if (owner.resources.configuration.fontScale > 1.2f ||
+                owner.resources.configuration.screenWidthDp < 360) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            column.addView(this, LinearLayout.LayoutParams(-1, -2))
+        }
+        Rate.entries.forEach { rate ->
+            val item = RadioButton(owner).apply {
+                id = View.generateViewId()
+                text = owner.getString(R.string.profile_hz, rate.hz)
+                textSize = 14f
+                minHeight = dp(48)
+                buttonTintList = ColorStateList.valueOf(teal)
+                setTextColor(ink)
+            }
+            val params = if (frequencies.orientation == LinearLayout.HORIZONTAL)
+                RadioGroup.LayoutParams(0, -2, 1f) else RadioGroup.LayoutParams(-1, -2)
+            frequencies.addView(item, params)
+            if (initial == rate) frequencies.check(item.id)
+        }
+        return frequencies
+    }
+
+    private var resumeGroup: RadioGroup? = null
+
+    fun addResumeOptions(column: LinearLayout, control: RecordingControl) {
+        val layout = LinearLayout(owner).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            column.addView(this, LinearLayout.LayoutParams(-1, -2))
+            addView(TextView(owner).apply {
+                setText(R.string.resume_frequency)
+                setTextColor(ink)
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(8), 0, 0)
+                if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+            })
+        }
+        resumeGroup = rateOptions(layout, control.state.nextRate).apply {
+            setOnCheckedChangeListener { group, checked ->
+                val index = group.indexOfChild(group.findViewById<RadioButton>(checked))
+                val rate = Rate.entries.getOrNull(index) ?: return@setOnCheckedChangeListener
+                control.chooseRate(control.state.id, rate)
+            }
+        }
+    }
+
+    fun showResumeOptions(state: RecordingState) {
+        val group = resumeGroup ?: return
+        val paused = state.phase == Phase.PAUSED
+        (group.parent as View).visibility = if (paused) View.VISIBLE else View.GONE
+        if (paused) group.check(group.getChildAt(state.nextRate.ordinal).id)
     }
 
     fun draft(): CaptureProfile? = selection?.invoke()
@@ -78,25 +139,7 @@ class ProfileEditor(private val owner: Activity) {
         }
 
         heading(R.string.profile_frequency)
-        val frequencies = RadioGroup(owner).apply {
-            orientation = if (owner.resources.configuration.fontScale > 1.2f ||
-                owner.resources.configuration.screenWidthDp < 360) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-            column.addView(this, LinearLayout.LayoutParams(-1, -2))
-        }
-        Rate.entries.forEach { rate ->
-            val item = RadioButton(owner).apply {
-                id = View.generateViewId()
-                text = owner.getString(R.string.profile_hz, rate.hz)
-                textSize = 14f
-                minHeight = dp(48)
-                buttonTintList = ColorStateList.valueOf(teal)
-                setTextColor(ink)
-            }
-            val params = if (frequencies.orientation == LinearLayout.HORIZONTAL)
-                RadioGroup.LayoutParams(0, -2, 1f) else RadioGroup.LayoutParams(-1, -2)
-            frequencies.addView(item, params)
-            if (initial.rate == rate) frequencies.check(item.id)
-        }
+        val frequencies = rateOptions(column, initial.rate)
         column.addView(TextView(owner).apply {
             setText(R.string.frequency_hint)
             textSize = 14f

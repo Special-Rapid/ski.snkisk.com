@@ -51,7 +51,7 @@ internal class MotionCapture(
                     val sensor = sensors.getDefaultSensor(motion.type)
                     capabilities[motion.stream] = when {
                         sensor == null -> "unsupported"
-                        register(sensor, current) -> "active"
+                        register(sensor, current, profile.rate) -> "active"
                         else -> "failed"
                     }
                 }
@@ -63,8 +63,8 @@ internal class MotionCapture(
         }
     }
 
-    private fun register(sensor: Sensor, current: Subscription): Boolean = try {
-        sensors.registerListener(current, sensor, profile.rate.periodUs, input)
+    private fun register(sensor: Sensor, current: Subscription, rate: Rate): Boolean = try {
+        sensors.registerListener(current, sensor, rate.periodUs, input)
     } catch (_: RuntimeException) {
         false
     }
@@ -118,7 +118,7 @@ internal class MotionCapture(
         }
     }
 
-    fun resume() {
+    fun resume(rate: Rate) {
         writer.post {
             guard {
                 val log = checkNotNull(session)
@@ -131,10 +131,10 @@ internal class MotionCapture(
                 // Observe a wake before resume so it cannot create a zero-length screen-off run.
                 recordDeviceState(log, now, force = true)
                 val current = Subscription().also { listener = it }
-                log.resume(now) { stream ->
+                log.resume(now, rate) { stream ->
                     val motion = MotionSensors.entries.first { it.stream == stream }
                     val sensor = try { sensors.getDefaultSensor(motion.type) } catch (_: RuntimeException) { null }
-                    sensor != null && register(sensor, current)
+                    sensor != null && register(sensor, current, rate)
                 }
                 travel?.resume(now)
                 onProgress(snapshot(log, now))

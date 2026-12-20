@@ -17,7 +17,7 @@ On Android 8 or later, open Ski Motion while stationary. Use 記録条件を変�
 
 - With 画面を消しても記録 enabled, allow notifications. End recording from the notification or app. Dismissing the notification on Android 14 or later also ends recording. The exercise service uses a partial wake lock, which increases battery use.
 - With notifications off, start in screen-only mode. Leaving the screen interrupts the session.
-- When stationary, tap 一時停止 to suspend sensors and any selected GPS. Tap 記録を再開 in the app to continue the same recording. An active GPS subscription resumes only if still permitted and available. You can also end while paused. See 記録品質を見る for pause duration and measurement rates.
+- When stationary, tap 一時停止 to suspend sensors and any selected GPS. While paused, choose 25, 50 or 100 Hz for the next interval and tap 記録を再開 to continue. Ending while paused discards an unused choice. An active GPS subscription resumes only if still permitted and available. You can also end while paused. See 記録品質を見る for pause duration and measurement rates.
 - Both modes have a two-hour limit from the start, including pauses. If the phone sleeps while paused, the app checks the limit on wake. Choose 記録を終了 to stop earlier, then ZIPを保存 in history. Keep exported files private. Uninstalling removes internal history.
 
 To add speed and direction of travel to one recording, enable 速度と移動方向も記録, review the explanation and allow precise location. Motion recording works without it. GPS uses more battery and can continue while the screen is off. The app does not save latitude or longitude. For each export, choose 標準で保存 to omit the GPS files or GPSも追加 to include them. A saved copy may reveal movement patterns. Your document provider may sync it.

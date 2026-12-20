@@ -53,7 +53,7 @@ Each entry contains the segment number, start and end offsets in ns, requested H
 
 The top-level `requested_hz` is the initial target. Immediately after a `resume`, the writer can record the following events at the same session-relative ns.
 
-- `rate_25hz`, `rate_50hz` or `rate_100hz` changes the request for that and subsequent intervals. An unchanged target needs no event. The reader checks `rate_changes` in `end.json` if present.
+- `rate_25hz`, `rate_50hz` or `rate_100hz` changes the request for that and subsequent intervals. An unchanged target needs no event. The reader checks `rate_changes` and `final_requested_hz` in `end.json` when present.
 - `resume_failed_<stream>` marks one originally active stream unavailable for that interval. A later resume retries it. The reader checks `resume_failures` in the per-stream summary if present.
 
 Invalid or repeated settings, or a change count mismatch, prevent the reader from assigning a recording plan. A failed registration for a channel that still has measurements marks its interval inconsistent. Review the original ZIP locally if any warnings appear.

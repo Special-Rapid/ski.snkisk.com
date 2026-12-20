@@ -95,7 +95,7 @@ public final class MainActivity extends Activity {
         title = label("計測の準備", 32, INK);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         label("安全な場所で停止してから操作してください。", 15, INK);
-        profileButton = button(page, editor.summary(profile, false), v -> editProfile(profile));
+        profileButton = button(page, editor.summary(profile), v -> editProfile(profile));
         profileButton.setBackgroundColor(0xffd9eeec);
         profileButton.setTextColor(TEAL);
         profileButton.setSingleLine(false);
@@ -135,6 +135,7 @@ public final class MainActivity extends Activity {
         action.setMinHeight(dp(60));
         message = label("この端末内に保存します", 14, TEAL);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        editor.addResumeOptions(page, control);
         settings = button(page, "通知設定を開く", v -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
@@ -202,7 +203,7 @@ public final class MainActivity extends Activity {
         editor.show(draft, applied -> {
             if (control.getState().getActive()) return;
             profile = applied;
-            profileButton.setText(editor.summary(profile, false));
+            profileButton.setText(editor.summary(profile));
             if (control.getState().getProgress().getStreams().isEmpty()) showSelectedSensors();
         });
     }
@@ -291,7 +292,8 @@ public final class MainActivity extends Activity {
             editor.dismiss();
         }
         profileButton.setEnabled(!active);
-        String summary = editor.summary(profile, active);
+        editor.showResumeOptions(state);
+        String summary = editor.summary(profile, state);
         if (!summary.contentEquals(profileButton.getText())) profileButton.setText(summary);
         screenOff.setEnabled(!active);
         if (active) screenOff.setChecked(state.getScreenOff());
@@ -302,7 +304,7 @@ public final class MainActivity extends Activity {
         historyTitle.setVisibility(active ? View.GONE : View.VISIBLE);
         history.setVisibility(active ? View.GONE : View.VISIBLE);
         String heading = progress.getTotalSamples() == 0 ? "モーションセンサー"
-                : active ? "受信件数と実測頻度" : "前回の受信件数と実測頻度";
+                : active ? "全区間の受信件数と平均頻度" : "前回の受信件数と平均頻度";
         if (paused) heading = "開始から " + elapsed(progress.getSeconds());
         if (!heading.contentEquals(sensorTitle.getText())) sensorTitle.setText(heading);
         rows.forEach((type, row) -> {

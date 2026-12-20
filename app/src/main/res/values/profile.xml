@@ -1,5 +1,7 @@
 <resources>
     <string name="profile_edit">記録条件を変更</string>
+    <string name="resume_frequency">再開後の取得頻度</string>
+    <string name="profile_before_pause">休止前の記録条件</string>
     <string name="profile_active">記録条件</string>
     <string name="profile_title">記録条件</string>
     <string name="profile_frequency">センサーの要求頻度</string>

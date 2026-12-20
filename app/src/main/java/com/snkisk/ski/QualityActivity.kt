@@ -102,7 +102,11 @@ class QualityActivity : Activity() {
         label("$stamp　$reason")
         val rate = report.requestedHz?.let { "$it Hz" } ?: "不明"
         val total = if (report.consistent) "${saved.samples} 件" else "未確定"
-        label("設定 $rate${separator}合計 $total", 17f, teal)
+        label("開始時の設定 $rate${separator}合計 $total", 17f, teal)
+        if (report.rateChanges != null && report.rateChanges > 0) {
+            label("頻度変更 ${report.rateChanges} 回${separator}最後の設定 ${report.finalRequestedHz} Hz", 16f, teal)
+            label("実測頻度は全区間を合わせた平均です。")
+        }
         if (report.pauses != null && report.pauses > 0 && report.pausedNs != null) {
             val seconds = String.format(Locale.ROOT, "%.1f", report.pausedNs / 1e9)
             label("一時停止 ${report.pauses} 回${separator}休止時間 $seconds 秒", 16f, teal)

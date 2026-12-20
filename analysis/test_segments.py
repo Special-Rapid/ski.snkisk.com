@@ -17,6 +17,7 @@ def changed_rate():
     def update(rows, files):
         files["metadata.json"]["requested_hz"] = 25
         files["end.json"]["rate_changes"] = 2
+        files["end.json"]["final_requested_hz"] = 50
     return session((0, 40, 101, 111, 121, 201, 221, 241), duration=260, events=RATES,
                    receive=(1, 42, 104, 114, 124, 210, 230, 250), change=update)
 
@@ -91,6 +92,14 @@ class SegmentTests(unittest.TestCase):
                 self.assertIn("invalid_segment_settings", report["issues"])
                 self.assertEqual(report["screen_off_status"], "unknown")
                 self.assertEqual(report["streams"][NAME]["segments"], [])
+
+    def test_final_request_must_agree_with_resume_markers(self):
+        for final in (100, "50", None):
+            def mismatch(rows, files):
+                files["end.json"]["final_requested_hz"] = final
+            report = inspect(session((0, 205), events=RATES, change=mismatch))
+            self.assertIn("rate_summary_mismatch", report["issues"])
+            self.assertEqual(report["streams"][NAME]["segments"], [])
 
     def test_missing_or_extra_changes_are_reported(self):
         def mismatch(rows, files):

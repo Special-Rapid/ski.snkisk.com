@@ -55,14 +55,14 @@ class RecordingService : Service() {
         if (state.id == runId && engine != null) {
             when (state.phase) {
                 Phase.PAUSING -> engine.pause()
-                Phase.RESUMING -> requestResume(engine)
+                Phase.RESUMING -> requestResume(engine, state.nextRate)
                 Phase.STOPPING -> engine.stop(state.reason)
                 else -> Unit
             }
         }
     }
 
-    private fun requestResume(engine: MotionCapture) {
+    private fun requestResume(engine: MotionCapture, rate: Rate) {
         val now = elapsedRealtimeNanos()
         if (engine.window.expired(now)) {
             control.stop(runId, "time_limit")
@@ -81,7 +81,7 @@ class RecordingService : Service() {
                 return
             }
         }
-        engine.resume()
+        engine.resume(rate)
     }
 
     override fun onBind(intent: Intent?) = null

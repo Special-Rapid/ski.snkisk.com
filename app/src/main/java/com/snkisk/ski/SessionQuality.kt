@@ -55,7 +55,9 @@ internal data class SessionQuality(
     val clockShifts: Long?,
     val clockMismatch: Boolean?,
     val pauses: Long?,
-    val pausedNs: Long?
+    val pausedNs: Long?,
+    val rateChanges: Int?,
+    val finalRequestedHz: Int?
 ) {
     val hasEarlyReceipts get() = streams.any { (it.earlyReceipts ?: 0) > 0 }
     val needsClockReview get() = hasEarlyReceipts || clockMismatch == true || (clockShifts ?: 0) > 0
@@ -94,14 +96,21 @@ internal data class SessionQuality(
             val pausedNs = end?.nonnegative("paused_ns")?.takeIf { it <= session.durationNs }
             val legacy = end?.has("pause_count") != true && end?.has("paused_ns") != true
             val pauseSummary = legacy || (pauses != null && pausedNs != null && (pauses == 0L) == (pausedNs == 0L))
-            val consistent = pauseSummary && selectionMatches && session.sessionId != null && session.durationNs > 0 &&
+            val changes = end?.opt("rate_changes") as? Int
+            val finalHz = end?.opt("final_requested_hz") as? Int
+            val unchangedFormat = end?.has("rate_changes") != true && end?.has("final_requested_hz") != true
+            val validRates = hz != null && Rate.entries.any { it.hz == finalHz } &&
+                changes != null && changes in 0..(pauses ?: 0L).toInt() &&
+                (changes != 0 || finalHz == hz) && (changes != 1 || finalHz != hz)
+            val consistent = pauseSummary && (unchangedFormat || validRates) && selectionMatches && session.sessionId != null && session.durationNs > 0 &&
                 session.reason in setOf("stopped", "time_limit", "interrupted", "notifications_disabled",
                     "overloaded", "error") &&
                 active.isNotEmpty() && active.all { it.count != null } && quality?.length() == active.size &&
                 end?.nonnegative("samples") == active.sumOf { it.count!! }
             return SessionQuality(session, hz, streams, consistent,
                 end?.nonnegative("clock_shifts"), end?.opt("sensor_clock_mismatch") as? Boolean,
-                pauses.takeIf { pauseSummary }, pausedNs.takeIf { pauseSummary })
+                pauses.takeIf { pauseSummary }, pausedNs.takeIf { pauseSummary },
+                changes.takeIf { validRates }, finalHz.takeIf { validRates })
         }
     }
 }
