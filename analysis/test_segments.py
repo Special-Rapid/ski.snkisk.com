@@ -1,0 +1,116 @@
+"""Synthetic recording intervals only. Offsets in fixture arguments are milliseconds."""
+import contextlib
+import csv
+import io
+import unittest
+
+from session_quality import display, inspect, COLUMNS
+from test_session_quality import session, NAME, PRIVATE
+
+MS = 1_000_000
+FIRST = ((80, "pause"), (100, "resume"))
+SECOND = ((145, "pause"), (200, "resume"))
+RATES = FIRST + ((100, "rate_100hz"),) + SECOND + ((200, "rate_50hz"),)
+
+
+def changed_rate():
+    def update(rows, files):
+        files["metadata.json"]["requested_hz"] = 25
+        files["end.json"]["rate_changes"] = 2
+    return session((0, 40, 101, 111, 121, 201, 221, 241), duration=260, events=RATES,
+                   receive=(1, 42, 104, 114, 124, 210, 230, 250), change=update)
+
+
+def partial_failure(*, include_failed_row=False, failures=1):
+    def update(rows, files):
+        files["sensor-capabilities.json"]["gyroscope"] = "active"
+        series = rows if include_failed_row else [rows[0], rows[-1]]
+        table = io.StringIO()
+        writer = csv.DictWriter(table, fieldnames=sorted(COLUMNS))
+        writer.writeheader()
+        for number, row in enumerate(series, 1):
+            writer.writerow(dict(row, stream_id="gyroscope", sequence=number))
+        files["gyroscope.csv"] = table.getvalue()
+        files["recording-quality.json"]["gyroscope"] = {"count": len(series), "resume_failures": failures}
+        files["end.json"]["samples"] += len(series)
+    return session((20, 105, 220), events=FIRST + ((100, "resume_failed_gyroscope"),) + SECOND,
+                   duration=260, change=update)
+
+
+class SegmentTests(unittest.TestCase):
+    def test_rate_and_receipt_origin_follow_each_resume(self):
+        report = inspect(changed_rate())
+        self.assertEqual(report["requested_hz"], 25)
+        self.assertFalse(report["issues"])
+        segments = report["streams"][NAME]["segments"]
+        self.assertEqual([part["segment"] for part in segments], [0, 1, 2])
+        self.assertEqual([p["count"] for p in segments], [2, 3, 3])
+        self.assertEqual([p["first_receipt_after_start_ns"] for p in segments], [MS, 4 * MS, 10 * MS])
+        self.assertEqual([p["start_ns"] for p in segments], [0, 100 * MS, 200 * MS])
+        self.assertEqual([p["end_ns"] for p in segments], [80 * MS, 145 * MS, 260 * MS])
+        for part, hz in zip(segments, [25, 100, 50]):
+            self.assertEqual(part["state"], "observed")
+            self.assertEqual(part["requested_hz"], hz)
+            self.assertEqual(part["measured_hz"], hz)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            display(report, segments=True)
+        self.assertIn("target 100 Hz, measured 100.0 Hz", output.getvalue())
+        self.assertNotIn(PRIVATE, output.getvalue())
+
+    def test_empty_and_single_sample_intervals_never_imply_a_rate(self):
+        result = inspect(session((40, 220), duration=255, events=FIRST + SECOND + ((240, "pause"),)))
+        segments = result["streams"][NAME]["segments"]
+        self.assertEqual([s["state"] for s in segments], ["observed", "empty", "observed"])
+        self.assertEqual([s["measured_hz"] for s in segments], [None, None, None])
+        self.assertEqual([s["requested_hz"] for s in segments], [50, 50, 50])
+        self.assertIsNone(segments[1]["first_receipt_after_start_ns"])
+        self.assertEqual(segments[1]["max_gap_including_edges_ns"], 45 * MS)
+        self.assertEqual(segments[2]["end_ns"], 240 * MS)
+
+    def test_one_failed_registration_is_distinct_from_an_empty_segment(self):
+        report = inspect(partial_failure())
+        failed = report["streams"]["gyroscope"]
+        self.assertEqual([s["state"] for s in failed["segments"]],
+                         ["observed", "registration_failed", "observed"])
+        self.assertIn("resume_registration_failed", failed["issues"])
+        self.assertNotIn("summary_mismatch", report["issues"])
+        self.assertTrue(all(s["state"] == "observed" for s in report["streams"][NAME]["segments"]))
+        self.assertIn("summary_mismatch", inspect(partial_failure(failures=2))["issues"])
+        failed = inspect(partial_failure(include_failed_row=True))["streams"]["gyroscope"]
+        self.assertEqual(failed["segments"][1]["state"], "inconsistent")
+        self.assertIn("inconsistent_segment", failed["issues"])
+
+    def test_invalid_changes_cannot_grant_screen_off_coverage(self):
+        for bad in [((100, "rate_25hz"),), ((80, "pause"), (100, "rate_25hz"), (100, "resume")),
+                    FIRST + ((101, "rate_25hz"),), FIRST + ((100, "rate_25hz"), (100, "rate_100hz")),
+                    FIRST + ((100, "rate_50hz"),), FIRST + ((100, "rate_80hz"),),
+                    FIRST + ((100, "resume_failed_unknown"),), FIRST + ((100, "resume_failed_accelerometer"),)]:
+            with self.subTest(events=bad):
+                report = inspect(session((10, 110), duration=150, events=((0, "screen_off"),) + bad))
+                self.assertIn("invalid_segment_settings", report["issues"])
+                self.assertEqual(report["screen_off_status"], "unknown")
+                self.assertEqual(report["streams"][NAME]["segments"], [])
+
+    def test_missing_or_extra_changes_are_reported(self):
+        def mismatch(rows, files):
+            files["end.json"]["rate_changes"] = 1
+        for events in [None, RATES]:
+            report = inspect(session((0, 205), events=events, change=mismatch))
+            self.assertIn("rate_summary_mismatch", report["issues"])
+            self.assertEqual(report["streams"][NAME]["segments"], [])
+
+    def test_contradictory_receipt_order_does_not_invent_first_receipt(self):
+        report = inspect(session((0, 10), receive=(25, 20), events=None))
+        interval = report["streams"][NAME]["segments"][0]
+        self.assertEqual(interval["state"], "inconsistent")
+        self.assertIsNone(interval["first_receipt_after_start_ns"])
+        self.assertIsNone(interval["measured_hz"])
+
+    def test_unknown_end_or_interruption_does_not_infer_an_active_interval(self):
+        def legacy(rows, files):
+            del files["end.json"]["elapsed_ns"]
+        for archive in [session(events=None, change=legacy), session(reason="interrupted")]:
+            self.assertEqual(inspect(archive)["streams"][NAME]["segments"], [])
+        report = inspect(session(events=None))
+        self.assertEqual(len(report["streams"][NAME]["segments"]), 1)

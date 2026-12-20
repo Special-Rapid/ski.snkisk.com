@@ -5,6 +5,7 @@ Run with Python 3.9+ and the standard library. Keep actual recordings outside th
 ```sh
 python3 -B analysis/session_quality.py /path/to/session.zip
 python3 -B analysis/session_quality.py /path/to/session.zip --json --min-screen-off-seconds 1800
+python3 -B analysis/session_quality.py /path/to/session.zip --segments
 python3 -B -m unittest discover -s analysis -v
 ```
 
@@ -43,6 +44,19 @@ An optional schema-1 `events.csv` records `pause` and `resume` on the original, 
 - Screen-off coverage is checked independently in each continuous recording interval. A pause contributes no time. Off periods without any active recording provide no evidence. Missing measurements before a pause or after a resume are still checked. Empty recording intervals and missing data before a final open pause are flagged in the quality report.
 - `--samples` adds a zero-based `segment` (number of resumes so far) and `interval_ns` (null for the first row unless it follows a resume, in which case timing starts at that resume). Across a pause the latter is the longest **active** part of the interval between two measurements. A gap is counted once per such pair when that maximum exceeds 250 ms. The reported `segment` per stream is the last one observed. Session-relative timestamps, sequences and the original attitude reference are preserved. Segment changes always break the plot, even below 250 ms.
 - The chart marks `visible_pauses_ns` as gray bands clipped to the display window. Each pair is the start and end in ns. A narrow band renders at a minimum of one display pixel. The orange dotted markers indicate gaps and missing sequence numbers. A pause alone does not trigger a warning. Use the quality report to check recording boundaries outside the first and last sample.
+
+### Recording intervals and rate changes
+
+Use `--segments` for the text breakdown. JSON always includes `streams.<name>.segments`. Segment 0 is the interval after start. Each resume opens a new segment. An unfinished recording or missing duration supplies no interval estimates. Normally stopped older files without pause events use one interval. A pause at stop never creates another interval.
+
+Each entry contains the segment number, start and end offsets in ns, requested Hz, sample count, measured Hz, wait from recording start or resume to first receipt, and longest measurement gap including both boundaries. Zero or one measurement supplies no measured rate. The state is `observed`, `empty`, `registration_failed` or `inconsistent`. Check the other timing warnings independently. Rows that overlap a pause remain in the overall count and are excluded from segment counts. They trigger a review warning.
+
+The top-level `requested_hz` is the initial target. Immediately after a `resume`, the writer can record the following events at the same session-relative ns.
+
+- `rate_25hz`, `rate_50hz` or `rate_100hz` changes the request for that and subsequent intervals. An unchanged target needs no event. The reader checks `rate_changes` in `end.json` if present.
+- `resume_failed_<stream>` marks one originally active stream unavailable for that interval. A later resume retries it. The reader checks `resume_failures` in the per-stream summary if present.
+
+Invalid or repeated settings, or a change count mismatch, prevent the reader from assigning a recording plan. A failed registration for a channel that still has measurements marks its interval inconsistent. Review the original ZIP locally if any warnings appear.
 
 ### Relative iOS exports
 

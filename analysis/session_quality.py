@@ -79,6 +79,7 @@ class Pauses:
     """A pause includes its start. Only an explicit resume permits new rows."""
     starts: tuple = ()
     resumes: tuple = ()
+    settings: tuple = ()
 
     def segment(self, measured, received):
         if not self.starts:
@@ -128,7 +129,7 @@ def timeline(archive, end, issues):
     duration = number(end["elapsed_ns"])
     require(duration >= 0)
     previous, off, windows = 0, None, []
-    starts, resumes = [], []
+    starts, resumes, settings = [], [], []
     last_screen = last_transition = None
     paused = False
     for row in read_csv(archive, "events.csv", {"session_elapsed_ns", "event"}):
@@ -146,6 +147,9 @@ def timeline(archive, end, issues):
             last_transition = t
             (starts if paused else resumes).append(t)
             require(len(starts) <= 2048)
+        elif event.startswith(("rate_", "resume_failed_")):
+            settings.append((len(resumes), t, event))
+            continue
         elif event in ("screen_off", "screen_on", "screen_unknown"):
             if last_screen == event or (off is not None and t <= off):
                 issues.add("invalid_screen_transitions")
@@ -163,7 +167,7 @@ def timeline(archive, end, issues):
             off = None
     if off is not None and duration > off:
         windows.append((off, duration))
-    pauses = Pauses(tuple(starts), tuple(resumes))
+    pauses = Pauses(tuple(starts), tuple(resumes), tuple(settings))
     count = end.get("pause_count", len(starts))
     if (type(count) is not int or count != len(starts) or
             ("paused_ns" in end and number(end["paused_ns"]) != pauses.duration(duration))):
@@ -206,7 +210,91 @@ def rate(count, first, last):
     return round((count - 1) * SECOND / (last - first), 3) if count > 1 and last > first else None
 
 
-def measure(archive, name, metadata, windows, duration, pauses):
+@dataclass(frozen=True)
+class Plan:
+    start: int
+    end: int
+    requested: int
+    failed: frozenset
+
+
+def recording_plan(pauses, duration, requested, active, end, issues):
+    """Bind changes only to their resume instant. Never guess settings after a broken event."""
+    if (not duration or end["reason"] not in CLEAN_ENDS or
+            issues & {"invalid_pause_transitions", "invalid_event_order", "pause_summary_mismatch"}):
+        return []
+    changes = {}
+    failed = {}
+    targets = {"rate_25hz": 25, "rate_50hz": 50, "rate_100hz": 100}
+    for index, t, event in pauses.settings:
+        valid = 0 < index <= len(pauses.resumes) and t == pauses.resumes[index - 1]
+        if event.startswith("rate_"):
+            valid = valid and event in targets and index not in changes
+            if valid:
+                changes[index] = targets[event]
+        else:
+            name = event[len("resume_failed_"):]
+            group = failed.setdefault(index, set())
+            valid = valid and name in active and name not in group
+            if valid:
+                group.add(name)
+        if not valid:
+            issues.add("invalid_segment_settings")
+            return []
+    result = []
+    for index, start in enumerate((0,) + pauses.resumes):
+        stop = pauses.starts[index] if index < len(pauses.starts) else duration
+        missing = frozenset(failed.get(index, ()))
+        if (missing and missing == active) or (index in changes and
+                (requested not in targets.values() or requested == changes[index])):
+            issues.add("invalid_segment_settings")
+            return []
+        requested = changes.get(index, requested)
+        result.append(Plan(start, stop, requested, missing))
+    declared = end.get("rate_changes", len(changes))
+    if type(declared) is not int or declared != len(changes):
+        issues.add("rate_summary_mismatch")
+        return []
+    return result
+
+
+class RecordingInterval:
+    def __init__(self, plan, name):
+        self.plan = plan
+        self.failed = name in plan.failed
+        self.window = Interval(plan.start, plan.end)
+        self.first_receipt = self.last_receipt = None
+        self.invalid = False
+
+    def sample(self, t, received):
+        self.window.sample(t)
+        if self.first_receipt is None:
+            self.first_receipt = received
+        if (not self.plan.start <= t <= self.plan.end or not self.plan.start <= received <= self.plan.end
+                or (self.last_receipt is not None and received < self.last_receipt) or self.failed):
+            self.invalid = True
+        self.last_receipt = received
+
+    def report(self, index):
+        window = self.window
+        invalid = self.invalid or not window.ordered
+        if invalid:
+            state = "inconsistent"
+        elif self.failed:
+            state = "registration_failed"
+        else:
+            state = "observed" if window.count else "empty"
+        delay = None if self.first_receipt is None or invalid else self.first_receipt - window.start
+        metrics = window.report()
+        return {"segment": index, "start_ns": window.start, "end_ns": window.end,
+                "requested_hz": self.plan.requested, "state": state, "count": window.count,
+                "first_receipt_after_start_ns": delay,
+                "measured_hz": None if invalid else metrics["measured_hz"],
+                "max_gap_including_edges_ns": None if invalid else metrics["max_gap_including_edges_ns"]}
+
+
+def measure(archive, name, metadata, windows, duration, pauses, plan):
+    recording = [RecordingInterval(item, name) for item in plan]
     intervals = [Interval(start, end) for start, end in windows]
     starts = [interval.start for interval in intervals]
     anchor = number(metadata["start_ns"])
@@ -250,6 +338,8 @@ def measure(archive, name, metadata, windows, duration, pauses):
             issues.add("sample_during_pause")
         else:
             observed.add(current)
+            if recording:
+                recording[current].sample(t, received)
         if last is None and current:
             max_interval = pauses.span(None, 0, t, current)
             gaps += max_interval > GAP
@@ -276,6 +366,11 @@ def measure(archive, name, metadata, windows, duration, pauses):
         if last is not None and segment is not None and segment < len(pauses.starts):
             if pauses.starts[segment] - last > GAP:
                 issues.add("gap_before_pause")
+    segments = [part.report(i) for i, part in enumerate(recording)]
+    if any(part["state"] == "inconsistent" for part in segments):
+        issues.add("inconsistent_segment")
+    if any(part.failed for part in recording):
+        issues.add("resume_registration_failed")
     if early:
         issues.add("negative_receipt_delay")
     if clock_shifts:
@@ -293,6 +388,7 @@ def measure(archive, name, metadata, windows, duration, pauses):
         "early_receipts": early, "clock_shifts": clock_shifts,
         "measured_hz": (rate(pairs + 1, 0, elapsed) if not duplicates and not reversals
                         and "sample_during_pause" not in issues else None),
+        "segments": segments,
         "screen_off": [item.report() for item in intervals],
         "issues": sorted(issues),
     }
@@ -335,6 +431,8 @@ def inspect(source, minimum_seconds=None):
         windows, pauses = timeline(archive, end, issues)
         if windows and metadata.get("screen_off_enabled") is False:
             issues.add("screen_mode_inconsistent")
+        active = {key for key, state in capabilities.items() if state == "active"}
+        plan = recording_plan(pauses, duration, requested, active, end, issues)
         streams = {}
         quality = read_json(archive, "recording-quality.json") if "recording-quality.json" in names else None
         for name in SENSORS:
@@ -342,12 +440,16 @@ def inspect(source, minimum_seconds=None):
                 if name + ".csv" in names:
                     issues.add("unexpected_stream")
                 continue
-            stream = measure(archive, name, metadata, windows, duration, pauses)
+            stream = measure(archive, name, metadata, windows, duration, pauses, plan)
             streams[name] = stream
             if stream["issues"]:
                 issues.add("stream_inconsistent")
             if quality is not None:
                 require(isinstance(quality.get(name), dict))
+                if plan and "resume_failures" in quality[name]:
+                    failed = quality[name]["resume_failures"]
+                    if type(failed) is not int or failed != sum(name in item.failed for item in plan):
+                        issues.add("summary_mismatch")
                 if type(quality[name]["count"]) is not int or quality[name]["count"] != stream["count"]:
                     issues.add("summary_mismatch")
         if end.get("clock_shifts", 0):
@@ -382,8 +484,8 @@ def inspect(source, minimum_seconds=None):
     }
 
 
-def display(report):
-    print("End:", report["end_reason"], "| Requested Hz:", report["requested_hz"] or "unknown")
+def display(report, segments=False):
+    print("End:", report["end_reason"], "| Initial requested Hz:", report["requested_hz"] or "unknown")
     if report["pause_count"]:
         print("Pauses:", report["pause_count"], "| Total paused (s):", report["paused_ns"] / SECOND)
     print("Screen off:", report["screen_off_status"],
@@ -402,6 +504,15 @@ def display(report):
             print("  Review:", ", ".join(item["issues"]),
                   "| early receipts:", item["early_receipts"], "| min lag (ms):", ms(item["min_delay_ns"]),
                   "| UTC shifts:", item["clock_shifts"])
+        if segments:
+            for part in item["segments"]:
+                hz = part["measured_hz"]
+                target = part["requested_hz"] or "unknown"
+                print(f"  Segment {part['segment']} ({part['start_ns'] / SECOND:.3f}–"
+                      f"{part['end_ns'] / SECOND:.3f} s): {part['state']}, {part['count']} samples, "
+                      f"target {target} Hz, measured {hz if hz is not None else 'unknown'} Hz, "
+                      f"first receipt after {ms(part['first_receipt_after_start_ns'])} ms, "
+                      f"max gap incl. edges {ms(part['max_gap_including_edges_ns'])} ms")
         for i, r in enumerate(item["screen_off"], 1):
             print(f"  Off {i}: {r['duration_ns'] / SECOND:.3f} s, {r['count']} samples, "
                   f"max gap incl. edges {ms(r['max_gap_including_edges_ns'])} ms, "
@@ -417,6 +528,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--segments", action="store_true", help="Show the initial interval and each resume in text output.")
     parser.add_argument("--min-screen-off-seconds", type=int, metavar="SECONDS")
     args = parser.parse_args()
     if args.min_screen_off_seconds is not None and args.min_screen_off_seconds < 0:
@@ -429,7 +541,7 @@ def main():
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
     else:
-        display(result)
+        display(result, args.segments)
     return 1 if result["issues"] else 0
 
 
