@@ -17,6 +17,8 @@ MAX_COLUMNS = 32
 SENSORS = (
     "accelerometer", "gyroscope", "rotation-vector", "game-rotation-vector",
     "gravity", "linear-acceleration", "magnetometer", "pressure",
+    "accelerometer-uncalibrated", "gyroscope-uncalibrated",
+    "magnetometer-uncalibrated", "geomagnetic-rotation-vector",
 )
 CLEAN_ENDS = {"stopped", "time_limit"}
 END_REASONS = CLEAN_ENDS | {"interrupted", "unclean", "error", "overloaded", "notifications_disabled"}

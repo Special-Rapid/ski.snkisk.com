@@ -24,13 +24,14 @@ def utc(ns):
 
 
 def session(times=(0, 100, 200, 300, 400, 500), *, events=((0, "screen_on"), (100, "screen_off"),
-            (500, "screen_on")), reason="stopped", duration=600, receive=None, change=None, compression=ZIP_STORED, csv_override=None):
+            (500, "screen_on")), reason="stopped", duration=600, receive=None, change=None, compression=ZIP_STORED, csv_override=None,
+            stream=NAME):
     rows = []
     for i, ms in enumerate(times):
         t = ms * 1_000_000
         delivery = t if receive is None else receive[i] * 1_000_000
         rows.append({
-            "session_id": PRIVATE, "stream_id": NAME, "sequence": i + 1,
+            "session_id": PRIVATE, "stream_id": stream, "sequence": i + 1,
             "session_elapsed_ns": t, "received_elapsed_ns": delivery,
             "native_timestamp_ns": ANCHOR + t, "received_utc": utc(delivery),
             "values_native": "0 0.01 -1.23",
@@ -38,8 +39,8 @@ def session(times=(0, 100, 200, 300, 400, 500), *, events=((0, "screen_on"), (10
     members = {
         "metadata.json": {"schema": 1, "session_id": PRIVATE, "start_ns": str(ANCHOR),
                           "start_utc": utc(0), "clock": "elapsedRealtimeNanos", "requested_hz": 50},
-        "sensor-capabilities.json": {NAME: "active", "pressure": "unsupported"},
-        "recording-quality.json": {NAME: {"count": len(rows)}},
+        "sensor-capabilities.json": {stream: "active", "pressure": "unsupported"},
+        "recording-quality.json": {stream: {"count": len(rows)}},
         "end.json": {"elapsed_ns": str(duration * 1_000_000), "reason": reason, "samples": len(rows)},
     }
     if events is not None:
@@ -51,7 +52,7 @@ def session(times=(0, 100, 200, 300, 400, 500), *, events=((0, "screen_on"), (10
     writer = csv.DictWriter(table, fieldnames=sorted(quality.COLUMNS))
     writer.writeheader()
     writer.writerows(rows)
-    members[NAME + ".csv"] = csv_override if csv_override is not None else table.getvalue()
+    members[stream + ".csv"] = csv_override if csv_override is not None else table.getvalue()
     result = io.BytesIO()
     with ZipFile(result, "w", compression=compression) as archive:
         for name, value in members.items():
@@ -61,6 +62,21 @@ def session(times=(0, 100, 200, 300, 400, 500), *, events=((0, "screen_on"), (10
 
 
 class QualityTests(unittest.TestCase):
+    def test_optional_sensor_archives_do_not_require_a_default_channel(self):
+        for name in ("accelerometer-uncalibrated", "gyroscope-uncalibrated",
+                     "magnetometer-uncalibrated", "geomagnetic-rotation-vector"):
+            def update(rows, files):
+                files["metadata.json"]["requested_streams"] = [name, "pressure"]
+                for row in rows:
+                    row["values_native"] = "0 0 0 1 0.1" if "rotation" in name else "1 2 3 0.1 0.2 0.3"
+            with self.subTest(name=name):
+                report = quality.inspect(session(stream=name, change=update))
+                self.assertEqual(report["issues"], [])
+                self.assertEqual(set(report["streams"]), {name})
+                self.assertEqual(report["streams"][name]["count"], 6)
+                self.assertEqual(report["streams"][name]["segments"][0]["measured_hz"], 10)
+                self.assertIn(NAME, report["unselected"])
+
     def test_selection_is_distinct_from_an_unavailable_stream_or_legacy_unknown(self):
         legacy = quality.inspect(session())
         self.assertIsNone(legacy["unselected"])

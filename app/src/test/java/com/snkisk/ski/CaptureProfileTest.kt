@@ -27,6 +27,19 @@ class CaptureProfileTest {
         assertNull(CaptureProfile.decode("STANDARD|CHEST|WRONG|UNKNOWN"))
     }
 
+    @Test fun defaultsAndLegacySelectionsNeverRequestAdditionalChannels() {
+        val names = listOf("accelerometer", "gyroscope", "rotation-vector", "game-rotation-vector",
+            "gravity", "linear-acceleration", "magnetometer", "pressure")
+        val legacy = "STANDARD|CHEST|UP|UNKNOWN"
+        for (profile in listOf(CaptureProfile(), CaptureProfile.decode(legacy)!!,
+            CaptureProfile.decode("$legacy|${names.joinToString(",")}")!!)) {
+            assertEquals(names, profile.selection.sensors.map { it.stream })
+        }
+        assertEquals(12, MotionSensors.entries.size)
+        assertEquals(MotionSensors.entries.size, MotionSensors.byType.size)
+        assertEquals(MotionSensors.entries.size, MotionSensors.entries.map { it.stream }.distinct().size)
+    }
+
     @Test fun eachNonemptySelectionSurvivesRotationAndRecordsOnlyStableNames() {
         val sensors = MotionSensors.entries
         for (bits in 1 until (1 shl sensors.size)) {
@@ -39,7 +52,7 @@ class CaptureProfileTest {
             assertEquals(selected.map { it.stream }, List(fields.length()) { fields.getString(it) })
         }
         val legacy = "STANDARD|CHEST|UP|UNKNOWN"
-        assertEquals(sensors, CaptureProfile.decode(legacy)!!.selection.sensors)
+        assertEquals(MotionSensors.defaults, CaptureProfile.decode(legacy)!!.selection.sensors)
         listOf("", "bad", "gravity,gravity", "pressure,", ",accelerometer", "gravity|gyroscope").forEach {
             assertNull(CaptureProfile.decode("$legacy|$it"))
         }
@@ -59,7 +72,7 @@ class CaptureProfileTest {
         assertEquals(listOf(MotionSensors.GRAVITY, MotionSensors.PRESSURE), control.state.profile.selection.sensors)
         control.finish(id, "stopped")
         assertNotNull(control.begin(false))
-        assertEquals(MotionSensors.entries, control.state.profile.selection.sensors)
+        assertEquals(MotionSensors.defaults, control.state.profile.selection.sensors)
     }
 
     @Test fun returningAndStoppingCannotOverwriteActiveSettings() {

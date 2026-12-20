@@ -10,11 +10,24 @@ A user starts a recording from the visible activity. One start owns one app-priv
 
 ## Capture settings
 
-Before starting, choose 25 Hz (economy), 50 Hz (standard, the default) or 100 Hz (high). MotionCapture requests 40, 20 or 10 ms respectively for each selected motion sensor. All eight are selected by default. The editor shows unavailable sensors and keeps at least one available sensor selected. A device with no available selection cannot start. Turning on optional GPS cannot replace the required motion selection. The request is a hint. The screen shows received counts and the measured mean frequency where it can be computed. Higher rates may increase battery and storage use.
+Before starting, choose 25 Hz (economy), 50 Hz (standard, the default) or 100 Hz (high). MotionCapture requests 40, 20 or 10 ms respectively for each selected motion sensor. The original eight channels remain selected by default, including when loading an older profile. The editor shows unavailable sensors and keeps at least one available sensor selected. A device with no available selection cannot start. Turning on optional GPS cannot replace the required motion selection. The request is a hint. The screen shows received counts and the measured mean frequency where it can be computed. Higher rates may increase battery and storage use.
 
 The same immutable selection drives the permission request, registration, active display and metadata. Canceling an edit leaves the previous choice intact. During capture the sensor selection, placement and screen-off setting stay fixed. The next rate can be chosen while paused. There is no automatic fallback start after a permission denial. Settings are not saved as permanent preferences.
 
 Sensor callbacks timestamp and copy data before handing it to a serial writer. A backlog over 4096 samples ends the session as overloaded. No events for two seconds triggers a per-stream warning. Stop drains accepted samples, closes streams and writes the summary before atomically publishing end.json. The activity only offers export after recording has ended.
+
+### Additional sensors
+
+The 追加のセンサー section lets you request four more channels. Each is off by default. When selected, their files are part of the standard ZIP. These are the values reported by Android. The [SensorEvent reference](https://developer.android.com/reference/android/hardware/SensorEvent) describes the axes and bias estimates. See the [position sensor guide](https://developer.android.com/develop/sensors-and-location/sensors/sensors_position) for the geomagnetic reference.
+
+| Stream | Native values in order |
+| --- | --- |
+| `accelerometer-uncalibrated` | Acceleration xyz and estimated bias xyz in m/s² |
+| `gyroscope-uncalibrated` | Angular velocity xyz and estimated drift xyz in rad/s |
+| `magnetometer-uncalibrated` | Magnetic field xyz and estimated hard iron offset xyz in µT |
+| `geomagnetic-rotation-vector` | Rotation vector from acceleration and magnetic field, with the reported heading accuracy when present |
+
+The CSV keeps all reported components in order. It does not fill in missing components or subtract bias estimates. These estimates may vary by device. Nonexistent sensors and failed registrations have separate states. An additional channel can be the only selected channel if it is available.
 
 ## Pausing and resuming
 
@@ -66,7 +79,7 @@ New summaries add `reversals` and `duplicates` for consecutive measurement times
 
 ## Standard ZIP contents
 
-The [standard export](src/main/java/com/snkisk/ski/MotionArchive.kt) copies only the eight named motion streams and the recording files described above, including saved annotations. It omits unknown files and subdirectories, even for an interrupted session. An absent end marker produces an `unclean` marker in the ZIP only. A recognized entry that is not a regular file fails the export so it can be retried. The originals remain on the device.
+The [standard export](src/main/java/com/snkisk/ski/MotionArchive.kt) copies only the twelve supported sensor streams present in the recording and the recording files described above, including saved annotations. It omits unknown files and subdirectories, even for an interrupted session. An absent end marker produces an `unclean` marker in the ZIP only. A recognized entry that is not a regular file fails the export so it can be retried. The originals remain on the device.
 
 This archive contains precise motion, session identifiers, original clock readings, device status and any annotation history. Keep it private. Any future optional source needs a separate file and an explicit review of what can be shared.
 
