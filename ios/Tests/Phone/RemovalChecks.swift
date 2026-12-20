@@ -2,10 +2,10 @@ import Foundation
 import SwiftUI
 
 extension PhoneTests {
-    private static func sample(in store: SessionStore) throws -> SavedSession {
+    private static func sample(in store: SessionStore, sensors: Set<RawSensor> = []) throws -> SavedSession {
         let utc = Date(timeIntervalSince1970: 1_800_000_000)
         let writer = try SessionWriter(parent: store.records, uptime: 10, utc: utc,
-                                       requestedHz: 50, attitudeDirection: .unknown)
+                                       requestedHz: 50, attitudeDirection: .unknown, sensors: sensors)
         try writer.record(MotionFrame(uptime: 10.1, receivedUptime: 10.11, receivedUTC: utc.addingTimeInterval(0.11),
                                       attitude: [0, 0, 0, 1], rotationRate: [0, 0, 0],
                                       gravity: [0, 0, -1], userAcceleration: [0, 0, 0]))
@@ -55,7 +55,7 @@ extension PhoneTests {
         let noteBytes = try Data(contentsOf: noteURL)
         await history.inspect(picked)
         let old = history.removal!
-        precondition(old.bytes > 0 && old.includesAcceleration && old.includesNote && old.title == changes.title)
+        precondition(old.bytes > 0 && old.sensors == [.accelerometer] && old.includesNote && old.title == changes.title)
         let row = SavedSessionRow(session: picked, busy: false, preparing: false, request: {}, cancel: {},
                                   note: saved, editNote: {}, requestAcceleration: {}, inspect: {})
         try render(row.padding().background(PhonePalette(.light).background), "removal-row", width: 350)
@@ -129,6 +129,21 @@ extension PhoneTests {
         precondition(brokenPlan.title == nil && brokenPlan.includesNote)
         let cleared = await notes.remove(brokenPlan, in: store)
         precondition(cleared == .removed && !manager.fileExists(atPath: broken.path))
+
+        // One stream may have no CSV. An interrupted stream might have only a CSV.
+        let partial = try sample(in: store, sensors: [.gyroscope, .magnetometer])
+        try Data("{}".utf8).write(to: partial.id.appendingPathComponent("gyroscope.json"))
+        let summaryOnly = try await notes.previewRemoval(partial, in: store)
+        precondition(summaryOnly.sensors == [.gyroscope] && summaryOnly.contents.contains("追加の角速度"))
+        try Data("partial".utf8).write(to: partial.id.appendingPathComponent("magnetometer.csv"))
+        let stale = await notes.remove(summaryOnly, in: store)
+        precondition(stale == .unchanged)
+        let both = try await notes.previewRemoval(partial, in: store)
+        precondition(both.sensors == [.gyroscope, .magnetometer] && both.contents.contains("追加の磁場"))
+        try render(RemovalDetails(plan: both, removing: false, cancel: {}, confirm: {}),
+                   "removal-sensors", width: 320, dark: true, size: .accessibility3)
+        let deleted = await notes.remove(both, in: store)
+        precondition(deleted == .removed && !manager.fileExists(atPath: partial.id.path))
 
         var stop = 0
         while true {

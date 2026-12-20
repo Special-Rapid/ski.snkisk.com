@@ -15,7 +15,7 @@ extension SessionEnd {
     var normal: Bool { self == .stopped || self == .timeLimit }
 }
 
-extension AccelerationStatus {
+extension SensorStatus {
     var label: String {
         switch self {
         case .waiting: return "最初のデータを待っています"

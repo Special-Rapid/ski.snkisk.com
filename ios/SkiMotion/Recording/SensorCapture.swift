@@ -1,32 +1,36 @@
 import Dispatch
 import Foundation
 
-struct AccelerationReading: Sendable {
+struct SensorReading: Sendable {
     let measured: Double
     let receipt: MotionTime
     let x, y, z: Double
 }
 
-protocol AccelerationSource: AnyObject, Sendable {
-    var accelerationAvailable: Bool { get }
-    func startAcceleration(hz: Int, receive: @escaping @Sendable (AccelerationReading?) -> Void)
-    func stopAcceleration()
+protocol SensorSource: AnyObject, Sendable {
+    func supports(_ sensor: RawSensor) -> Bool
+    func startSensor(_ sensor: RawSensor, hz: Int, receive: @escaping @Sendable (SensorReading?) -> Void)
+    func stopSensor(_ sensor: RawSensor)
 }
 
-enum AccelerationStatus: String, Codable, Sendable {
+enum SensorStatus: String, Codable, Sendable {
     case waiting, receiving, finished, notStarted, unsupported, silent, sensorError, overloaded, lowStorage, writeFailed
 }
 
-struct AccelerationSummary: Codable, Sendable {
+struct SensorSummary: Codable, Sendable {
     let schema: Int
     let sessionID: String
     let requestedHz: Int
-    let status: AccelerationStatus
+    let status: SensorStatus
     let timing: FrameTiming
+    // Legacy acceleration summaries have no channel tag.
+    let sensor: RawSensor?
+    let unit: String?
 }
 
 /// One independent CSV. Only the auxiliary queue accesses the file and timing counters.
-private final class AccelerationWriter {
+private final class SensorWriter {
+    private let sensor: RawSensor
     private let directory: URL
     private let id: String
     private let hz: Int
@@ -40,7 +44,8 @@ private final class AccelerationWriter {
     private var timing = FrameTiming()
     private var writeFailed = false
 
-    init(writer: SessionWriter, hz: Int) {
+    init(sensor: RawSensor, writer: SessionWriter, hz: Int) {
+        self.sensor = sensor
         directory = writer.directory
         id = writer.id
         self.hz = hz
@@ -50,7 +55,7 @@ private final class AccelerationWriter {
     }
 
     private func open() throws {
-        let path = directory.appendingPathComponent("accelerometer.csv")
+        let path = directory.appendingPathComponent(sensor.rawValue + ".csv")
         let header = "session_id,stream_id,sequence,native_timestamp_ns,session_elapsed_ns,received_elapsed_ns,"
             + "received_utc,accuracy,status,values_native,native_time_s\n"
         try Data(header.utf8).write(to: path, options: .withoutOverwriting)
@@ -58,7 +63,7 @@ private final class AccelerationWriter {
         try handle?.seekToEnd()
     }
 
-    func append(_ reading: AccelerationReading) -> Bool {
+    func append(_ reading: SensorReading) -> Bool {
         guard !writeFailed else { return false }
         do {
             if handle == nil { try open() }
@@ -69,7 +74,7 @@ private final class AccelerationWriter {
             if first == nil { first = measured }
             previous = (measured, received)
             let time = formatter.string(from: reading.receipt.utc)
-            let row = "\(id),accelerometer,\(timing.frames),\(measured),\(measured - start),\(received - start),"
+            let row = "\(id),\(sensor.rawValue),\(timing.frames),\(measured),\(measured - start),\(received - start),"
                 + "\(time),,\(flag),\(reading.x) \(reading.y) \(reading.z),\(reading.measured)\n"
             pending.append(contentsOf: row.utf8)
             if received - checkpoint >= 1_000_000_000 || timing.frames % 128 == 0 {
@@ -89,7 +94,7 @@ private final class AccelerationWriter {
         pending.removeAll(keepingCapacity: true)
     }
 
-    func finish(_ status: AccelerationStatus) -> AccelerationStatus {
+    func finish(_ status: SensorStatus) -> SensorStatus {
         do {
             defer {
                 try? handle?.close()
@@ -102,10 +107,12 @@ private final class AccelerationWriter {
                 handle = nil
             }
             let state = writeFailed ? .writeFailed : status
-            let summary = AccelerationSummary(schema: 1, sessionID: id, requestedHz: hz, status: state,
-                                              timing: writeFailed ? FrameTiming() : timing)
+            let summary = SensorSummary(schema: 1, sessionID: id, requestedHz: hz, status: state,
+                                        timing: writeFailed ? FrameTiming() : timing,
+                                        sensor: sensor == .accelerometer ? nil : sensor,
+                                        unit: sensor == .accelerometer ? nil : sensor.unit)
             try JSONEncoder().encode(summary).write(
-                to: directory.appendingPathComponent("acceleration.json"), options: .atomic)
+                to: directory.appendingPathComponent(sensor.summaryName + ".json"), options: .atomic)
             return state
         } catch {
             return .writeFailed
@@ -113,48 +120,50 @@ private final class AccelerationWriter {
     }
 }
 
-/// The same control queue starts and stops both Core Motion feeds. Each has
+/// The same control queue starts and stops all Core Motion feeds. Each has
 /// separate admission, delivery and disk queues, and its own silence deadline.
-final class AccelerationCapture: @unchecked Sendable {
+final class SensorCapture: @unchecked Sendable {
+    let sensor: RawSensor
     static let reserveBytes: Int64 = 96 * 1024 * 1024
     private let controls: DispatchQueue
     private let disk: DispatchQueue
-    private let source: AccelerationSource?
-    private let writer: AccelerationWriter
+    private let source: SensorSource?
+    private let writer: SensorWriter
     private let hz: Int
     private let limit: Int
     private let lock = NSLock()
     private var lastReceipt: Double?
-    private var state = AccelerationStatus.waiting
+    private var state = SensorStatus.waiting
     private var pending = 0
     private var received = false
 
-    init(writer: SessionWriter, hz: Int, source: MotionSource, controls: DispatchQueue,
+    init(sensor: RawSensor, writer: SessionWriter, hz: Int, source: MotionSource, controls: DispatchQueue,
          target: DispatchQueue? = nil, limit: Int = 256) {
+        self.sensor = sensor
         self.controls = controls
         self.hz = hz
         self.limit = limit
-        self.source = source as? AccelerationSource
-        self.writer = AccelerationWriter(writer: writer, hz: hz)
-        disk = DispatchQueue(label: "com.snkisk.ski.accelerometer-writer", qos: .utility, target: target)
+        self.source = source as? SensorSource
+        self.writer = SensorWriter(sensor: sensor, writer: writer, hz: hz)
+        disk = DispatchQueue(label: "com.snkisk.ski.\(sensor.rawValue)-writer", qos: .utility, target: target)
     }
 
-    var status: AccelerationStatus {
+    var status: SensorStatus {
         lock.withLock { state == .receiving && !received ? .waiting : state }
     }
 
     /// Called on controls. A source may deliver a callback synchronously.
     func begin(now: () -> MotionTime) {
-        guard let source, source.accelerationAvailable else { end(.unsupported); return }
+        guard let source, source.supports(sensor) else { end(.unsupported); return }
         lock.lock()
         guard state == .waiting else { lock.unlock(); return }
         lastReceipt = now().uptime
         state = .receiving
         lock.unlock()
-        source.startAcceleration(hz: hz) { [weak self] reading in self?.accept(reading) }
+        source.startSensor(sensor, hz: hz) { [weak self] reading in self?.accept(reading) }
     }
 
-    private func accept(_ reading: AccelerationReading?) {
+    private func accept(_ reading: SensorReading?) {
         lock.lock()
         defer { lock.unlock() }
         guard state == .receiving else { return }
@@ -186,27 +195,32 @@ final class AccelerationCapture: @unchecked Sendable {
         }
     }
 
-    /// The main admission lock is already held. Stamp the shared end while
-    /// holding both locks so no later receipt can enter either writer.
-    func finishRecording(trigger: MotionTime, now: () -> MotionTime) -> MotionTime {
-        lock.withLock {
-            let boundary = now()
-            let end = boundary.uptime >= trigger.uptime ? boundary : trigger
-            let timedOut = lastReceipt.map { end.uptime - $0 >= 2 } ?? false
-            endLocked(timedOut ? .silent : .finished)
-            return end
+    /// The main admission lock is already held. The capture owner provides each
+    /// selected feed once in RawSensor order. No individual feed acquires a peer
+    /// or main lock. Stop delivery and flush asynchronously on the serial queues.
+    static func finishRecording(_ feeds: [SensorCapture], trigger: MotionTime,
+                                now: () -> MotionTime) -> MotionTime {
+        guard !feeds.isEmpty else { return trigger }
+        for feed in feeds { feed.lock.lock() }
+        defer { for feed in feeds.reversed() { feed.lock.unlock() } }
+        let boundary = now()
+        let end = boundary.uptime >= trigger.uptime ? boundary : trigger
+        for feed in feeds {
+            let timedOut = feed.lastReceipt.map { end.uptime - $0 >= 2 } ?? false
+            feed.endLocked(timedOut ? .silent : .finished)
         }
+        return end
     }
 
-    func end(_ reason: AccelerationStatus) { lock.withLock { endLocked(reason) } }
+    func end(_ reason: SensorStatus) { lock.withLock { endLocked(reason) } }
 
-    private func endLocked(_ reason: AccelerationStatus) {
+    private func endLocked(_ reason: SensorStatus) {
         guard state == .receiving || state == .waiting else { return }
         if state == .receiving, let source {
-            controls.async { source.stopAcceleration() }
+            controls.async { [sensor] in source.stopSensor(sensor) }
         }
-        let empty: AccelerationStatus = state == .waiting ? .notStarted : .silent
-        let terminal: AccelerationStatus = reason == .finished && !received ? empty : reason
+        let empty: SensorStatus = state == .waiting ? .notStarted : .silent
+        let terminal: SensorStatus = reason == .finished && !received ? empty : reason
         state = terminal
         disk.async { [self] in
             let stored = writer.finish(terminal)
@@ -214,9 +228,9 @@ final class AccelerationCapture: @unchecked Sendable {
         }
     }
 
-    /// Called after admission has closed. Disk work already submitted on either
-    /// queue can finish independently of the other file's synchronization.
-    func drained(_ completion: @escaping @Sendable (AccelerationStatus) -> Void) {
+    /// Called after admission has closed. Disk work already submitted on each
+    /// queue can finish independently of the other files.
+    func drained(_ completion: @escaping @Sendable (SensorStatus) -> Void) {
         disk.async { [self] in completion(status) }
     }
 }

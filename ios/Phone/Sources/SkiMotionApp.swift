@@ -40,11 +40,11 @@ struct SkiMotionApp: App {
 
 #if DEBUG && targetEnvironment(simulator)
 /// UI automation only. Never linked into a physical-device build.
-private final class SimulatorFixture: MotionSource, AccelerationSource, @unchecked Sendable {
+private final class SimulatorFixture: MotionSource, SensorSource, @unchecked Sendable {
     let available = true
     private var timer: DispatchSourceTimer?
     private var accelerationTimer: DispatchSourceTimer?
-    let accelerationAvailable = true
+    func supports(_ sensor: RawSensor) -> Bool { sensor == .accelerometer }
 
     private func samples(hz: Int, emit: @escaping @Sendable () -> Void) -> DispatchSourceTimer {
         // Exercise synchronous first delivery even on a cold simulator. Keep subsequent gaps observable.
@@ -57,14 +57,14 @@ private final class SimulatorFixture: MotionSource, AccelerationSource, @uncheck
         return timer
     }
 
-    func startAcceleration(hz: Int, receive: @escaping @Sendable (AccelerationReading?) -> Void) {
+    func startSensor(_ sensor: RawSensor, hz: Int, receive: @escaping @Sendable (SensorReading?) -> Void) {
         accelerationTimer = samples(hz: hz) {
             let time = MotionTime.now()
-            receive(AccelerationReading(measured: time.uptime, receipt: time, x: 0, y: 0, z: -1))
+            receive(SensorReading(measured: time.uptime, receipt: time, x: 0, y: 0, z: -1))
         }
     }
 
-    func stopAcceleration() {
+    func stopSensor(_ sensor: RawSensor) {
         accelerationTimer?.cancel()
         accelerationTimer = nil
     }

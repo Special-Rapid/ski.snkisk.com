@@ -1,10 +1,14 @@
 import Dispatch
 import Foundation
 
-private final class Box<Value>: @unchecked Sendable {
+final class Box<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value
     init(_ initial: Value) { value = initial }
+    // Reading a stored callback through an inout accessor can rewrap the
+    // function on every invocation in optimized builds.
+    func snapshot() -> Value { lock.withLock { value } }
+
     func access<T>(_ body: (inout Value) -> T) -> T {
         lock.lock()
         defer { lock.unlock() }
@@ -12,7 +16,7 @@ private final class Box<Value>: @unchecked Sendable {
     }
 }
 
-private final class SyntheticSource: MotionSource, AccelerationSource, @unchecked Sendable {
+final class SyntheticSource: MotionSource, SensorSource, @unchecked Sendable {
     let available: Bool
     let started = DispatchSemaphore(value: 0)
     let stops = Box(0)
@@ -22,45 +26,59 @@ private final class SyntheticSource: MotionSource, AccelerationSource, @unchecke
     let duringAccelerationStart = Box<(@Sendable () -> Void)?>(nil)
     let delivery = Box<(@Sendable (MotionFrame?) -> Void)?>(nil)
 
+    func supports(_ sensor: RawSensor) -> Bool { sensor != .accelerometer || accelerationAvailable }
     let accelerationAvailable: Bool
     let accelerationStarted = DispatchSemaphore(value: 0)
     let accelerationStopped = DispatchSemaphore(value: 0)
     let accelerationRate = Box(0)
     let accelerationStops = Box(0)
-    let accelerationDelivery = Box<(@Sendable (AccelerationReading?) -> Void)?>(nil)
+    typealias Delivery = @Sendable (SensorReading?) -> Void
+    let feeds = Box<[RawSensor: Delivery]>([:])
+    let feedStops = Box<[RawSensor: Int]>([:])
+    let sensorStarted = DispatchSemaphore(value: 0)
+    let sensorStopped = DispatchSemaphore(value: 0)
+    let onStart = Box<(@Sendable (RawSensor) -> Void)?>(nil)
 
     init(available: Bool = true, accelerationAvailable: Bool = true) {
         self.available = available
         self.accelerationAvailable = accelerationAvailable
     }
 
-    func startAcceleration(hz: Int, receive: @escaping @Sendable (AccelerationReading?) -> Void) {
-        accelerationRate.access { $0 = hz }
-        accelerationDelivery.access { $0 = receive }
-        duringAccelerationStart.access { $0 }?()
-        accelerationStarted.signal()
+    func startSensor(_ sensor: RawSensor, hz: Int, receive: @escaping @Sendable (SensorReading?) -> Void) {
+        feeds.access { $0[sensor] = receive }
+        onStart.snapshot()?(sensor)
+        if sensor == .accelerometer {
+            accelerationRate.access { $0 = hz }
+            duringAccelerationStart.snapshot()?()
+            accelerationStarted.signal()
+        }
+        sensorStarted.signal()
     }
 
-    func raw(_ t: Double, x: Double = 0.25, delay: Double = 0.001) {
-        accelerationDelivery.access { $0 }?(AccelerationReading(
+    func raw(_ t: Double, x: Double = 0.25, delay: Double = 0.001, sensor: RawSensor = .accelerometer) {
+        feeds.snapshot()[sensor]?(SensorReading(
             measured: 100 + t, receipt: Fixture.time(t + delay), x: x, y: -0.5, z: -1))
     }
 
-    func stopAcceleration() {
-        accelerationStops.access { $0 += 1 }
-        accelerationStopped.signal()
+    func stopSensor(_ sensor: RawSensor) {
+        feedStops.access { $0[sensor, default: 0] += 1 }
+        if sensor == .accelerometer {
+            accelerationStops.access { $0 += 1 }
+            accelerationStopped.signal()
+        }
+        sensorStopped.signal()
     }
 
     func start(hz: Int, receive: @escaping @Sendable (MotionFrame?) -> Void) {
         rate.access { $0 = hz }
         delivery.access { $0 = receive }
-        duringStart.access { $0 }?()
+        duringStart.snapshot()?()
         started.signal()
     }
 
     func send(_ frame: MotionFrame?) {
         // Deliberately retain the callback after stop to simulate queued delivery.
-        delivery.access { $0 }?(frame)
+        delivery.snapshot()?(frame)
     }
     func stop() {
         stops.access { $0 += 1 }
@@ -68,7 +86,7 @@ private final class SyntheticSource: MotionSource, AccelerationSource, @unchecke
     }
 }
 
-private final class Fixture: Sendable {
+final class Fixture: Sendable {
     let source: SyntheticSource
     let clock = Box(0.0)
     let nextStopRead = Box<(@Sendable () -> Void)?>(nil)
@@ -82,11 +100,12 @@ private final class Fixture: Sendable {
     }
 
     init(_ parent: URL, limit: Int = 512, storage: RecordingStorage = .device,
-         acceleration: Bool = false, supported: Bool = true, deferred: Bool = false) throws {
+         acceleration: Bool = false, supported: Bool = true, deferred: Bool = false,
+         sensors: Set<RawSensor> = []) throws {
         source = SyntheticSource(accelerationAvailable: supported)
         run = try MotionCapture(parent: parent, requestedHz: 25, source: source,
                                 limit: limit, target: target, deferStart: deferred,
-                                recordAcceleration: acceleration, storage: storage, now: { [clock, nextStopRead] in
+                                sensors: acceleration ? [.accelerometer] : sensors, storage: storage, now: { [clock, nextStopRead] in
             let stamp = Self.time(clock.access { $0 })
             if Thread.isMainThread {
                 nextStopRead.access { operation in
@@ -99,7 +118,12 @@ private final class Fixture: Sendable {
             results.access { $0.append(result) }
             finished.signal()
         })
-        if !deferred { waitForStart(extra: acceleration && supported) }
+        if !deferred {
+            waitForStart(extra: acceleration && supported)
+            for sensor in sensors where source.supports(sensor) {
+                precondition(source.sensorStarted.wait(timeout: .now() + 5) == .success)
+            }
+        }
     }
 
     func waitForStart(extra: Bool) {
@@ -296,7 +320,7 @@ struct CaptureTests {
 
     private static func verifyAcceleration(_ parent: URL) throws -> URL {
         let manager = FileManager.default
-        func check(_ test: Fixture, _ status: AccelerationStatus, _ frames: Int, _ extra: Int,
+        func check(_ test: Fixture, _ status: SensorStatus, _ frames: Int, _ extra: Int,
                    reason: SessionEnd = .stopped) throws -> URL {
             test.run.stop()
             test.source.raw(7)
@@ -307,7 +331,7 @@ struct CaptureTests {
             let meta = try JSONSerialization.jsonObject(
                 with: Data(contentsOf: path.appendingPathComponent("metadata.json"))) as! [String: Any]
             precondition(meta["record_acceleration"] as? Bool == true)
-            let summary = try JSONDecoder().decode(AccelerationSummary.self,
+            let summary = try JSONDecoder().decode(SensorSummary.self,
                 from: Data(contentsOf: path.appendingPathComponent("acceleration.json")))
             precondition(summary.schema == 1 && summary.sessionID == meta["session_id"] as? String)
             precondition(summary.status == status && summary.timing.frames == extra && summary.requestedHz == 25)
@@ -368,7 +392,7 @@ struct CaptureTests {
             test.send(0.03)
             switch mode {
             case "invalid": test.source.raw(0.04, x: .nan)
-            case "error": test.source.accelerationDelivery.access { $0 }?(nil)
+            case "error": test.source.feeds.snapshot()[.accelerometer]?(nil)
             case "gap": test.source.raw(2.1)
             case "warning": test.source.raw(0.02)
             case "interrupt": test.run.interrupt()
@@ -381,20 +405,20 @@ struct CaptureTests {
                 _ = try check(test, .finished, 1, 1, reason: .interrupted)
             } else if mode == "warning" {
                 let path = try check(test, .finished, 3, 2)
-                let summary = try JSONDecoder().decode(AccelerationSummary.self,
+                let summary = try JSONDecoder().decode(SensorSummary.self,
                     from: Data(contentsOf: path.appendingPathComponent("acceleration.json")))
                 precondition(summary.timing.duplicates == 1)
             } else if mode == "failed" {
                 _ = try check(test, .writeFailed, 3, 0)
             } else {
-                let expected: AccelerationStatus = mode == "gap" || mode == "silent" ? .silent : .sensorError
+                let expected: SensorStatus = mode == "gap" || mode == "silent" ? .silent : .sensorError
                 _ = try check(test, expected, 3, mode == "silent" ? 0 : 1)
             }
         }
 
         let calls = Box(0)
         let low = try Fixture(parent, storage: RecordingStorage { _ in
-            calls.access { $0 += 1; return $0 == 1 ? RecordingStorage.startBytes : AccelerationCapture.reserveBytes - 1 }
+            calls.access { $0 += 1; return $0 == 1 ? RecordingStorage.startBytes : SensorCapture.reserveBytes - 1 }
         }, acceleration: true)
         for second in 1...5 {
             low.source.raw(Double(second) - 0.01)
@@ -409,9 +433,9 @@ struct CaptureTests {
         let target = DispatchQueue(label: "test.auxiliary-suspended")
         let controls = DispatchQueue(label: "test.auxiliary-controls")
         let writer = try SessionWriter(parent: parent, uptime: 100, utc: Fixture.time(0).utc,
-                                       requestedHz: 50, attitudeDirection: .unknown, recordAcceleration: true)
+                                       requestedHz: 50, attitudeDirection: .unknown, sensors: [.accelerometer])
         let source = SyntheticSource()
-        let aux = AccelerationCapture(writer: writer, hz: 50, source: source, controls: controls, target: target, limit: 2)
+        let aux = SensorCapture(sensor: .accelerometer, writer: writer, hz: 50, source: source, controls: controls, target: target, limit: 2)
         target.suspend()
         controls.sync { aux.begin(now: { Fixture.time(0) }) }
         for t in 1...20 { source.raw(Double(t) / 50) }
@@ -426,7 +450,7 @@ struct CaptureTests {
         try writer.finish(.interrupted, uptime: 101, utc: Fixture.time(1).utc)
         target.resume()
         precondition(done.wait(timeout: .now() + 5) == .success)
-        let summary = try JSONDecoder().decode(AccelerationSummary.self,
+        let summary = try JSONDecoder().decode(SensorSummary.self,
             from: Data(contentsOf: writer.directory.appendingPathComponent("acceleration.json")))
         precondition(summary.timing.frames == 2 && summary.status == .overloaded)
         precondition(source.accelerationStops.access { $0 } == 1)
@@ -448,6 +472,7 @@ struct CaptureTests {
         let extra = parent.appendingPathComponent("acceleration-tests", isDirectory: true)
         try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: false)
         let acceleration = try verifyAcceleration(extra)
+        try verifySensors(parent)
         try verifyDeliveryClocks(parent)
         try verifyStorage(parent)
         let clean = try Fixture(parent)

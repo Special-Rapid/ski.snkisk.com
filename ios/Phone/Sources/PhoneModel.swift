@@ -58,7 +58,7 @@ final class PhoneModel: ObservableObject {
         self.simulated = simulated
         let source = makeSource()
         available = source.available
-        hasAccelerometer = (source as? AccelerationSource)?.accelerationAvailable == true
+        hasAccelerometer = (source as? SensorSource)?.supports(.accelerometer) == true
     }
 
     func select(_ hz: Int) {
@@ -133,7 +133,7 @@ final class PhoneModel: ObservableObject {
                     try store.prepare()
                     return try MotionCapture(parent: store.records, requestedHz: rate,
                                              source: makeSource(), deferStart: true,
-                                             recordAcceleration: includeAcceleration, storage: storage,
+                                             sensors: includeAcceleration ? [.accelerometer] : [], storage: storage,
                                              placement: placement, app: recordingApp) { [weak self] result in
                         Task { @MainActor in
                             use.end()
