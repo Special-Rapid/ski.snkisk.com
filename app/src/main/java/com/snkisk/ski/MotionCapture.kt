@@ -44,7 +44,7 @@ internal class MotionCapture(
             guard {
                 val log = Session(root, window.startNs, startedAt, screenOff, profile)
                 session = log
-                for (motion in MotionSensors.entries) {
+                for (motion in profile.selection.sensors) {
                     val sensor = sensors.getDefaultSensor(motion.type)
                     capabilities[motion.stream] = when {
                         sensor == null -> "unsupported"
@@ -71,7 +71,9 @@ internal class MotionCapture(
         // A delivery may arrive immediately on wake, before the main-thread timer.
         if (window.expired(received)) return
         val utc = Instant.now()
-        val stream = MotionSensors.byType[event.sensor.type]?.stream ?: return
+        val sensor = MotionSensors.byType[event.sensor.type] ?: return
+        if (!profile.selection.includes(sensor)) return
+        val stream = sensor.stream
         val measured = event.timestamp
         val accuracy = event.accuracy
         val values = event.values.copyOf()
@@ -119,6 +121,7 @@ internal class MotionCapture(
     private fun snapshot(log: Session, now: Long): Progress {
         val states = MotionSensors.entries.associate { motion ->
             val state = when (capabilities[motion.stream]) {
+                null -> if (profile.selection.includes(motion)) "登録状態不明" else "未選択"
                 "unsupported" -> "非搭載"
                 else -> log.state(motion.stream, now)
             }

@@ -27,6 +27,41 @@ class CaptureProfileTest {
         assertNull(CaptureProfile.decode("STANDARD|CHEST|WRONG|UNKNOWN"))
     }
 
+    @Test fun eachNonemptySelectionSurvivesRotationAndRecordsOnlyStableNames() {
+        val sensors = MotionSensors.entries
+        for (bits in 1 until (1 shl sensors.size)) {
+            val selected = sensors.filter { bits and (1 shl it.ordinal) != 0 }
+            val profile = CaptureProfile(rate = Rate.ECONOMY,
+                selection = MotionSelection.from(selected.reversed()))
+            assertEquals(selected, profile.selection.sensors)
+            assertEquals(profile, CaptureProfile.decode(profile.encode()))
+            val fields = org.json.JSONObject("{${profile.metadataFields()}}").getJSONArray("requested_streams")
+            assertEquals(selected.map { it.stream }, List(fields.length()) { fields.getString(it) })
+        }
+        val legacy = "STANDARD|CHEST|UP|UNKNOWN"
+        assertEquals(sensors, CaptureProfile.decode(legacy)!!.selection.sensors)
+        listOf("", "bad", "gravity,gravity", "pressure,", ",accelerometer", "gravity|gyroscope").forEach {
+            assertNull(CaptureProfile.decode("$legacy|$it"))
+        }
+        assertThrows(IllegalArgumentException::class.java) { MotionSelection.from(emptyList()) }
+    }
+
+    @Test fun aPendingRequestKeepsItsSelectionEvenIfTheSourceListChanges() {
+        val input = mutableListOf(MotionSensors.GRAVITY, MotionSensors.PRESSURE)
+        val control = RecordingControl()
+        val selection = MotionSelection.from(input)
+        val profile = CaptureProfile(selection = selection)
+        val id = checkNotNull(control.begin(true, profile))
+        input.clear()
+        assertTrue(selection.anyAvailable { it == MotionSensors.GRAVITY })
+        assertFalse(selection.anyAvailable { it == MotionSensors.GYROSCOPE })
+        assertNull(control.begin(true, CaptureProfile()))
+        assertEquals(listOf(MotionSensors.GRAVITY, MotionSensors.PRESSURE), control.state.profile.selection.sensors)
+        control.finish(id, "stopped")
+        assertNotNull(control.begin(false))
+        assertEquals(MotionSensors.entries, control.state.profile.selection.sensors)
+    }
+
     @Test fun returningAndStoppingCannotOverwriteActiveSettings() {
         val control = RecordingControl()
         val run = CaptureProfile(Rate.HIGH, Position.CHEST, TopEdge.UP, Attachment.FIXED)

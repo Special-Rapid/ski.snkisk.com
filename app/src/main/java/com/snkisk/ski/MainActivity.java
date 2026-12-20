@@ -188,6 +188,7 @@ public final class MainActivity extends Activity {
             if (control.getState().getActive()) return;
             profile = applied;
             profileButton.setText(editor.summary(profile, false));
+            if (control.getState().getProgress().getStreams().isEmpty()) showSelectedSensors();
         });
     }
 
@@ -205,7 +206,21 @@ public final class MainActivity extends Activity {
         settings.setVisibility(notificationDenied && !control.getState().getActive() ? View.VISIBLE : View.GONE);
     }
 
+    private void showSelectedSensors() {
+        for (MotionSensors sensor : MotionSensors.values()) {
+            TextView row = rows.get(sensor.getType());
+            boolean wanted = profile.getSelection().includes(sensor);
+            row.setText(wanted ? (String) row.getTag() : "未選択");
+            row.setTextColor(INK);
+        }
+    }
+
     private void requestStart() {
+        if (!editor.canStart(profile)) {
+            message.setTextColor(RED);
+            message.setText(R.string.sensors_unavailable);
+            return;
+        }
         if (screenOff.isChecked() && !RecordingService.notificationsEnabled(this)) {
             if (Build.VERSION.SDK_INT >= 33 && !notificationDenied &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -270,6 +285,7 @@ public final class MainActivity extends Activity {
             row.setText(text);
             row.setTextColor(text.contains("なし") || text.contains("失敗") || text.contains("要確認") ? RED : INK);
         });
+        if (progress.getStreams().isEmpty()) showSelectedSensors();
         message.setTextColor(TEAL);
         switch (state.getPhase()) {
             case IDLE:

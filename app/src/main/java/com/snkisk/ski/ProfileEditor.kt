@@ -4,8 +4,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.hardware.SensorManager
 import android.view.View
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -22,10 +24,14 @@ class ProfileEditor(private val owner: Activity) {
     private val positions = owner.resources.getStringArray(R.array.positions)
     private val edges = owner.resources.getStringArray(R.array.top_edges)
     private val attachments = owner.resources.getStringArray(R.array.attachments)
+    private val manager = owner.getSystemService(SensorManager::class.java)
     private var dialog: AlertDialog? = null
     private var selection: (() -> CaptureProfile)? = null
 
     private fun dp(n: Int) = (n * owner.resources.displayMetrics.density).roundToInt()
+
+    private fun available(sensor: MotionSensors) = manager.getDefaultSensor(sensor.type) != null
+    fun canStart(profile: CaptureProfile) = profile.selection.anyAvailable(::available)
 
     fun summary(profile: CaptureProfile, active: Boolean): String {
         val placement = listOfNotNull(
@@ -34,7 +40,9 @@ class ProfileEditor(private val owner: Activity) {
             attachments[profile.attachment.ordinal].takeIf { profile.attachment != Attachment.UNKNOWN }
         ).joinToString("・")
         val prefix = owner.getString(if (active) R.string.profile_active else R.string.profile_edit)
-        val request = "$prefix　${profile.rate.hz} Hz"
+        val count = profile.selection.sensors.size
+        val request = "$prefix　${profile.rate.hz} Hz" + if (count == MotionSensors.entries.size) ""
+            else "　" + owner.getString(R.string.sensors_selected, count)
         return if (placement.isEmpty()) request else "$request\n$placement"
     }
 
@@ -98,11 +106,46 @@ class ProfileEditor(private val owner: Activity) {
         val position = picker(R.string.profile_position, positions, initial.position.ordinal)
         val top = picker(R.string.profile_top_edge, edges, initial.topEdge.ordinal)
         val hold = picker(R.string.profile_attachment, attachments, initial.attachment.ordinal)
+        heading(R.string.sensors_heading)
+        val hint = TextView(owner).apply {
+            setText(R.string.sensors_hint)
+            textSize = 14f
+            setTextColor(ink)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            column.addView(this)
+        }
+        val equipped = MotionSensors.entries.filter(::available).toSet()
+        val checks = MotionSensors.entries.associateWith { sensor ->
+            CheckBox(owner).apply {
+                text = if (sensor in equipped) sensor.label else owner.getString(R.string.sensors_absent, sensor.label)
+                textSize = 16f
+                minHeight = dp(48)
+                setTextColor(ink)
+                buttonTintList = ColorStateList.valueOf(teal)
+                isChecked = initial.selection.includes(sensor)
+                column.addView(this, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        fun selectedSensors() = checks.filterValues { it.isChecked }.keys
+        fun refreshChecks() {
+            val chosen = selectedSensors()
+            val usable = chosen.intersect(equipped)
+            // Keep one available sensor checked. If availability changed, allow recovery.
+            val required = usable.singleOrNull() ?: chosen.singleOrNull()
+            checks.forEach { (sensor, box) -> box.isEnabled = sensor != required }
+            dialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = usable.isNotEmpty()
+            hint.text = when {
+                usable.isEmpty() -> owner.getString(R.string.sensors_unavailable)
+                usable.size == 1 -> owner.getString(R.string.sensors_last, usable.single().label)
+                else -> owner.getString(R.string.sensors_hint)
+            }
+        }
+        checks.values.forEach { it.setOnCheckedChangeListener { _, _ -> refreshChecks() } }
         fun current(): CaptureProfile {
             val selected = frequencies.findViewById<RadioButton>(frequencies.checkedRadioButtonId)
             return CaptureProfile(Rate.entries[frequencies.indexOfChild(selected)],
                 Position.entries[position.selectedItemPosition], TopEdge.entries[top.selectedItemPosition],
-                Attachment.entries[hold.selectedItemPosition])
+                Attachment.entries[hold.selectedItemPosition], MotionSelection.from(selectedSensors()))
         }
         selection = ::current
         dialog = AlertDialog.Builder(owner)
@@ -114,5 +157,6 @@ class ProfileEditor(private val owner: Activity) {
                 selection = null
                 dialog = null
             }.show()
+        refreshChecks()
     }
 }

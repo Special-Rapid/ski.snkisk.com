@@ -13,7 +13,10 @@ class SessionQualityTest {
     private val base = 1_000_000_000L
 
     private fun record(vararg frames: Pair<Long, Long>, reason: String = "stopped"): File {
-        val session = Session(folder.root.toPath(), base, Instant.EPOCH, false, CaptureProfile(Rate.HIGH))
+        val requested = MotionSelection.from(listOf(MotionSensors.GRAVITY, MotionSensors.PRESSURE,
+            MotionSensors.ACCELERATION, MotionSensors.GYROSCOPE))
+        val session = Session(folder.root.toPath(), base, Instant.EPOCH, false,
+            CaptureProfile(Rate.HIGH, selection = requested))
         session.configure(mapOf("gravity" to "active", "pressure" to "unsupported",
             "accelerometer" to "failed", "gyroscope" to "active"))
         for ((measured, received) in frames) {
@@ -42,6 +45,40 @@ class SessionQualityTest {
         assertFalse(report.row().needsReview)
         assertFalse(report.needsClockReview)
         assertNull(report.row().maxEarlyNs)
+    }
+
+    @Test fun unselectedStreamsRequireAnExplicitMatchingSelection() {
+        val dir = record(0L to 3L, 100_000_000L to 100_000_002L)
+        val sensor = MotionSensors.LINEAR
+        assertEquals("unselected", SessionQuality.read(dir).row(sensor).registration)
+        val file = File(dir, "metadata.json")
+        val metadata = JSONObject(file.readText())
+        metadata.remove("requested_streams")
+        file.writeText(metadata.toString())
+        val legacy = SessionQuality.read(dir)
+        assertNull(legacy.row(sensor).registration)
+        assertTrue(legacy.consistent)
+        for (invalid in listOf("[]", "[\"gravity\"]", "[\"gravity\",\"gravity\"]", "[\"other\"]")) {
+            metadata.put("requested_streams", org.json.JSONArray(invalid))
+            file.writeText(metadata.toString())
+            val damaged = SessionQuality.read(dir)
+            assertFalse(damaged.consistent)
+            assertNull(damaged.row(sensor).registration)
+        }
+    }
+
+    @Test fun invalidRegisteredStateCannotBecomeAnUnselectedSensor() {
+        val dir = record(0L to 0L, 2L to 3L)
+        val file = File(dir, "sensor-capabilities.json")
+        val caps = JSONObject(file.readText())
+        for (unexpected in listOf("unselected", "unknown", 12, JSONObject.NULL)) {
+            file.writeText(caps.put("pressure", unexpected).toString())
+            val report = SessionQuality.read(dir)
+            assertFalse(report.consistent)
+            assertNull(report.row(MotionSensors.PRESSURE).registration)
+            assertNull(report.row(MotionSensors.LINEAR).registration)
+            assertEquals(2L, report.row().count)
+        }
     }
 
     @Test fun separatesReversalsDuplicatesAndGapsFromDelivery() {
