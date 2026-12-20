@@ -43,7 +43,8 @@ data class RecordingState(
     val profile: CaptureProfile = CaptureProfile(),
     val travelRequested: Boolean = false,
     val currentRate: Rate = profile.rate,
-    val nextRate: Rate = currentRate
+    val nextRate: Rate = currentRate,
+    val markers: MarkerState = MarkerState()
 ) {
     val active get() = phase != Phase.IDLE && phase != Phase.FINISHED
 }
@@ -51,6 +52,7 @@ data class RecordingState(
 /** Main-thread only. A late notification must never stop a subsequent run. */
 class RecordingControl {
     private val observers = mutableSetOf<Consumer<RecordingState>>()
+    private var writeMarker: ((Long, Int) -> Unit)? = null
     var state = RecordingState()
         private set(value) {
             field = value
@@ -67,6 +69,7 @@ class RecordingControl {
     fun begin(screenOff: Boolean, profile: CaptureProfile = CaptureProfile(),
               travelRequested: Boolean = false): String? {
         if (state.active) return null
+        writeMarker = null
         val id = UUID.randomUUID().toString()
         state = RecordingState(id, screenOff, Phase.STARTING, profile = profile, travelRequested = travelRequested)
         return id
@@ -83,6 +86,27 @@ class RecordingControl {
         if (progress.paused != expectedPause) return
         state = state.copy(phase = if (progress.paused) Phase.PAUSED else Phase.RECORDING,
             progress = progress, currentRate = if (state.phase == Phase.RESUMING) state.nextRate else state.currentRate)
+    }
+
+    internal fun markerWriter(id: String, write: ((Long, Int) -> Unit)?) {
+        if (state.id == id) writeMarker = write
+    }
+
+    fun mark(id: String, pressedNs: Long): Boolean {
+        val write = writeMarker ?: return false
+        val markers = state.markers
+        if (state.id != id || state.phase != Phase.RECORDING || !markers.available) return false
+        state = state.copy(markers = markers.copy(pending = pressedNs, failed = false))
+        write(pressedNs, markers.count)
+        return true
+    }
+
+    internal fun markerResult(id: String, pressedNs: Long, savedNs: Long?) {
+        val markers = state.markers
+        if (state.id != id || !state.active || markers.pending != pressedNs) return
+        val result = if (savedNs == null) markers.copy(pending = null, failed = true)
+            else MarkerState(count = markers.count + 1, lastNs = savedNs)
+        state = state.copy(markers = result)
     }
 
     fun pause(id: String): Boolean {
@@ -110,7 +134,10 @@ class RecordingControl {
     }
 
     fun finish(id: String, reason: String, progress: Progress = state.progress) {
-        if (state.id == id && state.active)
-            state = state.copy(phase = Phase.FINISHED, reason = reason, progress = progress, nextRate = state.currentRate)
+        if (state.id != id || !state.active) return
+        writeMarker = null
+        val marks = state.markers
+        state = state.copy(phase = Phase.FINISHED, reason = reason, progress = progress,
+            nextRate = state.currentRate, markers = marks.copy(pending = null, failed = marks.failed || marks.pending != null))
     }
 }
