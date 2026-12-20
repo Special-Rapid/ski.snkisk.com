@@ -23,6 +23,7 @@ TOOLS = {
     "travel_quality": ["a.zip"],
     "device_report": ["a.zip"],
     "verify_backup": ["a.zip"],
+    "recover_motion": ["a.zip"],
 }
 ERROR = "Invalid arguments. Use --help to check the command format.\n"
 

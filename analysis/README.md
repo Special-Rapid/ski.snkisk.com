@@ -44,6 +44,23 @@ Exit 0 means the archive and motion counts passed and the optional copy, if requ
 
 Limits are 2 GiB per recording ZIP, 4 GiB expanded, 64 stored or DEFLATE members with a 64 KiB directory, 16 million motion rows and a 900-second processing budget checked between batches. Use a single-volume mobile export without ZIP64. The existing quality and replay input limits also apply.
 
+## Inspect an interrupted Android recording
+
+Keep the original ZIP and a second copy. Use the [transfer check](#check-a-transfer-and-a-second-copy) first. For a standard Android export whose recording status is `interrupted`, inspect a copy on your computer.
+
+```sh
+python3 -B analysis/recover_motion.py interrupted.zip --progress
+```
+
+The default command only reads the file. It checks the archive directory, member sizes and CRCs, including optional files. It accepts a schema 1 recording with a recognized interruption reason, including the app's `unclean` marker. Every declared active sensor has an independent result. An interruption during a pause needs no fabricated resume or stop event.
+
+- `rows` counts consecutive complete records from sequence 1. The reader checks the Android header, recording and stream IDs, native timestamp against the start and elapsed times, receipt format, accuracy, known flags and numeric components. It stops that sensor at the first bad line. A final line without a newline is excluded even if its visible fields look complete.
+- `last_measured_ns` and `last_received_ns` are elapsed times on the last accepted row. They can differ across sensors. Both are null when no rows were read. `timing_warnings` counts rows with a stored warning, negative measurement time, early receipt, non-increasing measurement time, reversed receipt time or a timestamp beyond a known end. Clock anomalies remain in sequence order.
+- `boundary` explains where inspection stopped. `end_of_file` means the stored CSV ended on a complete record. The device may still have lost buffered data. `unfinished_line`, `sequence_mismatch`, `invalid_row`, `missing_stream` and other reasons describe the first unavailable or inconsistent row or file.
+- The summary contains no raw readings, IDs, absolute timestamps, paths, notes, GPS or device fields. Keep the aggregate results private too. The tool does not infer continuity across pauses, prove synchronization, repair the original or grant replay eligibility.
+
+Exit 1 returns the interrupted report, including when every available line is readable. Exit 2 returns no row totals if the archive is corrupt, unsupported, changed during reading or above the transfer limits. Ctrl+C cancels with exit 130. For normal or time-limit stops, use the ordinary transfer check and replay commands.
+
 ## Android device snapshots
 
 ```sh
