@@ -1,13 +1,15 @@
 """Inspect the intact beginning of each motion stream in an interrupted Android recording."""
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sys
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import UUID
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from motion_zip import VALUE
+from motion_zip import FIXED_DATE, VALUE
 from private_args import PrivateParser
 from replay import ANDROID, ATTITUDES, UNCALIBRATED, device_to_reference
 import session_quality as quality
@@ -99,10 +101,10 @@ def inspect_line(line, key, name, start, index):
     if fields[7] not in ("-1", "0", "1", "2", "3") or fields[8] not in STATUSES:
         return "invalid_flags"
     check_values(name, fields[9])
-    return measured, received, fields[8]
+    return measured, received, fields[8], fields[7], fields[9]
 
 
-def inspect_stream(archive, names, key, start, duration, name, progress):
+def inspect_stream(archive, names, key, start, duration, name, progress, output=None):
     result = {"rows": 0, "last_measured_ns": None, "last_received_ns": None,
               "timing_warnings": 0, "boundary": "missing_stream"}
     member = name + ".csv"
@@ -125,7 +127,7 @@ def inspect_stream(archive, names, key, start, duration, name, progress):
             if isinstance(row, str):
                 result["boundary"] = row
                 break
-            measured, received, status = row
+            measured, received, status, accuracy, values = row
             # A clock anomaly does not make a complete native reading disappear.
             if (status != "ok" or measured < 0 or received < measured
                     or (duration is not None and max(measured, received) > duration)
@@ -134,43 +136,117 @@ def inspect_stream(archive, names, key, start, duration, name, progress):
             previous = measured, received
             result["rows"] += 1
             result["last_measured_ns"], result["last_received_ns"] = measured, received
+            if output is not None:
+                output.write(f"{result['rows']},{measured},{received},{accuracy},{status},{values}\n".encode("ascii"))
             if result["rows"] % 8192 == 0:
                 progress.motion(8192)
         progress.motion(result["rows"] % 8192)
     return result
 
 
-def inspect(path, verbose=False):
+def member(name):
+    info = ZipInfo(name, FIXED_DATE)
+    info.compress_type = ZIP_DEFLATED
+    return info
+
+
+def interrupted_zip(target, stream, reason, read_stream):
+    """Build a research copy. Never represent it as a playable mobile recording."""
+    with ZipFile(target, "w", allowZip64=False) as archive:
+        with archive.open(member("interrupted.csv"), "w") as csv:
+            csv.write(b"sequence,session_elapsed_ns,received_elapsed_ns,accuracy,status,values_native\n")
+            item = read_stream(stream, csv)
+            if not item["rows"]:
+                raise EmptyStream
+        details = {"format": "interrupted-android-motion", "version": 1, "status": "interrupted",
+                   "reason": reason, "stream": stream, **item}
+        archive.writestr(member("recovery.json"), json.dumps(details, sort_keys=True) + "\n")
+    return item
+
+
+class EmptyStream(ValueError):
+    pass
+
+
+def save_copy(output, stream, reason, read_stream, progress, check_source):
+    # The link is the commit point. Concurrent attempts cannot overwrite an existing name.
+    if os.path.lexists(output):
+        raise FileExistsError
+    with TemporaryDirectory(prefix=".ski-recovery-", dir=output.parent) as temporary:
+        with NamedTemporaryFile(dir=temporary, delete=False) as staged:
+            item = interrupted_zip(staged, stream, reason, read_stream)
+            staged.flush()
+            os.fsync(staged.fileno())
+            with ZipFile(staged) as archive:
+                names, _ = backup.check_members(archive, progress)
+                quality.require(names == {"interrupted.csv", "recovery.json"})
+        progress.check("Ready to save", item["rows"])
+        check_source()
+        os.link(staged.name, output)
+    return item
+
+
+def inspect(path, verbose=False, *, stream=None, output=None):
     progress = backup.Progress(verbose)
     try:
+        quality.require((stream is None) == (output is None))
         quality.require(path.is_file())
         with path.open("rb") as source:
             before = backup.snapshot(path, source)
+
+            def check_source():
+                quality.require(backup.identity(backup.snapshot(path, source)) == backup.identity(before))
+
             check_directory(source, progress.deadline, max_bytes=backup.MAX_BYTES)
             with ZipFile(source) as archive:
                 names, _ = backup.check_members(archive, progress)
                 key, start, reason, duration, active = recording(archive, names)
-                streams = {s: inspect_stream(archive, names, key, start, duration, s, progress)
-                           for s in active}
-            quality.require(backup.identity(backup.snapshot(path, source)) == backup.identity(before))
-            progress.check("Finished", 1)
+
+                def read_stream(name, destination=None):
+                    return inspect_stream(archive, names, key, start, duration, name, progress, destination)
+
+                if output is None:
+                    streams = {s: read_stream(s) for s in active}
+                    check_source()
+                    progress.check("Finished", 1)
+                else:
+                    if stream not in active:
+                        raise EmptyStream
+                    item = save_copy(output, stream, reason, read_stream, progress, check_source)
+                    streams = {stream: item}
     except LimitError:
         return {"status": "limit_reached"}, 2
+    except EmptyStream:
+        return {"status": "no_recoverable_rows"}, 2
+    except FileExistsError:
+        return {"status": "destination_exists"}, 2
     except backup.READ_ERRORS:
-        return {"status": "unreadable_changed_or_unsupported"}, 2
-    return {"status": "interrupted", "reason": reason, "motion_rows": progress.total_rows,
-            "streams": streams}, 1
+        status = "unreadable_changed_or_unsupported" if output is None else "cannot_recover"
+        return {"status": status}, 2
+    report = {"status": "interrupted", "reason": reason, "motion_rows": progress.total_rows,
+              "streams": streams}
+    if output is not None:
+        report["recovery"] = {"status": "saved", "stream": stream}
+    return report, 1
 
 
 def main(argv=None):
     parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("recording", type=Path, help="private standard Android ZIP")
     parser.add_argument("--progress", action="store_true", help="report progress to stderr")
+    parser.add_argument("--stream", choices=quality.SENSORS, action="append",
+                        help="one private sensor to save, requires --output")
+    parser.add_argument("--output", type=Path, action="append", help="new private recovery ZIP")
     args = parser.parse_args(argv)
+    if args.stream or args.output:
+        if len(args.stream or []) != 1 or len(args.output or []) != 1:
+            parser.error("Specify one stream and one output together.")
     try:
-        report, code = inspect(args.recording, args.progress)
+        report, code = inspect(args.recording, args.progress, stream=args.stream[0] if args.stream else None,
+                               output=args.output[0] if args.output else None)
     except KeyboardInterrupt:
-        print("Inspection cancelled. No result.", file=sys.stderr)
+        print("Cancelled. Check the destination before retrying." if args.output else
+              "Inspection cancelled. No result.", file=sys.stderr)
         return 130
     print(json.dumps(report, sort_keys=True, allow_nan=False, indent=2))
     return code
