@@ -2,6 +2,8 @@
 import re
 import struct
 from uuid import UUID
+from zipfile import ZIP_DEFLATED, ZIP_STORED
+import zlib
 
 from session_quality import SECOND, number, read_csv, recording_plan, require, timeline
 
@@ -22,6 +24,16 @@ STREAMED = 1 << 3
 UTF8 = 1 << 11
 
 
+def checked_sizes(info):
+    sizes = info.CRC, info.compress_size, info.file_size
+    require(max(sizes) < 2**32)
+    if info.compress_type == ZIP_STORED:
+        require(info.compress_size == info.file_size)
+    else:
+        require(info.compress_type == ZIP_DEFLATED)
+    return sizes
+
+
 def check_member_headers(archive):
     """Match the two ZIP32 headers and, for a streaming writer, its signed data descriptor."""
     require(not archive.comment)
@@ -39,8 +51,7 @@ def check_member_headers(archive):
             require(info.extract_version in (10, 20) and info.flag_bits & ~(UTF8 | STREAMED) == 0)
             name = info.filename.encode("ascii")
             common = info.extract_version, info.flag_bits, info.compress_type, clock, date
-            sizes = info.CRC, info.compress_size, info.file_size
-            require(max(sizes) < 2**32)
+            sizes = checked_sizes(info)
             # Android ZipOutputStream defers these three values until the member is complete.
             streamed = info.flag_bits & STREAMED
             local = (0, 0, 0) if streamed else sizes
@@ -66,6 +77,32 @@ def check_member_headers(archive):
         source.seek(saved)
 
 
+def check_deflate(archive, info):
+    """Require one complete raw DEFLATE stream of exactly the stated lengths."""
+    if info.compress_type != ZIP_DEFLATED:
+        return
+    # The headers already guarantee ASCII names and no extra fields.
+    source = archive.fp
+    saved = source.tell()
+    try:
+        source.seek(info.header_offset + LOCAL_HEADER.size + len(info.filename))
+        decoder = zlib.decompressobj(-zlib.MAX_WBITS)
+        remaining = info.compress_size
+        expanded = 0
+        while remaining:
+            require(not decoder.eof)
+            block = source.read(min(remaining, 65536))
+            require(block)
+            remaining -= len(block)
+            while block:
+                expanded += len(decoder.decompress(block, 65536))
+                require(expanded <= info.file_size and not decoder.unused_data)
+                block = decoder.unconsumed_tail
+        require(decoder.eof and expanded == info.file_size)
+    finally:
+        source.seek(saved)
+
+
 def elapsed(text):
     n = number(text)
     require(n >= 0 and str(n) == text)
@@ -82,6 +119,8 @@ def validate(archive, meta, end, capabilities, active, duration):
     members = {"metadata.json", "sensor-capabilities.json", "end.json", "events.csv"}
     require(set(archive.namelist()) == members | {name + ".csv" for name in active})
     check_member_headers(archive)
+    for member in members:
+        check_deflate(archive, archive.getinfo(member))
 
     require(set(end) == {"reason", "elapsed_ns", "samples", "stream_counts", "pause_count",
                          "paused_ns", "rate_changes", "final_requested_hz"})

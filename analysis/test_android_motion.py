@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from android_motion import COLUMNS, FIXED_DATE
+from android_motion import COLUMNS, FIXED_DATE, check_deflate, check_member_headers, checked_sizes
 from compare_motion import compare
 from replay import ANDROID, replay
 from test_compare_motion import WINDOW, iphone
@@ -205,6 +205,31 @@ class AndroidProjection(unittest.TestCase):
                             list(replay(io.BytesIO(invalid)))
                         path.write_bytes(invalid)
                         self.assertEqual(verify(path)[1], 2)
+
+    def test_uncompressed_sizes_must_match_and_deflate_must_end_at_boundary(self):
+        for streamed in (False, True):
+            with self.subTest(streamed=streamed), ZipFile(motion_zip(streamed=streamed)) as archive:
+                info = archive.getinfo("gyroscope.csv")
+                check_member_headers(archive)
+                check_deflate(archive, info)
+                validate = (lambda: check_deflate(archive, info)) if streamed else (lambda: checked_sizes(info))
+                original = info.compress_size
+                for delta in (-1, 1):
+                    info.compress_size = original + delta
+                    with self.assertRaises(ValueError):
+                        validate()
+                info.compress_size = original
+                info.file_size += 1
+                with self.assertRaises(ValueError):
+                    validate()
+
+    def test_large_deflate_output_stays_streamable(self):
+        times = list(range(1, 700)) + list(range(900, 1001))
+        samples = {GYRO: [(i, i, "1.0 2.0 3.0") for i in times]}
+        with ZipFile(motion_zip(streamed=True, samples=samples)) as archive:
+            info = archive.getinfo("gyroscope.csv")
+            self.assertGreater(info.file_size, 65536)
+            check_deflate(archive, info)
 
     def test_reject_bad_rows_endpoints_and_pauses(self):
         def replace(old, new):

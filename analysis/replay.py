@@ -105,6 +105,7 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
     projected = metadata["schema"] == 4
     columns = RELATIVE_COLUMNS if relative else COLUMNS
     if projected:
+        android_motion.check_deflate(archive, archive.getinfo(name + ".csv"))
         columns = android_motion.COLUMNS
         frames = read_json(archive, "end.json")["stream_counts"][name]
         failed = {i for i, _, event in pauses.settings if event == "resume_failed_" + name}
