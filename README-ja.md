@@ -19,7 +19,7 @@ Android 8以降の端末で、安全な場所に停止してからSki Motionを�
 - 通知がオフでも、画面を表示している間は記録できます。画面を離れると記録は中断します。
 - どちらの方法でも2時間で自動終了します。早く終了するには「記録を終了」を押し、履歴から「ZIPを保存」を選んでください。書き出したファイルは非公開で保管してください。アンインストールすると端末内の履歴は消えます。
 
-[Androidの設計と保存形式](app/README.md) · [開発計画](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
+[Androidの設計と保存形式](app/README.md) · [iOSの保存処理](ios/README.md) · [開発計画](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
 
 今後は画面消灯中の実機検証、iOSでの収集とターン検出を進めます。滑走中の使用と採点は未対応です。
 

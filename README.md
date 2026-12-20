@@ -19,7 +19,7 @@ On Android 8 or later, open Ski Motion while stationary. Choose a recording mode
 - With notifications off, start in screen-only mode. Leaving the screen interrupts the session.
 - Both modes end automatically after two hours. Choose 記録を終了 to stop earlier, then ZIPを保存 in history. Keep exported files private. Uninstalling removes internal history.
 
-[Android implementation and format](app/README.md) · [Project](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
+[Android implementation and format](app/README.md) · [Swift recording core](ios/README.md) · [Project](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
 
 Next steps include screen-off field validation, iOS collection and turn detection. The prototype does not score runs or support on-slope use.
 
