@@ -215,3 +215,26 @@ python3 -B analysis/evaluate_turns.py windows.csv reference.csv /path/to/new-and
 - Normalize gravity only within 0.8–1.2 standard gravities. An invalid vector, missing sequence, pause, more than 250 ms between consecutive samples of a stream or a rate with no usable gravity breaks integration. Angular speeds above 8 rad/s and intervals whose mean endpoint speed implies more than 1.2 rad of rotation also break it.
 - Average the two projected rates and multiply by the measured interval. Feed the signed displacement to the same detector as `vertical-v1`. Timing stays at the start of sustained above-threshold motion, which can lag the physical sign change. A delayed gravity estimate during tilt can also create apparent vertical rotation. All limits and the sign convention need device testing.
 - `samples` counts rate readings. Both streams count toward the row limit and timing diagnostics. The report includes gravity readings, invalid vectors, rates without a valid pair, and the age in ns of the oldest matched gravity. A rejected interval goes into `unavailable.csv`. Review warnings include invalid or stale gravity and unmatched rates, even at startup.
+
+### Estimate the reversal time separately
+
+The default `--timing threshold` keeps the start of sustained motion. To estimate when the measured rotation changed sign, repeat the same command with `--timing zero-crossing`. Use the algorithm name from the new summary for evaluation. Compare against the same independent windows, reference marks and tolerance.
+
+```sh
+python3 -B analysis/turn_candidates.py /path/to/android.zip --stream gyroscope --timing zero-crossing --output /path/to/crossing
+python3 -B analysis/evaluate_turns.py windows.csv reference.csv /path/to/crossing/predictions.csv \
+  --abstentions /path/to/crossing/unavailable.csv --algorithm gravity-rate-crossing-v1 --tolerance-ms 150
+```
+
+Both `vertical-crossing-v1` and `gravity-rate-crossing-v1` keep the detector, direction and confirmation time unchanged. The estimator assigns each unfiltered signed rate to the middle of its measurement interval. At the start of the sustained motion it looks for one recent crossing in the new direction. It interpolates linearly between the two nonzero rates, treating magnitudes up to 1e-9 rad/s as zero. Confirmation still requires the original motion thresholds. The projected displacement still describes motion accumulated from the threshold, even when the estimate is earlier.
+
+The extra columns in `details.csv` retain the original `threshold_ns` and a `timing_method`. Only `interpolated` uses the new estimate. The other values keep the threshold time.
+
+- `no_bracket` means there was no sign change in the right direction since the last reset or confirmation.
+- `wide_bracket` means the supporting points were more than 120 ms apart, including a possible flat stretch.
+- `expired` means the crossing was more than 500 ms old at the threshold check.
+- `multiple_crossings` means more than one sign change occurred in the last 500 ms.
+
+The summary counts methods under `timing_counts`. Fallbacks retain their original events. Gaps, pauses and other rejected intervals still clear detection state. An estimated earlier time gives no earlier live notification.
+
+Run `python3 -B analysis/check_turn_timing.py` for a synthetic comparison. The script generates twelve independent 120-second trials with three sample rates, four combinations of amplitude and period, timing jitter, drift and noise. It uses the programmed sign changes of the ideal waveform as references. It checks event counts, directions, original timestamps and confirmation times, then reports the matches within 150 ms and the mean absolute error over **all** 900 events for each method. The generated archives and outputs live in temporary directories. These results describe a synthetic signal, with no evidence of field accuracy.

@@ -12,6 +12,7 @@ from zipfile import BadZipFile
 import zlib
 
 from replay import ANDROID, ATTITUDES, G, IOS, TimelineError, attitude_samples, inverse, multiply, replay
+from reversal_time import CrossingClock
 from session_quality import GAP, SECOND, require
 from waveform import (MAX_ROWS, MAX_RUNTIME, MAX_SPAN, LimitError, check_directory,
                       limit, save_report, select)
@@ -107,10 +108,13 @@ class Transition:
     direction: str
     confirmed_ns: int
     rotation_rad: float
+    threshold_ns: int = None
+    method: str = "threshold"
 
 
 class Detector:
-    def __init__(self):
+    def __init__(self, crossing=False):
+        self.clock = CrossingClock() if crossing else None
         self.rate = 0.0
         self.direction = self.pending = 0
         self.started = self.last_motion = 0
@@ -118,11 +122,15 @@ class Detector:
 
     def add(self, before, now, step):
         seconds = (now - before) / SECOND
+        if self.clock is not None:
+            self.clock.observe(before, now, step / seconds)
         self.rate += -math.expm1(-seconds / FILTER_SECONDS) * (step / seconds - self.rate)
         if abs(self.rate) < MIN_RATE:
             self.pending = 0
-            if now - self.last_motion >= RESET_AFTER:
+            if self.direction and now - self.last_motion >= RESET_AFTER:
                 self.direction = 0
+                if self.clock is not None:
+                    self.clock = CrossingClock()
             return None
 
         sign = 1 if self.rate > 0 else -1
@@ -131,14 +139,25 @@ class Detector:
             self.pending = sign
             self.started = before
             self.rotation = 0.0
+            if self.clock is not None:
+                self.estimate = self.clock.estimate(sign, before, now)
         self.rotation += self.rate * seconds
         if now - self.started < MIN_HOLD or abs(self.rotation) < MIN_ROTATION:
             return None
         previous = self.direction
         self.direction = sign
-        if previous == 0 or previous == sign:
+        if previous == sign:
             return None
-        return Transition(self.started, "left" if sign > 0 else "right", now, self.rotation)
+        if self.clock is not None:
+            # A later estimate cannot precede this confirmed direction.
+            self.clock = CrossingClock()
+        if previous == 0:
+            return None
+        direction = "left" if sign > 0 else "right"
+        if self.clock is None:
+            return Transition(self.started, direction, now, self.rotation)
+        estimate, method = self.estimate
+        return Transition(estimate, direction, now, self.rotation, self.started, method)
 
 
 def edge_gap(start, end, pauses):
@@ -154,7 +173,9 @@ def edge_gap(start, end, pauses):
     return end - start > GAP
 
 
-def detect(source, stream):
+def detect(source, stream, timing="threshold"):
+    require(timing in ("threshold", "zero-crossing"))
+    crossing = timing == "zero-crossing"
     use_rate = stream in GYRO_STREAMS.values()
     require(use_rate or stream in ATTITUDES)
     deadline = time.monotonic() + MAX_RUNTIME
@@ -163,7 +184,7 @@ def detect(source, stream):
     require(not use_rate or stream == GYRO_STREAMS[platform])
     require(duration is not None and 0 < duration <= MAX_SPAN)
     check_directory(source, deadline)
-    detector = Detector()
+    detector = Detector(crossing)
     transitions, unavailable = [], []
     early = missing = gaps = jumps = count = 0
     previous = None
@@ -209,7 +230,7 @@ def detect(source, stream):
             jumps += int(step is None)
         if previous is not None:
             if step is None:
-                detector = Detector()
+                detector = Detector(crossing)
                 skip(before, now)
             else:
                 event = detector.add(before, now, step)
@@ -237,6 +258,16 @@ def detect(source, stream):
     }
     if projection is not None:
         projection.describe(report)
+    if crossing:
+        report["algorithm"] = "gravity-rate-crossing-v1" if use_rate else "vertical-crossing-v1"
+        report["timing"] = timing
+        report["parameters"].update(max_bracket_ns=CrossingClock.MAX_BRACKET,
+                                    max_crossing_age_ns=CrossingClock.MAX_AGE,
+                                    zero_rate_rad_s=CrossingClock.ZERO_RATE)
+        counts = {}
+        for event in transitions:
+            counts[event.method] = counts.get(event.method, 0) + 1
+        report["timing_counts"] = counts
     return report, transitions, unavailable
 
 
@@ -250,8 +281,12 @@ def table(header, rows):
 
 def save(directory, report, transitions, unavailable):
     predictions = table(("time_ns", "direction"), ((e.time_ns, e.direction) for e in transitions))
-    details = table(("time_ns", "direction", "confirmed_ns", "rotation_rad"),
-                    ((e.time_ns, e.direction, e.confirmed_ns, e.rotation_rad) for e in transitions))
+    header = ("time_ns", "direction", "confirmed_ns", "rotation_rad")
+    extended = report.get("timing") == "zero-crossing"
+    if extended:
+        header += ("threshold_ns", "timing_method")
+    details = table(header, ((e.time_ns, e.direction, e.confirmed_ns, e.rotation_rad)
+                             + ((e.threshold_ns, e.method) if extended else ()) for e in transitions))
     abstentions = table(("start_ns", "end_ns"), unavailable)
     payload = json.dumps(report, sort_keys=True, allow_nan=False)
     save_report(directory, payload, (("predictions.csv", predictions), ("details.csv", details),
@@ -264,11 +299,13 @@ def main(argv=None):
     parser.add_argument("archive", type=Path)
     parser.add_argument("--stream", required=True, choices=sorted(ATTITUDES | set(GYRO_STREAMS.values())),
                         help="An attitude stream, or gyroscope / rotation-rate paired with gravity")
+    parser.add_argument("--timing", choices=("threshold", "zero-crossing"), default="threshold",
+                        help="Estimate a sign change or keep the start of sustained rotation (default)")
     parser.add_argument("--output", type=Path, required=True, help="New private directory")
     args = parser.parse_args(argv)
     try:
         with args.archive.open("rb") as source:
-            report, transitions, unavailable = detect(source, args.stream)
+            report, transitions, unavailable = detect(source, args.stream, args.timing)
         print(save(args.output, report, transitions, unavailable))
         return int(report["review"])
     except TimelineError as error:
