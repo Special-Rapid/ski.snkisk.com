@@ -386,7 +386,7 @@ public final class MainActivity extends Activity {
     private void refresh() {
         int epoch = ++historyEpoch;
         IO.execute(() -> {
-            java.util.List<SavedSession> entries = SessionHistory.list(getFilesDir());
+            java.util.List<SessionHistory.Entry> entries = SessionHistory.entries(getFilesDir(), getNoBackupFilesDir());
             ui.post(() -> {
                 if (isDestroyed() || epoch != historyEpoch || control.getState().getActive()) return;
                 history.removeAllViews();
@@ -401,20 +401,45 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void historyRow(SavedSession session) {
+    private void pair(Button first, Button second) {
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -2, 1);
+        left.topMargin = dp(10);
+        left.setMarginEnd(dp(10));
+        first.setLayoutParams(left);
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1);
+        right.topMargin = dp(10);
+        second.setLayoutParams(right);
+    }
+
+    private void historyRow(SessionHistory.Entry entry) {
+        SavedSession session = entry.getSession();
         String name = session.getDir().getName();
         String reason = session.getReason();
         String stamp = android.text.format.DateFormat.format("MM/dd HH:mm:ss", session.getStartMs()).toString();
         String state = reason.isEmpty() ? "未完了" : resultLabel(reason);
         String duration = session.getDurationNs() > 0
                 ? String.format(Locale.ROOT, "　%.1f 秒", session.getDurationNs() / 1e9) : "";
+        if (entry.getTitle() != null) {
+            TextView heading = new TextView(this);
+            heading.setText(entry.getTitle());
+            heading.setTextSize(17);
+            heading.setTextColor(INK);
+            heading.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            heading.setPadding(0, dp(18), 0, dp(2));
+            history.addView(heading);
+        }
         TextView summary = new TextView(this);
         summary.setText(getString(R.string.session_summary, stamp, state, duration));
         summary.setTextColor(INK);
         summary.setTextSize(16);
-        summary.setPadding(0, dp(18), 0, 0);
+        summary.setPadding(0, entry.getTitle() == null ? dp(18) : 0, 0, 0);
         history.addView(summary);
-        Button quality = button(history, "記録品質を見る", v -> {
+        boolean stack = getResources().getConfiguration().fontScale > 1.3f ||
+                getResources().getConfiguration().screenWidthDp < 360;
+        LinearLayout details = new LinearLayout(this);
+        details.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        history.addView(details);
+        Button quality = button(details, "記録品質を見る", v -> {
             if (!control.getState().getActive())
                 startActivity(new Intent(this, QualityActivity.class).putExtra("session", name));
         });
@@ -422,25 +447,31 @@ public final class MainActivity extends Activity {
         quality.setTextColor(TEAL);
         quality.setBackgroundColor(0xffd9eeec);
 
+        if (session.getEditable()) {
+            String label = entry.getUnreadable() ? "メモ読込不可" : entry.getHasNote() ? "メモを編集" : "メモを追加";
+            Button note = button(details, label, v -> {
+                if (!control.getState().getActive())
+                    startActivity(new Intent(this, NoteActivity.class).putExtra("session", name));
+            });
+            note.setContentDescription(stamp + "　" + label);
+            note.setTextColor(entry.getUnreadable() ? RED : TEAL);
+            note.setBackgroundColor(0xffd9eeec);
+            note.setEnabled(!entry.getUnreadable());
+            if (!stack) pair(quality, note);
+        }
+
         LinearLayout actions = new LinearLayout(this);
-        boolean stack = getResources().getConfiguration().fontScale > 1.3f ||
-                getResources().getConfiguration().screenWidthDp < 360;
         actions.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         history.addView(actions);
+        Button edit = null;
         if (session.getEditable()) {
-            Button edit = button(actions, "区間を編集", v -> {
+            edit = button(actions, "区間を編集", v -> {
                 if (!control.getState().getActive())
                     startActivity(new Intent(this, IntervalActivity.class).putExtra("session", name));
             });
             edit.setContentDescription(stamp + "　区間を編集");
             edit.setBackgroundColor(0xffd9eeec);
             edit.setTextColor(TEAL);
-            if (!stack) {
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
-                p.topMargin = dp(10);
-                p.setMarginEnd(dp(10));
-                edit.setLayoutParams(p);
-            }
         }
         Button export = button(actions, getString(R.string.export_action), v -> {
             if (selected != null || control.getState().getActive()) return;
@@ -459,11 +490,7 @@ public final class MainActivity extends Activity {
                     .show();
         });
         export.setContentDescription(stamp + "　" + getString(R.string.export_action));
-        if (!stack && session.getEditable()) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
-            p.topMargin = dp(10);
-            export.setLayoutParams(p);
-        }
+        if (!stack && edit != null) pair(edit, export);
     }
 
     private void chooseDestination(String name, boolean withTravel) {

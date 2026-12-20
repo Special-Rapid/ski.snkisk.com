@@ -22,6 +22,8 @@ On Android 8 or later, open Ski Motion while stationary. Use 記録条件を変�
 
 To add speed and direction of travel to one recording, enable 速度と移動方向も記録, review the explanation and allow precise location. Motion recording works without it. GPS uses more battery and can continue while the screen is off. The app does not save latitude or longitude. For each export, choose 標準で保存 to omit the GPS files or GPSも追加 to include them. A saved copy may reveal movement patterns. Your document provider may sync it.
 
+In history, tap メモを追加 on a completed recording to add a title and notes. Only the title appears in the list. Neither field is included in a ZIP. Both are stored on this device and removed on uninstall.
+
 In history, tap 区間を編集 on a completed session to label spans such as walking or standing still. Enter seconds from the start, leaving the end empty to include the exact recording end. The ZIP includes the edit history, including deleted labels.
 
 ## iPhone
