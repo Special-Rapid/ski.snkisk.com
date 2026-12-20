@@ -26,6 +26,15 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
+    private func closeHistory(in app: XCUIApplication) {
+        let dismiss = app.buttons["closeHistory"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 6))
+        dismiss.tap()
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: dismiss)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed)
+    }
+
+    @MainActor
     func testNormalLaunchWithoutFixture() {
         let app = launch(synthetic: false)
         XCTAssertFalse(app.staticTexts["自動テスト用の合成データ"].exists)
@@ -33,8 +42,7 @@ final class SkiMotionUITests: XCTestCase {
             expectStatus("この端末では計測できません", in: app)
         }
         app.buttons["history"].tap()
-        XCTAssertTrue(app.buttons["closeHistory"].waitForExistence(timeout: 6))
-        app.buttons["closeHistory"].tap()
+        closeHistory(in: app)
     }
 
     @MainActor
@@ -43,13 +51,25 @@ final class SkiMotionUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["自動テスト用の合成データ"].exists)
         app.buttons["rate-100"].tap()
         XCTAssertTrue(app.buttons["rate-100"].isSelected)
+        let placement = app.buttons["placement"]
+        placement.tap()
+        app.buttons["position"].tap()
+        let chest = app.buttons["胸"]
+        XCTAssertTrue(chest.waitForExistence(timeout: 6))
+        chest.tap()
+        XCTAssertTrue((app.buttons["position"].value as? String)?.contains("胸") == true)
+        placement.tap()
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app)
+        XCTAssertFalse(placement.exists)
         XCTAssertFalse(app.buttons["history"].isEnabled)
         app.buttons["capture"].tap()
         expectStatus("記録を保存しました", in: app)
         app.buttons["history"].tap()
         XCTAssertTrue(app.staticTexts["measuredRate"].waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["savedPlacement"].label.contains("胸"))
+        let recorded = app.staticTexts["recordingApp"].label
+        XCTAssertTrue(recorded.contains("0.1.0") && recorded.contains("ビルド 1"))
         let timing = app.buttons["timing"]
         XCTAssertTrue(timing.isEnabled)
         timing.tap()
@@ -68,7 +88,7 @@ final class SkiMotionUITests: XCTestCase {
         XCTAssertTrue(app.alerts.buttons["ZIPを作成"].waitForExistence(timeout: 6))
         app.alerts.buttons["キャンセル"].tap()
         XCTAssertTrue(export.isEnabled)
-        app.buttons["closeHistory"].tap()
+        closeHistory(in: app)
     }
 
     @MainActor
@@ -93,6 +113,7 @@ final class SkiMotionUITests: XCTestCase {
         app.buttons["history"].tap()
         XCTAssertTrue(app.staticTexts[reason].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["export"].isEnabled)
+        closeHistory(in: app)
     }
 }
 #endif

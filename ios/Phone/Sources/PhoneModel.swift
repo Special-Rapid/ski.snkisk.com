@@ -11,6 +11,7 @@ final class PhoneModel: ObservableObject {
     let simulated: Bool
     private let makeSource: SourceBuilder
     private let storage: RecordingStorage
+    private let recordingApp: RecordingApp
     private var request: UUID?
     private var capture: MotionCapture?
     private var pendingEnd: SessionEnd?
@@ -21,9 +22,11 @@ final class PhoneModel: ObservableObject {
     @Published private(set) var result: CaptureResult?
     @Published private(set) var startFailure: CaptureError?
     @Published private(set) var rate = 50
+    @Published private(set) var placement = Placement()
 
     init(store: SessionStore, simulated: Bool = false, storage: RecordingStorage = .device,
-         makeSource: @escaping SourceBuilder) {
+         recordingApp: RecordingApp = .current, makeSource: @escaping SourceBuilder) {
+        self.recordingApp = recordingApp
         self.storage = storage
         self.store = store
         self.makeSource = makeSource
@@ -34,6 +37,11 @@ final class PhoneModel: ObservableObject {
     func select(_ hz: Int) {
         guard phase == .idle, [25, 50, 100].contains(hz) else { return }
         rate = hz
+    }
+
+    func place(_ selection: Placement) {
+        guard phase == .idle else { return }
+        placement = selection
     }
 
     func setActive(_ active: Bool) {
@@ -51,12 +59,13 @@ final class PhoneModel: ObservableObject {
         startFailure = nil
         phase = .preparing
 
-        Task { [weak self, store, rate, makeSource, storage] in
+        Task { [weak self, store, rate, makeSource, storage, placement, recordingApp] in
             do {
                 let prepared = try await Task.detached(priority: .userInitiated) { [weak self] in
                     try store.prepare()
                     return try MotionCapture(parent: store.records, requestedHz: rate,
-                                             source: makeSource(), deferStart: true, storage: storage) { [weak self] result in
+                                             source: makeSource(), deferStart: true, storage: storage,
+                                             placement: placement, app: recordingApp) { [weak self] result in
                         Task { @MainActor in self?.complete(result, for: id) }
                     }
                 }.value

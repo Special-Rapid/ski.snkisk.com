@@ -5,6 +5,8 @@ struct SavedSession: Identifiable, Sendable {
     let id: URL
     let date: Date?
     let rate: Int?
+    let placement: Placement?
+    let recordingApp: RecordingApp
     let reason: SessionEnd?
     let seconds: Double
     let frames: Int
@@ -40,7 +42,11 @@ struct SavedSession: Identifiable, Sendable {
             }
             return bytes
         }
-        let header = try? JSONDecoder().decode(Header.self, from: read("metadata.json"))
+        let data = try? read("metadata.json")
+        let header = data.flatMap { try? JSONDecoder().decode(Header.self, from: $0) }
+        let fields = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        placement = Placement(fields: fields?["placement"] as? [String: String])
+        recordingApp = RecordingApp(version: fields?["app_version"] as? String, build: fields?["app_build"] as? String)
         let marker = try? read("end.json")
         let end = marker.flatMap { try? JSONDecoder().decode(End.self, from: $0) }
         let formatter = ISO8601DateFormatter()

@@ -100,6 +100,9 @@ def verify_exports(exporter, synthetic, captured):
         meta = json.loads((altered / "metadata.json").read_text())
         meta["start_ns"] = str(int(meta["start_ns"]) + 10_000_000_000)
         meta["start_utc"] = meta["extra"] = "PRIVATE_FIXTURE"
+        meta["placement"] = {"source": "self_reported", "position": "chest",
+                             "top_edge": "down", "attachment": "fixed"}
+        meta["app_version"], meta["app_build"] = "1.2.3", "27"
         (altered / "metadata.json").write_text(json.dumps(meta))
         (altered / "extra.json").write_text("PRIVATE_FIXTURE")
         for channel in CHANNELS:
