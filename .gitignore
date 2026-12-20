@@ -12,3 +12,6 @@ local.properties
 ski-session-*/
 .env*
 .DS_Store
+AGENTS.md
+node_modules/
+docs/
