@@ -30,8 +30,6 @@ def validate(archive, metadata, end, active):
     if metadata["schema"] == 5:
         require(0 < elapsed(end["elapsed_ns"]) <= 3 * 3600 * SECOND)
         check_member_headers(archive, swift=True)
-        for info in archive.infolist():
-            check_deflate(archive, info)
 
 
 def timing_status(measured, received, previous):
@@ -69,8 +67,13 @@ def check_excluded_predecessor(status, measured, received, duration):
     require(timing_status(measured, received, previous) == status)
 
 
-def independent_rows(archive, name):
+def independent_rows(archive, name, *, checkpoint=None):
     """Cross-check the schema 5 projection before treating it as a complete series."""
+    # Start this full pass only after the reader has applied its channel and size limits.
+    info = archive.getinfo(name + ".csv")
+    require(info.file_size <= 512 * 1024**2)
+    for member in archive.infolist():
+        check_deflate(archive, member, checkpoint=checkpoint)
     end = read_json(archive, "end.json")
     excluded = end["excluded_before_start"]
     warnings = excluded

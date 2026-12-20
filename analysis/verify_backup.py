@@ -118,9 +118,9 @@ class SharedRow(NamedTuple):
     status: str
 
 
-def shared_rows(archive, metadata, name, duration):
+def shared_rows(archive, metadata, name, duration, checkpoint):
     """Check the projected row format even when timestamps prevent replay."""
-    rows = (independent_rows(archive, name) if metadata["schema"] == 5 else
+    rows = (independent_rows(archive, name, checkpoint=checkpoint) if metadata["schema"] == 5 else
             quality.read_csv(archive, name + ".csv", RELATIVE_COLUMNS))
     for row in rows:
         require(row.keys() == RELATIVE_COLUMNS and row["stream_id"] == name
@@ -139,7 +139,8 @@ def iphone(archive, progress):
     metadata, end, duration, active, frames = checked_session(archive, allow_interrupted_ios=True)
     require(metadata["schema"] in (2, 3, 5))
     limit(frames * len(active) <= MAX_ROWS)
-    sources = [shared_rows(archive, metadata, name, duration) for name in sorted(active)]
+    sources = [shared_rows(archive, metadata, name, duration, lambda: progress.motion(0))
+               for name in sorted(active)]
     excluded = end.get("excluded_before_start", 0)
     reported = end.get("timing_warnings", 0)
     require(type(excluded) is int and 0 <= excluded <= MAX_ROWS)

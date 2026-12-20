@@ -78,7 +78,7 @@ class Trace:
         self.pending_break = False
         self.columns = []
         self.unit = None
-        self.samples = self.in_view = self.gaps = self.missing = self.early = self.cuts = 0
+        self.samples = self.in_view = self.gaps = self.missing = self.early = self.cuts = self.flagged = 0
         self.first = self.last = None
         self.segment = 0
         self.max_interval = self.min_delay = self.max_delay = None
@@ -92,6 +92,7 @@ class Trace:
             return
         self.samples += 1
         self.gaps += int(sample.gap)
+        self.flagged += int(sample.native_warning)
         self.missing += sample.missing
         self.early += int(sample.received_ns < sample.measured_ns)
         t = sample.measured_ns
@@ -103,7 +104,7 @@ class Trace:
         self.min_delay = delay if self.min_delay is None else min(self.min_delay, delay)
         self.max_delay = delay if self.max_delay is None else max(self.max_delay, delay)
         # Consume the first available estimate even when recovery precedes the display.
-        warning = sample.gap or sample.missing > 0 or self.pending_break
+        warning = sample.native_warning or sample.gap or sample.missing > 0 or self.pending_break
         self.pending_break = False
         if not start <= t <= end:
             return
@@ -133,6 +134,7 @@ class Trace:
         return {"unit": self.unit, "samples": self.samples, "gaps": self.gaps,
                 "missing_sequences": self.missing, "early_receipts": self.early,
                 "segment": self.segment,
+                **({"native_warning_rows": self.flagged} if self.flagged else {}),
                 "min_delay_ns": self.min_delay, "max_delay_ns": self.max_delay,
                 "max_interval_ns": self.max_interval,
                 "window": {"samples": self.in_view, "first_ns": self.first,
@@ -201,7 +203,8 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
         if name in UNCALIBRATED:
             traces[name + "-bias"] = Trace(bias=True)
     check_directory(source, deadline)
-    for row_number, sample in enumerate(replay(source, names), 1):
+    samples = replay(source, names, checkpoint=lambda: limit(time.monotonic() <= deadline))
+    for row_number, sample in enumerate(samples, 1):
         limit(row_number <= MAX_ROWS)
         if row_number % 1024 == 0:
             limit(time.monotonic() <= deadline)
@@ -215,7 +218,7 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
               "visible_pauses_ns": [[max(a, start), min(b, end)] for a, b in windows
                                     if max(a, start) < min(b, end)],
               "streams": {name: traces[name].summary() for name in names},
-              "review": any(t.gaps or t.early or t.missing or t.unavailable or not t.in_view
+              "review": any(t.flagged or t.gaps or t.early or t.missing or t.unavailable or not t.in_view
                             for t in traces.values())}
     for name in names:
         if name in UNCALIBRATED:

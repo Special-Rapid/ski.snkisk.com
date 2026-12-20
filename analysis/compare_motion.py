@@ -23,6 +23,7 @@ CHANNELS = {"gyroscope": "rotation-rate", "gravity": "gravity",
             "magnetometer": "magnetometer"}
 MAX_SAMPLES = 20_000
 MAX_ROWS = 2_000_000
+MAX_CHANNEL_BYTES = 512 * 1024**2
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,9 @@ def collect(source, platform, name, window, deadline):
         iphone_schema = 5 if name in UNITS else (3 if name == "accelerometer" else 2)
         require(meta["schema"] in ((1, 4) if platform == ANDROID else (iphone_schema,)))
         require(duration is not None and stop <= duration <= MAX_SPAN)
-        limit(archive.getinfo(name + ".csv").file_size <= 512 * 1024**2)
+        limit(archive.getinfo(name + ".csv").file_size <= MAX_CHANNEL_BYTES)
+        if frames is not None:
+            limit(frames <= MAX_ROWS)
         pauses = Pauses()
         if platform == ANDROID:
             issues = set()
@@ -61,9 +64,10 @@ def collect(source, platform, name, window, deadline):
             require(pauses.segment(start, start) is not None and
                     pauses.segment(start, start) == pauses.segment(stop, stop))
         stamps, vectors = [], []
-        missing = early = 0
+        missing = early = flagged = 0
         previous, longest = start, 0
-        samples = decode_stream(archive, meta, name, duration, frames, pauses)
+        samples = decode_stream(archive, meta, name, duration, frames, pauses,
+                                checkpoint=lambda: limit(time.monotonic() <= deadline))
         for row, sample in enumerate(samples, 1):
             limit(row <= MAX_ROWS and time.monotonic() <= deadline)
             stamp = sample.measured_ns
@@ -71,6 +75,7 @@ def collect(source, platform, name, window, deadline):
                 limit(len(stamps) < MAX_SAMPLES)
                 early += int(sample.received_ns < stamp)
                 missing += sample.missing
+                flagged += int(sample.native_warning)
                 longest = max(longest, stamp - previous)
                 previous = stamp
                 stamps.append(stamp - at)
@@ -78,6 +83,7 @@ def collect(source, platform, name, window, deadline):
         longest = max(longest, stop - previous)
         return stamps, vectors, {
             "stream": name, "measurements": len(stamps), "longest_interval_ns": longest,
+            **({"native_warning_rows": flagged} if flagged else {}),
             "early_receipts": early, "missing_sequences_before_samples": missing,
         }
 
@@ -116,7 +122,8 @@ def compare(android, iphone, name, window, *, iphone_stream=None):
         side["unmatched_fraction"] = fraction(side["unmatched"], count)
         if side["unmatched"]:
             issues.append(key + "_unmatched")
-        if side["longest_interval_ns"] > GAP or side["missing_sequences_before_samples"] or side["early_receipts"]:
+        if (side["longest_interval_ns"] > GAP or side["missing_sequences_before_samples"]
+                or side["early_receipts"] or side.get("native_warning_rows")):
             issues.append(key + "_timing")
     report = {
         "format": 1, "android": a, "iphone": b, "matched": len(pairs), "issues": issues,

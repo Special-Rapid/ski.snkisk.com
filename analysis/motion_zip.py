@@ -73,7 +73,7 @@ def check_member_headers(archive, *, swift=False):
         source.seek(saved)
 
 
-def check_deflate(archive, info):
+def check_deflate(archive, info, *, checkpoint=None):
     """Require one complete raw DEFLATE stream of exactly the stated lengths."""
     if info.compress_type != ZIP_DEFLATED:
         return
@@ -91,9 +91,13 @@ def check_deflate(archive, info):
             require(block)
             remaining -= len(block)
             while block:
+                if checkpoint is not None:
+                    checkpoint()
                 expanded += len(decoder.decompress(block, 65536))
                 require(expanded <= info.file_size and not decoder.unused_data)
                 block = decoder.unconsumed_tail
+        if checkpoint is not None:
+            checkpoint()
         require(decoder.eof and expanded == info.file_size)
     finally:
         source.seek(saved)

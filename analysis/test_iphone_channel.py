@@ -5,16 +5,17 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from compare_motion import compare, main
+from compare_motion import collect, compare, main
 from iphone_channel import COLUMNS
-from motion_zip import FIXED_DATE
-from replay import ANDROID, IOS, replay
+from motion_zip import FIXED_DATE, check_deflate
+from replay import ANDROID, IOS, compare as exact_compare, replay, summarize
 from test_acceleration_export import IDENTIFIER, capture
 from test_compare_motion import AXIS, WINDOW, android, iphone
 from verify_backup import verify
-from waveform import analyze
+from waveform import LimitError, analyze
 
 
 GYRO, FIELD = "gyroscope", "magnetometer"
@@ -177,6 +178,54 @@ class IndependentChannel(unittest.TestCase):
                     (1, 2, "reversed"), (1, 2, "duplicate"), (249999999, 250000000, "receipt_reversed"),
                     (250000000, 250000001, "receipt_reversed|gap"), (1, 0, "early_receipt|gap")]:
                 self.assertEqual(len(list(replay(example(measured, received, flags)))), 1)
+
+    def test_omitted_predecessor_flags_remain_visible_even_when_exported_times_are_regular(self):
+        for flag in ("gap", "receipt_reversed|gap", "duplicate", "reversed"):
+            source = single(end={"excluded_before_start": 1, "timing_warnings": 2},
+                            rows=[TIMES[0].replace("ok", flag), TIMES[1]])
+            samples = list(replay(source))
+            self.assertEqual(samples[0].status, flag)
+            self.assertFalse(samples[1].native_warning)
+            report = summarize(samples)[GYRO]
+            self.assertEqual(report["native_warning_rows"], 1)
+            self.assertEqual(report["gaps"], int("gap" in flag))
+            wave, svg = analyze(source)
+            self.assertTrue(wave["review"])
+            self.assertEqual(wave["streams"][GYRO]["native_warning_rows"], 1)
+            self.assertIn("元の時刻警告 1 件", svg)
+            result = compare(android([500, 550]), source, GYRO, WINDOW, iphone_stream=GYRO)
+            self.assertEqual(result["matched"], 2)
+            self.assertEqual(result["iphone"]["native_warning_rows"], 1)
+            self.assertEqual(result["issues"], ["iphone_timing"])
+            self.assertTrue(exact_compare(single(), source, GYRO, GYRO)["timing_warning"])
+
+    def test_comparison_applies_size_and_row_limits_before_csv_inflation(self):
+        for bound in ("MAX_CHANNEL_BYTES", "MAX_ROWS"):
+            with patch("compare_motion." + bound, 1), patch("iphone_channel.check_deflate",
+                                                           wraps=check_deflate) as checked:
+                with self.assertRaises(LimitError):
+                    collect(single(), IOS, GYRO, WINDOW, float("inf"))
+                checked.assert_not_called()
+
+    def test_deadline_is_checked_between_inflated_chunks_before_rows_are_read(self):
+        # A small compressed block can require many rounds of output.
+        source = single(rows=TIMES * 2000)
+        calls = []
+
+        def observe(archive, info, *, checkpoint=None):
+            if info.filename.endswith(".csv"):
+                def check():
+                    calls.append(info.filename)
+                    checkpoint()
+                return check_deflate(archive, info, checkpoint=check)
+            return check_deflate(archive, info, checkpoint=checkpoint)
+
+        with patch("iphone_channel.check_deflate", side_effect=observe), \
+                patch("time.monotonic", side_effect=lambda: 1 if len(calls) < 2 else 3), \
+                patch("iphone_channel.read_csv", side_effect=AssertionError("read rows past deadline")):
+            with self.assertRaises(LimitError):
+                collect(source, IOS, GYRO, WINDOW, 2)
+        self.assertEqual(calls, ["gyroscope.csv"] * 2)
 
     def test_preserve_warnings_and_keep_replay_stricter_than_transfer(self):
         with TemporaryDirectory() as tmp:

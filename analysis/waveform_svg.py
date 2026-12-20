@@ -114,7 +114,9 @@ def render(report, traces):
         if trace.bias:
             stats = (f"表示 {trace.in_view:,} 件　　推定値あり {trace.samples:,} 件"
                      f"　　推定値なし {trace.unavailable:,} 件")
-        warning = trace.gaps or trace.missing or trace.early or trace.unavailable or not trace.in_view
+        if trace.flagged:
+            stats += f"　　元の時刻警告 {trace.flagged:,} 件"
+        warning = trace.flagged or trace.gaps or trace.missing or trace.early or trace.unavailable or not trace.in_view
         out.extend([
             f'<rect x="24" y="{top}" width="1232" height="{bottom - top + 44}" fill="#fff"/>',
             label(44, top + 40, NAMES[name] + "   " + UNITS[trace.unit], 22, INK, 600),
@@ -133,7 +135,7 @@ def render(report, traces):
         for x, text in ticks:
             out.append(f'<path d="M{x} {chart}V{bottom}" stroke="{RULE}"/>')
             out.append(label(x, bottom + 25, text, 14, MUTE, 400, "end" if x == LEFT + SPAN else "middle"))
-        if trace.columns and (trace.gaps or trace.missing or trace.unavailable):
+        if trace.columns and (trace.flagged or trace.gaps or trace.missing or trace.unavailable):
             markers = []
             for column in trace.columns[0]:
                 if column.warning:
