@@ -1,0 +1,32 @@
+<resources>
+    <string name="profile_edit">記録条件を変更</string>
+    <string name="profile_active">記録条件</string>
+    <string name="profile_title">記録条件</string>
+    <string name="profile_frequency">センサーの要求頻度</string>
+    <string name="profile_hz">%1$d Hz</string>
+    <string name="frequency_hint">実際の頻度は端末によって変わります。高いほど電池と容量を使います。</string>
+    <string name="profile_position">収納位置</string>
+    <string name="profile_top_edge">端末の上端が向く方向</string>
+    <string name="profile_attachment">固定状態</string>
+    <string name="profile_confirm">決定</string>
+    <string name="profile_cancel">キャンセル</string>
+    <string-array name="positions">
+        <item>未設定</item>
+        <item>胸</item>
+        <item>腰</item>
+        <item>太もも</item>
+        <item>バックパック</item>
+    </string-array>
+    <string-array name="top_edges">
+        <item>未設定</item>
+        <item>上向き</item>
+        <item>下向き</item>
+        <item>左向き</item>
+        <item>右向き</item>
+    </string-array>
+    <string-array name="attachments">
+        <item>未設定</item>
+        <item>固定</item>
+        <item>固定なし</item>
+    </string-array>
+</resources>

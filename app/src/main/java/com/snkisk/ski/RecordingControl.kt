@@ -24,7 +24,8 @@ data class RecordingState(
     val screenOff: Boolean = false,
     val phase: Phase = Phase.IDLE,
     val progress: Progress = Progress(),
-    val reason: String = ""
+    val reason: String = "",
+    val profile: CaptureProfile = CaptureProfile()
 ) {
     val active get() = phase == Phase.STARTING || phase == Phase.RECORDING || phase == Phase.STOPPING
 }
@@ -45,10 +46,10 @@ class RecordingControl {
 
     fun remove(callback: Consumer<RecordingState>) { observers.remove(callback) }
 
-    fun begin(screenOff: Boolean): String? {
+    fun begin(screenOff: Boolean, profile: CaptureProfile = CaptureProfile()): String? {
         if (state.active) return null
         val id = UUID.randomUUID().toString()
-        state = RecordingState(id, screenOff, Phase.STARTING)
+        state = RecordingState(id, screenOff, Phase.STARTING, profile = profile)
         return id
     }
 

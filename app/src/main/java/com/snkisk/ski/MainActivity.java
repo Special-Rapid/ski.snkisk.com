@@ -28,8 +28,11 @@ public final class MainActivity extends Activity {
     private LinearLayout page, history;
     private Button action, settings;
     private Switch screenOff;
-    private TextView title, message, hint, historyTitle;
-    private boolean startAfterGrant;
+    private TextView title, message, hint, historyTitle, sensorTitle;
+    private Button profileButton;
+    private ProfileEditor editor;
+    private CaptureProfile profile = new CaptureProfile();
+    private CaptureProfile waitingForGrant, startAfterGrant, restoredDraft;
     private boolean notificationDenied;
     private int historyEpoch;
     private String selected;
@@ -63,7 +66,14 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        if (saved != null) selected = saved.getString("selected");
+        if (saved != null) {
+            selected = saved.getString("selected");
+            CaptureProfile restored = CaptureProfile.decode(saved.getString("profile"));
+            if (restored != null) profile = restored;
+            waitingForGrant = CaptureProfile.decode(saved.getString("pendingProfile"));
+            restoredDraft = CaptureProfile.decode(saved.getString("draftProfile"));
+        }
+        editor = new ProfileEditor(this);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xfff1f7fa);
@@ -81,6 +91,11 @@ public final class MainActivity extends Activity {
         title = label("計測の準備", 32, INK);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         label("安全な場所で停止してから操作してください。", 15, INK);
+        profileButton = button(page, editor.summary(profile, false), v -> editProfile(profile));
+        profileButton.setBackgroundColor(0xffd9eeec);
+        profileButton.setTextColor(TEAL);
+        profileButton.setSingleLine(false);
+        profileButton.setMinHeight(dp(52));
         screenOff = new Switch(this);
         screenOff.setText("画面を消しても記録");
         screenOff.setTextSize(17);
@@ -102,7 +117,7 @@ public final class MainActivity extends Activity {
         settings = button(page, "通知設定を開く", v -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
-        label("モーションセンサー", 20, INK);
+        sensorTitle = label("モーションセンサー", 20, INK);
         SensorManager sensors = getSystemService(SensorManager.class);
         for (MotionSensors motion : MotionSensors.values()) {
             LinearLayout row = new LinearLayout(this);
@@ -116,6 +131,8 @@ public final class MainActivity extends Activity {
             TextView value = new TextView(this);
             value.setTextColor(INK);
             value.setTextSize(16);
+            value.setGravity(Gravity.END);
+            value.setMaxWidth(dp(Math.max(120, (getResources().getConfiguration().screenWidthDp - 48) * 3 / 5)));
             value.setTag(sensors.getDefaultSensor(motion.getType()) == null ? "非搭載" : "利用可");
             row.addView(value);
             rows.put(motion.getType(), value);
@@ -143,10 +160,30 @@ public final class MainActivity extends Activity {
         super.onPostResume();
         if (RecordingService.notificationsEnabled(this)) notificationDenied = false;
         showMode();
-        if (startAfterGrant) {
-            startAfterGrant = false;
-            requestStart();
+        if (startAfterGrant != null) {
+            CaptureProfile requested = startAfterGrant;
+            startAfterGrant = null;
+            if (screenOff.isChecked() && RecordingService.notificationsEnabled(this))
+                RecordingService.start(this, true, requested);
+        } else if (restoredDraft != null) {
+            CaptureProfile draft = restoredDraft;
+            restoredDraft = null;
+            editProfile(draft);
         }
+    }
+
+    private void editProfile(CaptureProfile draft) {
+        if (control.getState().getActive() || waitingForGrant != null) return;
+        editor.show(draft, applied -> {
+            if (control.getState().getActive()) return;
+            profile = applied;
+            profileButton.setText(editor.summary(profile, false));
+        });
+    }
+
+    @Override protected void onDestroy() {
+        editor.dismiss();
+        super.onDestroy();
     }
 
     private void showMode() {
@@ -160,19 +197,23 @@ public final class MainActivity extends Activity {
         if (screenOff.isChecked() && !RecordingService.notificationsEnabled(this)) {
             if (Build.VERSION.SDK_INT >= 33 && !notificationDenied &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                waitingForGrant = profile;
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2);
             } else showDenied();
             return;
         }
-        RecordingService.start(this, screenOff.isChecked());
+        RecordingService.start(this, screenOff.isChecked(), profile);
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
         if (request != 2) return;
+        CaptureProfile pending = waitingForGrant;
+        waitingForGrant = null;
+        if (pending == null) return;
         if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED &&
                 RecordingService.notificationsEnabled(this)) {
-            startAfterGrant = true;
+            startAfterGrant = pending;
         } else showDenied();
     }
 
@@ -188,6 +229,13 @@ public final class MainActivity extends Activity {
         Progress progress = state.getProgress();
         boolean active = state.getActive();
         boolean recording = state.getPhase() == Phase.RECORDING;
+        if (active) {
+            profile = state.getProfile();
+            editor.dismiss();
+        }
+        profileButton.setEnabled(!active);
+        String summary = editor.summary(profile, active);
+        if (!summary.contentEquals(profileButton.getText())) profileButton.setText(summary);
         screenOff.setEnabled(!active);
         if (active) screenOff.setChecked(state.getScreenOff());
         showMode();
@@ -196,6 +244,9 @@ public final class MainActivity extends Activity {
         action.setEnabled(!active || recording);
         historyTitle.setVisibility(active ? View.GONE : View.VISIBLE);
         history.setVisibility(active ? View.GONE : View.VISIBLE);
+        String heading = progress.getTotalSamples() == 0 ? "モーションセンサー"
+                : active ? "受信件数と実測頻度" : "前回の受信件数と実測頻度";
+        if (!heading.contentEquals(sensorTitle.getText())) sensorTitle.setText(heading);
         rows.forEach((type, row) -> {
             String text = progress.getStreams().getOrDefault(type, (String) row.getTag());
             row.setText(text);
@@ -298,6 +349,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putString("selected", selected);
+        out.putString("profile", profile.encode());
+        if (waitingForGrant != null) out.putString("pendingProfile", waitingForGrant.encode());
+        CaptureProfile draft = editor.draft();
+        if (draft != null) out.putString("draftProfile", draft.encode());
         out.putBoolean("screenOff", screenOff.isChecked());
         out.putBoolean("denied", notificationDenied);
         super.onSaveInstanceState(out);

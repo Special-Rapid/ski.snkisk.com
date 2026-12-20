@@ -30,8 +30,8 @@ class RecordingService : Service() {
                 manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
         }
 
-        @JvmStatic fun start(context: Context, screenOff: Boolean) {
-            val id = control.begin(screenOff) ?: return
+        @JvmStatic fun start(context: Context, screenOff: Boolean, profile: CaptureProfile) {
+            val id = control.begin(screenOff, profile) ?: return
             val intent = Intent(context, RecordingService::class.java).putExtra(RUN, id)
             try {
                 if (screenOff) context.startForegroundService(intent)
@@ -66,7 +66,7 @@ class RecordingService : Service() {
             lastMessage = null
             try {
                 if (background) startVisibleRecording()
-                val engine = MotionCapture(this, background,
+                val engine = MotionCapture(this, background, state.profile,
                     { progress -> main.post { publish(id, progress) } },
                     { reason, progress -> main.post { complete(id, reason, progress) } })
                 capture = engine

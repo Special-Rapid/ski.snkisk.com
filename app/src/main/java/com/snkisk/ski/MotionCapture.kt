@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class MotionCapture(
     context: Context,
     private val screenOff: Boolean,
+    private val profile: CaptureProfile,
     private val onProgress: (Progress) -> Unit,
     private val onFinished: (String, Progress) -> Unit
 ) : SensorEventListener {
@@ -40,7 +41,7 @@ internal class MotionCapture(
     fun start() {
         writer.post {
             guard {
-                val log = Session(root, window.startNs, startedAt, screenOff)
+                val log = Session(root, window.startNs, startedAt, screenOff, profile)
                 session = log
                 for (motion in MotionSensors.entries) {
                     val sensor = sensors.getDefaultSensor(motion.type)
@@ -58,7 +59,7 @@ internal class MotionCapture(
     }
 
     private fun register(sensor: Sensor): Boolean = try {
-        sensors.registerListener(this, sensor, 20_000, input)
+        sensors.registerListener(this, sensor, profile.rate.periodUs, input)
     } catch (_: SecurityException) {
         false
     }

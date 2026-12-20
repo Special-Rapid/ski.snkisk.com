@@ -1,0 +1,118 @@
+package com.snkisk.ski
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import java.util.function.Consumer
+import kotlin.math.roundToInt
+
+/** Activity-owned dialog. A draft survives rotation without applying edits on cancel. */
+class ProfileEditor(private val owner: Activity) {
+    private val teal = 0xff00665f.toInt()
+    private val ink = 0xff102e43.toInt()
+    private val positions = owner.resources.getStringArray(R.array.positions)
+    private val edges = owner.resources.getStringArray(R.array.top_edges)
+    private val attachments = owner.resources.getStringArray(R.array.attachments)
+    private var dialog: AlertDialog? = null
+    private var selection: (() -> CaptureProfile)? = null
+
+    private fun dp(n: Int) = (n * owner.resources.displayMetrics.density).roundToInt()
+
+    fun summary(profile: CaptureProfile, active: Boolean): String {
+        val placement = listOfNotNull(
+            positions[profile.position.ordinal].takeIf { profile.position != Position.UNKNOWN },
+            edges[profile.topEdge.ordinal].takeIf { profile.topEdge != TopEdge.UNKNOWN },
+            attachments[profile.attachment.ordinal].takeIf { profile.attachment != Attachment.UNKNOWN }
+        ).joinToString("・")
+        val prefix = owner.getString(if (active) R.string.profile_active else R.string.profile_edit)
+        val request = "$prefix　${profile.rate.hz} Hz"
+        return if (placement.isEmpty()) request else "$request\n$placement"
+    }
+
+    fun draft(): CaptureProfile? = selection?.invoke()
+    fun dismiss() { dialog?.dismiss() }
+
+    fun show(initial: CaptureProfile, apply: Consumer<CaptureProfile>) {
+        if (dialog != null) return
+        val column = LinearLayout(owner).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        fun heading(title: Int): TextView = TextView(owner).also {
+            it.setText(title)
+            it.setTextColor(ink)
+            it.textSize = 15f
+            it.setTypeface(null, Typeface.BOLD)
+            it.setPadding(dp(4), dp(10), 0, 0)
+            column.addView(it)
+        }
+        fun picker(label: Int, entries: Array<String>, selected: Int): Spinner {
+            val title = heading(label)
+            return Spinner(owner).apply {
+                id = View.generateViewId()
+                title.labelFor = id
+                minimumHeight = dp(48)
+                adapter = ArrayAdapter(owner, android.R.layout.simple_spinner_item, entries).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                setSelection(selected)
+                column.addView(this, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+
+        heading(R.string.profile_frequency)
+        val frequencies = RadioGroup(owner).apply {
+            orientation = if (owner.resources.configuration.fontScale > 1.2f ||
+                owner.resources.configuration.screenWidthDp < 360) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            column.addView(this, LinearLayout.LayoutParams(-1, -2))
+        }
+        Rate.entries.forEach { rate ->
+            val item = RadioButton(owner).apply {
+                id = View.generateViewId()
+                text = owner.getString(R.string.profile_hz, rate.hz)
+                textSize = 14f
+                minHeight = dp(48)
+                buttonTintList = ColorStateList.valueOf(teal)
+                setTextColor(ink)
+            }
+            val params = if (frequencies.orientation == LinearLayout.HORIZONTAL)
+                RadioGroup.LayoutParams(0, -2, 1f) else RadioGroup.LayoutParams(-1, -2)
+            frequencies.addView(item, params)
+            if (initial.rate == rate) frequencies.check(item.id)
+        }
+        column.addView(TextView(owner).apply {
+            setText(R.string.frequency_hint)
+            textSize = 14f
+            setTextColor(ink)
+            setPadding(dp(4), 0, dp(4), dp(6))
+        })
+        val position = picker(R.string.profile_position, positions, initial.position.ordinal)
+        val top = picker(R.string.profile_top_edge, edges, initial.topEdge.ordinal)
+        val hold = picker(R.string.profile_attachment, attachments, initial.attachment.ordinal)
+        fun current(): CaptureProfile {
+            val selected = frequencies.findViewById<RadioButton>(frequencies.checkedRadioButtonId)
+            return CaptureProfile(Rate.entries[frequencies.indexOfChild(selected)],
+                Position.entries[position.selectedItemPosition], TopEdge.entries[top.selectedItemPosition],
+                Attachment.entries[hold.selectedItemPosition])
+        }
+        selection = ::current
+        dialog = AlertDialog.Builder(owner)
+            .setTitle(R.string.profile_title)
+            .setView(ScrollView(owner).apply { addView(column) })
+            .setPositiveButton(R.string.profile_confirm) { _, _ -> apply.accept(current()) }
+            .setNegativeButton(R.string.profile_cancel, null)
+            .setOnDismissListener {
+                selection = null
+                dialog = null
+            }.show()
+    }
+}
