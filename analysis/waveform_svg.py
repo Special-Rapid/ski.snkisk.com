@@ -6,7 +6,7 @@ from session_quality import SECOND
 
 
 NAMES = {
-    "gravity": "重力", "accelerometer": "加速度", "linear-acceleration": "線形加速度",
+    "pressure": "気圧", "gravity": "重力", "accelerometer": "加速度", "linear-acceleration": "線形加速度",
     "gyroscope": "角速度（生ジャイロ）", "rotation-rate": "角速度（処理済み）",
     "accelerometer-uncalibrated": "未校正の加速度", "gyroscope-uncalibrated": "未校正の角速度",
     "magnetometer": "磁場", "magnetometer-uncalibrated": "未校正の磁場",
@@ -17,7 +17,7 @@ NAMES = {
     "rotation-vector": "相対姿勢（回転ベクトル）",
     "game-rotation-vector": "相対姿勢（ゲーム回転ベクトル）", "attitude": "相対姿勢",
 }
-UNITS = {"uT": "µT", "m/s^2": "m/s²", "rad/s": "rad/s", "relative_xyzw": "xyzw"}
+UNITS = {"hPa": "hPa", "uT": "µT", "m/s^2": "m/s²", "rad/s": "rad/s", "relative_xyzw": "xyzw"}
 COLORS = ("#006b70", "#305cba", "#ac441f", "#713d99")
 INK, MUTE, RULE = "#132d43", "#415b70", "#d9e3eb"
 LEFT, SPAN, LANE = 130, 1092, 70
@@ -35,7 +35,20 @@ def scale(axis):
     return math.ceil(maximum / step) * step
 
 
-def signal(axis, mid, extent, start, span, color):
+def pressure_scale(axis):
+    """Fit the visible absolute pressure, with room for labels even on a flat trace."""
+    low = min(c.low[1] for c in axis)
+    high = max(c.high[1] for c in axis)
+    center = (low + high) / 2
+    extent = max((high - low) * 0.55, 0.005, center * 1e-6)
+    return center, extent
+
+
+def pressure_label(value):
+    return f"{value:.3f}" if abs(value) < 10000 else f"{value:.7g}"
+
+
+def signal(axis, mid, extent, start, span, color, center=0):
     """A new M command starts every continuous piece. Singletons need a visible dot."""
     commands = []
     points = 0
@@ -46,7 +59,7 @@ def signal(axis, mid, extent, start, span, color):
             points = 0
         for t, value in column.points():
             x = LEFT + SPAN * (t - start) / span
-            y = mid - (LANE / 2 - 9) * value / extent
+            y = mid - (LANE / 2 - 9) * (value - center) / extent
             commands.append(f'{"L" if points else "M"}{x:.3f} {y:.3f}')
             points += 1
     if points == 1:
@@ -81,12 +94,12 @@ def render(report, traces):
         f'<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="{height}" '
         f'viewBox="0 0 1280 {height}" role="img" aria-labelledby="title desc" xml:lang="ja">',
         '<title id="title">Ski Motion センサー波形</title>',
-        '<desc id="desc">端末の軸ごとの測定値です。横軸は記録開始からの経過時間です。</desc>',
+        '<desc id="desc">選択したセンサーの測定値です。横軸は記録開始からの経過時間です。</desc>',
         f'<rect width="1280" height="{height}" fill="#f4f8fa"/>',
         '<g font-family="Hiragino Sans, Noto Sans CJK JP, sans-serif">',
         label(44, 42, "SKI MOTION", 18, COLORS[0], 700),
         label(44, 92, "センサー波形", 34, INK, 700),
-        label(44, 124, "横軸は記録開始からの経過時間です。縦軸は端末の各軸で目盛りが異なります。", 16, MUTE),
+        label(44, 124, "横軸は記録開始からの経過時間です。縦軸の目盛りは各グラフで異なります。", 16, MUTE),
         label(1230, 44, report["platform"], 19, MUTE, 600, "end"),
         label(1230, 90, f"{ticks[0][1]}  –  {ticks[-1][1]}", 25, INK, 600, "end"),
         label(1230, 124, "時刻・欠測の確認が必要です" if report["review"] else "表示範囲内の測定値",
@@ -131,6 +144,15 @@ def render(report, traces):
         for i, axis in enumerate(trace.columns):
             mid = chart + LANE * i + LANE // 2
             color = COLORS[i]
+            if name == "pressure":
+                center, extent = pressure_scale(axis)
+                for index in (-1, 0, 1):
+                    y = mid - index * (LANE // 2 - 9)
+                    value = pressure_label(center + index * extent)
+                    out.append(label(LEFT - 10, y + 5, value, 13, color if index else MUTE, 500, "end"))
+                    out.append(f'<path d="M{LEFT} {y}h{SPAN}" stroke="{RULE}"/>')
+                out.append(signal(axis, mid, extent, start, end - start, color, center))
+                continue
             extent = scale(axis)
             out.extend([
                 label(48, mid - 1, "XYZW"[i], 18, color, 700),
