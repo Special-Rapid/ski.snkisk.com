@@ -18,3 +18,5 @@ On Android 8 or later, open Ski Motion while stationary. Tap 記録を開始, ch
 [Android implementation and format](app/README.md) · [Project](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
 
 Next steps include screen-off field validation, iOS collection, replay and turn detection. The prototype does not score runs or support on-slope use.
+
+Check a recorded ZIP locally with the [session quality CLI](analysis/README.md).
