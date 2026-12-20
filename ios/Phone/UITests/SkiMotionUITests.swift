@@ -1,3 +1,4 @@
+#if targetEnvironment(simulator)
 import XCTest
 
 final class SkiMotionUITests: XCTestCase {
@@ -63,10 +64,19 @@ final class SkiMotionUITests: XCTestCase {
         app.buttons["rate-25"].tap()
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app)
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 8) || app.state == .runningBackgroundSuspended)
+        // Switch to another foreground app without depending on a particular
+        // background/suspension state or changing any simulator settings.
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.activate()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 20))
+        XCTAssertNotEqual(app.state, .runningForeground)
         app.activate()
-        expectStatus("画面を離れたため中断しました", in: app)
+        let reason = "画面を離れたため中断しました"
+        expectStatus(reason, in: app)
         XCTAssertTrue(app.buttons["history"].isEnabled)
+        app.buttons["history"].tap()
+        XCTAssertTrue(app.staticTexts[reason].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["export"].isEnabled)
     }
 }
+#endif
