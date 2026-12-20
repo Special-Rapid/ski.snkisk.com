@@ -128,6 +128,8 @@ class QualityActivity : Activity() {
                 label("端末の時計に1秒を超えるずれが ${report.clockShifts} 回ありました。", color = red)
             }
         }
+        recordingDetails(report, separator)
+        label("センサー別の品質", 18f, title = true)
         label("測定間隔が250 msを超えた回数を表示します。実際に抜けた件数は分かりません。")
         for (row in report.streams) {
             page.addView(View(this).apply { setBackgroundColor(0xffc8dadd.toInt()) },
@@ -166,6 +168,47 @@ class QualityActivity : Activity() {
             if ((row.anomalies ?: 0) > 0) {
                 label("記録時に注意を付けたデータ ${row.anomalies} 件", color = red)
             }
+        }
+    }
+
+    private fun recordingDetails(report: SessionQuality, separator: String) {
+        val gps = report.travelSize
+        label("保存データ（圧縮前）", 18f, title = true)
+        val standard = report.standardSize?.takeIf { it.count > 0 }
+        label("標準 ${amount(standard)}${separator}GPS ${if (gps?.count == 0) "なし" else amount(gps)}")
+        if (gps != null && gps.count > 0) {
+            label("標準のZIPにGPSは含まれません。")
+        }
+        label("タイトルとメモは端末内にだけ残ります。")
+
+        val settings = report.settings
+        label("記録時の設定", 18f, title = true)
+        label("アプリ版 ${settings.version ?: "不明"}${separator}ビルド ${settings.build ?: "不明"}")
+        val display = when (settings.screenOff) {
+            true -> "オン"
+            false -> "オフ"
+            null -> "不明"
+        }
+        label("画面を消しても記録　$display")
+        val position = settings.position?.let { resources.getStringArray(R.array.positions)[it.ordinal] }
+        val edge = settings.topEdge?.let { resources.getStringArray(R.array.top_edges)[it.ordinal] }
+        val attachment = settings.attachment?.let { resources.getStringArray(R.array.attachments)[it.ordinal] }
+        if (position == null && edge == null && attachment == null) {
+            label("端末の収納　不明")
+        } else if (settings.position == Position.UNKNOWN && settings.topEdge == TopEdge.UNKNOWN &&
+            settings.attachment == Attachment.UNKNOWN) {
+            label("端末の収納　未設定")
+        } else {
+            label("収納位置 ${position ?: "不明"}${separator}上端 ${edge ?: "不明"}${separator}固定状態 ${attachment ?: "不明"}")
+        }
+    }
+
+    private fun amount(value: MotionArchive.StoredFiles?): String {
+        val bytes = value?.bytes ?: return "不明"
+        return when {
+            bytes < 1024 -> "$bytes B"
+            bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.1f KiB", bytes / 1024.0)
+            else -> String.format(Locale.ROOT, "%.1f MiB", bytes / (1024.0 * 1024))
         }
     }
 

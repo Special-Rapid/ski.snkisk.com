@@ -50,6 +50,32 @@ internal data class StreamQuality(
     }
 }
 
+/** Settings reported at capture time. Never substitute today's app or user preferences. */
+internal data class RecordedSettings(
+    val version: String?,
+    val build: Int?,
+    val screenOff: Boolean?,
+    val position: Position?,
+    val topEdge: TopEdge?,
+    val attachment: Attachment?
+) {
+    companion object {
+        private val versionPattern = Regex("""(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}""")
+
+        fun from(metadata: JSONObject?): RecordedSettings {
+            val placement = metadata?.optJSONObject("placement")?.takeIf { it.opt("source") == "self_reported" }
+            return RecordedSettings(
+                (metadata?.opt("app_version") as? String)?.takeIf { it.length <= 32 && versionPattern.matches(it) },
+                (metadata?.opt("app_build") as? Int)?.takeIf { it in 1..2_100_000_000 },
+                metadata?.opt("screen_off_enabled") as? Boolean,
+                Position.entries.find { it.name.lowercase() == placement?.opt("position") },
+                TopEdge.entries.find { it.name.lowercase() == placement?.opt("top_edge") },
+                Attachment.entries.find { it.name.lowercase() == placement?.opt("attachment") }
+            )
+        }
+    }
+}
+
 internal data class SessionQuality(
     val session: SavedSession,
     val requestedHz: Int?,
@@ -60,7 +86,10 @@ internal data class SessionQuality(
     val pauses: Long?,
     val pausedNs: Long?,
     val rateChanges: Int?,
-    val finalRequestedHz: Int?
+    val finalRequestedHz: Int?,
+    val settings: RecordedSettings,
+    val standardSize: MotionArchive.StoredFiles?,
+    val travelSize: MotionArchive.StoredFiles?
 ) {
     val hasEarlyReceipts get() = streams.any { (it.earlyReceipts ?: 0) > 0 }
     val hasOutsideTimes get() = streams.any { it.outsideSession == true }
@@ -117,7 +146,9 @@ internal data class SessionQuality(
             return SessionQuality(session, hz, streams, consistent,
                 end?.nonnegative("clock_shifts"), end?.opt("sensor_clock_mismatch") as? Boolean,
                 pauses.takeIf { pauseSummary }, pausedNs.takeIf { pauseSummary },
-                changes.takeIf { validRates }, finalHz.takeIf { validRates })
+                changes.takeIf { validRates }, finalHz.takeIf { validRates },
+                RecordedSettings.from(metadata.takeIf { session.sessionId != null }),
+                MotionArchive.standardSize(dir.toPath()), MotionArchive.travelSize(dir.toPath()))
         }
     }
 }
