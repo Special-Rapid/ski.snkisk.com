@@ -41,6 +41,12 @@ Choose 記録品質を見る in history. The details screen reads only the selec
 
 New summaries add `reversals` and `duplicates` for consecutive measurement timestamps and `max_early_ns` for the largest amount by which receipt preceded measurement. The original signed maximum delay stays in the file. When every receipt is early, the screen shows no applicable nonnegative delay. Any early receipt puts timing assessment on hold. The app never corrects the original clock values. Missing fields in older summaries stay unknown. Unsupported sensors, registration failures and active sensors without samples have distinct states.
 
+## Standard ZIP contents
+
+The [standard export](src/main/java/com/snkisk/ski/MotionArchive.kt) copies only the eight named motion streams and the recording files described above, including saved annotations. It omits unknown files and subdirectories, even for an interrupted session. An absent end marker produces an `unclean` marker in the ZIP only. A recognized entry that is not a regular file fails the export so it can be retried. The originals remain on the device.
+
+This archive contains precise motion, session identifiers, original clock readings, device status and any annotation history. Keep it private. Any future optional source needs a separate file and an explicit review of what can be shared.
+
 ## Post-session labels
 
 History uses the recorded start time, with a file timestamp for recovery. A session with positive duration and samples is editable after a manual stop or the two-hour limit. Incomplete and interrupted sessions remain exportable. The editor accepts overlapping half-open intervals in elapsed seconds. An empty end field preserves the exact recording end. The categories describe self-reported activity, including handling the phone. They do not establish individual turns, technique or performance.

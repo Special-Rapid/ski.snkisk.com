@@ -4,7 +4,6 @@ import java.io.*;
 import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
-import java.util.zip.*;
 
 final class Session {
     private static final String HEADER = "session_id,stream_id,sequence,native_timestamp_ns,"
@@ -183,19 +182,6 @@ final class Session {
     }
 
     static void export(Path dir, OutputStream out) throws IOException {
-        try (ZipOutputStream zip = new ZipOutputStream(out);
-             DirectoryStream<Path> files = Files.newDirectoryStream(dir)) {
-            for (Path file : files) {
-                String name = file.getFileName().toString();
-                if (!name.endsWith(".csv") && !name.endsWith(".json")) continue;
-                zip.putNextEntry(new ZipEntry(name));
-                Files.copy(file, zip);
-                zip.closeEntry();
-            }
-            if (!Files.exists(dir.resolve("end.json"))) {
-                zip.putNextEntry(new ZipEntry("end.json"));
-                zip.write("{\"reason\":\"unclean\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }
-        }
+        MotionArchive.write(dir, out);
     }
 }
