@@ -1,5 +1,6 @@
 """Android motion-only projection. Keep the complete recording separate from this interchange file."""
 import re
+import struct
 from uuid import UUID
 
 from session_quality import SECOND, number, read_csv, recording_plan, require, timeline
@@ -13,6 +14,31 @@ RATES = {25, 50, 100}
 FIXED_DATE = (2000, 1, 1, 12, 0, 0)
 VALUE = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?")
 MAX_ROWS = 16_000_000
+LOCAL_HEADER = struct.Struct("<4s5H3I2H")  # ZIP local file header, before the name and extra field.
+
+
+def check_member_headers(archive):
+    """Check both copies of the metadata. ZipInfo describes only the central directory."""
+    require(not archive.comment)
+    source = archive.fp
+    saved = source.tell()
+    try:
+        year, month, day, hour, minute, second = FIXED_DATE
+        date = ((year - 1980) << 9) | (month << 5) | day
+        clock = (hour << 11) | (minute << 5) | (second // 2)
+        for info in archive.infolist():
+            require(info.date_time == FIXED_DATE and info.orig_filename == info.filename
+                    and not info.extra and not info.comment)
+            source.seek(info.header_offset)
+            data = source.read(LOCAL_HEADER.size)
+            require(len(data) == LOCAL_HEADER.size)
+            signature, _, flags, method, stamp, day_code, _, _, _, length, extra = LOCAL_HEADER.unpack(data)
+            name = info.filename.encode("ascii")
+            require(signature == b"PK\x03\x04" and flags == info.flag_bits and method == info.compress_type)
+            require(stamp == clock and day_code == date and extra == 0)
+            require(length == len(name) and source.read(length) == name)
+    finally:
+        source.seek(saved)
 
 
 def elapsed(text):
@@ -30,9 +56,7 @@ def validate(archive, meta, end, capabilities, active, duration):
     require(active and active <= set(CHANNELS) and set(capabilities) == active)
     members = {"metadata.json", "sensor-capabilities.json", "end.json", "events.csv"}
     require(set(archive.namelist()) == members | {name + ".csv" for name in active})
-    require(not archive.comment and all(
-        info.date_time == FIXED_DATE and info.orig_filename == info.filename and not info.extra and not info.comment
-        for info in archive.infolist()))
+    check_member_headers(archive)
 
     require(set(end) == {"reason", "elapsed_ns", "samples", "stream_counts", "pause_count",
                          "paused_ns", "rate_changes", "final_requested_hz"})

@@ -23,7 +23,7 @@ EVENTS = ("session_elapsed_ns,event\n700000000,pause\n900000000,resume\n"
 
 
 def motion_zip(*, meta=None, end=None, samples=None, events=EVENTS, change=None,
-               stamp=FIXED_DATE, extra=b"", comment=b""):
+               stamp=FIXED_DATE, extra=b"", comment=b"", local_stamp=None, local_extra=b""):
     streams = samples if samples is not None else {
         GYRO: [(400, 404, "1 2 -1"), (500, 502, "1 2 -1"), (600, 602, "1 2 -1"),
                (900, 904, "1 2 -1")],
@@ -49,9 +49,12 @@ def motion_zip(*, meta=None, end=None, samples=None, events=EVENTS, change=None,
     with ZipFile(buf, "w") as output:
         output.comment = comment
         for name, content in files.items():
-            item = ZipInfo(name, stamp)
-            item.extra = extra
+            item = ZipInfo(name, local_stamp or stamp)
+            item.extra = local_extra or extra
             output.writestr(item, content)
+            # The central directory is serialized later, when closing the archive.
+            item.date_time = stamp
+            item.extra = extra
     buf.seek(0)
     return buf
 
@@ -156,6 +159,21 @@ class AndroidProjection(unittest.TestCase):
         self.assert_invalid(events=EVENTS.replace("900000000,rate", "910000000,rate"))
         self.assert_invalid(change=lambda f: f.update({"metadata.json": '{"session_id":"old",' +
                                                       f["metadata.json"][1:]}))
+
+    def test_local_and_central_metadata_must_both_match(self):
+        for options in [{"local_stamp": (2026, 1, 1, 12, 0, 0)}, {"local_stamp": (2000, 1, 1, 11, 0, 0)},
+                        {"local_extra": b"UT\x01\x00\x00"}]:
+            with self.subTest(options=options), TemporaryDirectory() as tmp:
+                archive = motion_zip(**options)
+                with ZipFile(archive) as opened:
+                    self.assertIsNone(opened.testzip())
+                    self.assertTrue(all(m.date_time == FIXED_DATE and not m.extra for m in opened.infolist()))
+                self.assert_invalid(**options)
+                path = Path(tmp) / "metadata.zip"
+                path.write_bytes(archive.getvalue())
+                result, code = verify(path)
+                self.assertEqual(code, 2)
+                self.assertEqual(result["recording"]["status"], "invalid_or_unsupported")
 
     def test_reject_bad_rows_endpoints_and_pauses(self):
         def replace(old, new):
