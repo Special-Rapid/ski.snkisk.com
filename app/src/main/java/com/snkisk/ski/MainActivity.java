@@ -29,6 +29,7 @@ public final class MainActivity extends Activity {
     private Switch screenOff;
     private TextView title, message, hint, historyTitle, sensorTitle;
     private Button profileButton;
+    private DeviceMonitor monitor;
     private ProfileEditor editor;
     private CaptureProfile profile = new CaptureProfile();
     private CaptureProfile waitingForGrant, startAfterGrant, restoredDraft;
@@ -116,6 +117,7 @@ public final class MainActivity extends Activity {
         settings = button(page, "通知設定を開く", v -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
+        monitor = new DeviceMonitor(label("端末の状態を確認中", 14, INK), INK, RED);
         sensorTitle = label("モーションセンサー", 20, INK);
         SensorManager sensors = getSystemService(SensorManager.class);
         for (MotionSensors motion : MotionSensors.values()) {
@@ -145,9 +147,11 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         control.observe(observer);
+        monitor.start();
     }
 
     @Override protected void onStop() {
+        monitor.stop();
         control.remove(observer);
         RecordingState state = control.getState();
         if (state.getActive() && !state.getScreenOff() && !isChangingConfigurations())

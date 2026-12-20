@@ -61,6 +61,21 @@ def session(times=(0, 100, 200, 300, 400, 500), *, events=((0, "screen_on"), (10
 
 
 class QualityTests(unittest.TestCase):
+    def test_screen_state_loss_splits_coverage_even_if_still_off_after_recovery(self):
+        events = ((0, "screen_off"), (200, "screen_unknown"), (400, "screen_off"))
+        data = quality.inspect(session(events=events), 0.3)
+        self.assertEqual(data["longest_screen_off_ns"], 200_000_000)
+        self.assertIn("unknown_screen_state", data["issues"])
+        self.assertIn("screen_off_duration_unverified", data["issues"])
+        self.assertEqual(data["screen_off_status"], "unknown")
+        self.assertEqual([window["count"] for window in data["streams"][NAME]["screen_off"]], [2, 2])
+
+    def test_unknown_screen_does_not_extend_last_off_window_to_end(self):
+        data = quality.inspect(session(events=((100, "screen_off"), (300, "screen_unknown"))))
+        self.assertEqual(data["longest_screen_off_ns"], 200_000_000)
+        self.assertEqual(data["screen_off_status"], "unknown")
+        self.assertIn("unknown_screen_state", data["issues"])
+
     def test_batched_receipt_separate_from_measurement(self):
         data = quality.inspect(session(receive=[500] * 6))
         self.assertEqual(data["issues"], [])

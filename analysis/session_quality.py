@@ -92,12 +92,14 @@ def screen_windows(archive, end, issues):
             return []
         previous = t
         event = row["event"]
-        if event not in ("screen_off", "screen_on"):
+        if event not in ("screen_off", "screen_on", "screen_unknown"):
             continue
         if last_screen == event or (off is not None and t <= off):
             issues.add("invalid_screen_transitions")
             return []
         last_screen = event
+        if event == "screen_unknown":
+            issues.add("unknown_screen_state")
         if event == "screen_off":
             off = t
         elif off is not None:

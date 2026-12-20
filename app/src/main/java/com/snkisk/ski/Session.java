@@ -44,7 +44,7 @@ final class Session {
                 + "\"start_ns\":\"" + start + "\",\"start_utc\":\"" + utc
                 + "\",\"screen_off_enabled\":" + screenOff + "," + profile.metadataFields() + "}");
         write("events.csv", "session_elapsed_ns,event\n");
-        write("device-status.csv", "session_elapsed_ns,interactive,battery_percent,power_save\n");
+        write("device-status.csv", "session_elapsed_ns,interactive,battery_percent,power_save,available_mib,thermal_status\n");
         write("time-anchors.csv", "session_elapsed_ns,received_utc,shift_ms\n0," + utc + ",0\n");
         anchorNs = start;
         anchorUtcMs = utc.toEpochMilli();
@@ -66,9 +66,9 @@ final class Session {
         append("events.csv", (now-start) + "," + label);
     }
 
-    void deviceStatus(long now, boolean interactive, int battery, boolean powerSave) throws IOException {
-        String percent = battery >= 0 && battery <= 100 ? Integer.toString(battery) : "";
-        append("device-status.csv", (now-start) + "," + interactive + "," + percent + "," + powerSave);
+    void deviceStatus(long now, Boolean interactive, DeviceStatus status) throws IOException {
+        String screen = interactive == null ? "" : interactive.toString();
+        append("device-status.csv", (now-start) + "," + screen + "," + status.csvFields());
     }
 
     private void append(String file, String row) throws IOException {
