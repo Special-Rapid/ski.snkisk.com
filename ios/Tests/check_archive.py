@@ -48,6 +48,26 @@ def verify(directory):
     print("Verified Swift fixture with both playback orders and all four channels.")
 
 
+def verify_capture(directory):
+    metadata = json.loads((directory / "metadata.json").read_text())
+    assert metadata["requested_hz"] == 25 and metadata["attitude_direction"] == "unknown"
+    archive_path = directory.parent / "simulated-capture.zip"
+    with ZipFile(archive_path, "x", compression=ZIP_DEFLATED) as archive:
+        for member in directory.iterdir():
+            archive.write(member, member.name)
+    command = [sys.executable, "-B", str(Path(__file__).resolve().parents[2] / "analysis" / "replay.py"),
+               str(archive_path)]
+    result = subprocess.run(command, text=True, capture_output=True)
+    assert result.returncode == 2 and "Unverified attitude direction" in result.stderr
+    result = subprocess.run(command + ["--stream", "gravity", "--stream", "rotation-rate",
+                                       "--stream", "linear-acceleration", "--samples"],
+                            check=True, text=True, capture_output=True)
+    data = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [row["measured_ns"] for row in data] == [40_000_000]*3 + [80_000_000]*3
+    assert [row["received_ns"] for row in data] == [42_000_000]*3 + [82_000_000]*3
+    print("Verified buffered capture, terminal states and unverified attitude handling.")
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Tests require Python assertions.")
@@ -55,8 +75,14 @@ if __name__ == "__main__":
     with TemporaryDirectory(prefix="ski-recording-") as folder:
         executable = Path(folder) / "recording-tests"
         compiler = sys.argv[1:] or ["swiftc"]
-        subprocess.run([*compiler, "-warnings-as-errors",
-                        str(ios / "SkiMotion/Recording/SessionWriter.swift"),
-                        str(ios / "Tests/RecordingTests.swift"), "-o", str(executable)], check=True)
-        result = subprocess.run([str(executable), folder], check=True, text=True, stdout=subprocess.PIPE)
-        verify(Path(folder) / result.stdout.strip())
+        recording = ios / "SkiMotion/Recording"
+        for harness, sources, check in [
+            ("RecordingTests.swift", ["SessionWriter.swift"], verify),
+            ("CaptureTests.swift", ["SessionWriter.swift", "MotionCapture.swift"], verify_capture),
+        ]:
+            subprocess.run([*compiler, "-swift-version", "6", "-warnings-as-errors",
+                            *(str(recording / src) for src in sources),
+                            str(ios / "Tests" / harness), "-o", str(executable)], check=True)
+            result = subprocess.run([str(executable), folder], check=True, text=True,
+                                    stdout=subprocess.PIPE, timeout=60)
+            check(Path(folder) / result.stdout.strip())

@@ -17,6 +17,7 @@ struct MotionFrame {
 }
 
 enum AttitudeDirection: String {
+    case unknown
     case deviceToReference = "device_to_reference"
     case referenceToDevice = "reference_to_device"
 }

@@ -96,6 +96,13 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(result["unit"], unit)
                 self.assertEqual(result["max_difference"], 0)
 
+    def test_unknown_attitude_does_not_block_explicit_inertial_streams(self):
+        source = make({"attitude": [(1, 2, (0, 0, 0, 1))], "gravity": [(1, 2, (0, 0, -1))]},
+                      ios=True, direction="unknown")
+        with self.assertRaisesRegex(replay.TimelineError, "Unverified attitude"):
+            list(replay.replay(source))
+        self.assertEqual(list(replay.replay(source, ["gravity"]))[0].values, (0, 0, replay.G))
+
     def test_tilted_origin_and_two_non_commuting_rotations(self):
         # Start at Rx(90), then rotate locally about Y, then Z. Analytic
         # Hamilton products Rx*Ry and Rx*Ry*Rz avoid using the production math.
