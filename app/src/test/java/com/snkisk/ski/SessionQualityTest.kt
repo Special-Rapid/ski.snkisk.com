@@ -30,6 +30,32 @@ class SessionQualityTest {
     private fun SessionQuality.row(sensor: MotionSensors = MotionSensors.GRAVITY) =
         streams.single { it.sensor == sensor }
 
+    @Test fun historySeparatesInitialFromFinalRateAndKeepsOlderSessionsReadable() {
+        val dir = record(0L to 0L, 10_000_000L to 10_000_000L)
+        val file = File(dir, "end.json")
+        val end = JSONObject(file.readText()).put("pause_count", 1).put("paused_ns", "500000000")
+        end.put("rate_changes", 1).put("final_requested_hz", 25)
+        file.writeText(end.toString())
+        val report = SessionQuality.read(dir)
+        assertTrue(report.consistent)
+        assertEquals(100, report.requestedHz)
+        assertEquals(1, report.rateChanges)
+        assertEquals(25, report.finalRequestedHz)
+        for ((changes, hz) in listOf(0 to 25, 1 to 100, 1 to 33, 2 to 50, -1 to 25)) {
+            file.writeText(end.put("rate_changes", changes).put("final_requested_hz", hz).toString())
+            val invalid = SessionQuality.read(dir)
+            assertFalse(invalid.consistent)
+            assertNull(invalid.finalRequestedHz)
+        }
+        end.remove("rate_changes")
+        file.writeText(end.toString())
+        assertFalse(SessionQuality.read(dir).consistent)
+        end.remove("final_requested_hz")
+        file.writeText(end.toString())
+        assertTrue(SessionQuality.read(dir).consistent)
+        assertNull(SessionQuality.read(dir).rateChanges)
+    }
+
     @Test fun pauseSummaryRequiresBothFieldsWithinTheSessionAndKeepsLegacyLogsReadable() {
         val dir = record(0L to 0L, 100_000_000L to 100_000_000L)
         val file = File(dir, "end.json")

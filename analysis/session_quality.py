@@ -252,7 +252,9 @@ def recording_plan(pauses, duration, requested, active, end, issues):
         requested = changes.get(index, requested)
         result.append(Plan(start, stop, requested, missing))
     declared = end.get("rate_changes", len(changes))
-    if type(declared) is not int or declared != len(changes):
+    final = end.get("final_requested_hz", requested)
+    if (type(declared) is not int or declared != len(changes) or
+            ("final_requested_hz" in end and (type(final) is not int or final != requested))):
         issues.add("rate_summary_mismatch")
         return []
     return result

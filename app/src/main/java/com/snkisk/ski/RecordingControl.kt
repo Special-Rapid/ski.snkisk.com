@@ -30,7 +30,9 @@ data class RecordingState(
     val progress: Progress = Progress(),
     val reason: String = "",
     val profile: CaptureProfile = CaptureProfile(),
-    val travelRequested: Boolean = false
+    val travelRequested: Boolean = false,
+    val currentRate: Rate = profile.rate,
+    val nextRate: Rate = currentRate
 ) {
     val active get() = phase != Phase.IDLE && phase != Phase.FINISHED
 }
@@ -68,12 +70,19 @@ class RecordingControl {
         }
         // A progress message already queued on the main thread cannot undo a user request.
         if (progress.paused != expectedPause) return
-        state = state.copy(phase = if (progress.paused) Phase.PAUSED else Phase.RECORDING, progress = progress)
+        state = state.copy(phase = if (progress.paused) Phase.PAUSED else Phase.RECORDING,
+            progress = progress, currentRate = if (state.phase == Phase.RESUMING) state.nextRate else state.currentRate)
     }
 
     fun pause(id: String): Boolean {
         if (state.id != id || state.phase != Phase.RECORDING) return false
         state = state.copy(phase = Phase.PAUSING)
+        return true
+    }
+
+    fun chooseRate(id: String, rate: Rate): Boolean {
+        if (state.id != id || state.phase != Phase.PAUSED) return false
+        if (state.nextRate != rate) state = state.copy(nextRate = rate)
         return true
     }
 
@@ -85,12 +94,12 @@ class RecordingControl {
 
     fun stop(id: String, reason: String): Boolean {
         if (state.id != id || !state.active || state.phase == Phase.STOPPING) return false
-        state = state.copy(phase = Phase.STOPPING, reason = reason)
+        state = state.copy(phase = Phase.STOPPING, reason = reason, nextRate = state.currentRate)
         return true
     }
 
     fun finish(id: String, reason: String, progress: Progress = state.progress) {
         if (state.id == id && state.active)
-            state = state.copy(phase = Phase.FINISHED, reason = reason, progress = progress)
+            state = state.copy(phase = Phase.FINISHED, reason = reason, progress = progress, nextRate = state.currentRate)
     }
 }

@@ -39,6 +39,27 @@ public class SessionTest {
                 Instant.EPOCH.plusMillis(ms), 3, new float[]{1, 2, 3});
     }
 
+    @Test public void rateMarkersRecordOnlySuccessfulChangesWithoutAlteringOriginalProfile() throws IOException {
+        start();
+        measured(0);
+        measured(20);
+        session.pause(base + 40_000_000L);
+        session.resume(base + 70_000_000L, Rate.ECONOMY, name -> true);
+        measured(80);
+        measured(120);
+        session.pause(base + 140_000_000L);
+        session.resume(base + 170_000_000L, Rate.ECONOMY, name -> true);
+        measured(180);
+        session.finish("stopped", base + 220_000_000L, Instant.EPOCH.plusMillis(220));
+        Map<String,String> files = archive();
+        String events = files.get("events.csv");
+        assertTrue(events.contains("70000000,resume\n70000000,rate_25hz\n"));
+        assertEquals(1, events.lines().filter(line -> line.contains("rate_")).count());
+        assertTrue(files.get("metadata.json").contains("\"requested_hz\":50"));
+        assertTrue(files.get("end.json").contains("\"rate_changes\":1,\"final_requested_hz\":25"));
+        assertTrue(files.get("recording-quality.json").contains("\"measured_hz\":33.333"));
+    }
+
     @Test public void pausePreservesNativeTimingSequenceAndRateAcrossSegments() throws IOException {
         start();
         measured(0);
@@ -48,7 +69,7 @@ public class SessionTest {
         assertFalse(session.receiving("gravity", base + 200_000_000L));
         measured(201);
         assertEquals(2, session.sampleCount());
-        session.resume(base + 900_000_000L, name -> true);
+        session.resume(base + 900_000_000L, Rate.STANDARD, name -> true);
         assertFalse(session.receiving("gravity", base + 901_000_000L));
         session.sample("gravity", base + 850_000_000L, base + 901_000_000L, Instant.EPOCH.plusMillis(901),
                 3, new float[]{0, 0, 0});
@@ -73,7 +94,7 @@ public class SessionTest {
         session.pause(base + 20_000_000L);
         session.event(base + 21_000_000L, "screen_off");
         session.event(base + 50_000_000L, "screen_on");
-        session.resume(base + 50_000_000L, "gyroscope"::equals);
+        session.resume(base + 50_000_000L, Rate.HIGH, "gyroscope"::equals);
         measured(60);
         assertTrue(session.state("gravity", base + 60_000_000L).contains("再開失敗"));
         session.sample("gyroscope", base + 60_000_000L, base + 60_000_000L, Instant.EPOCH.plusMillis(60),
@@ -81,12 +102,12 @@ public class SessionTest {
         assertTrue(session.receiving("gyroscope", base + 60_000_000L));
         assertEquals(2, session.sampleCount());
         session.pause(base + 80_000_000L);
-        session.resume(base + 100_000_000L, name -> true);
+        session.resume(base + 100_000_000L, Rate.STANDARD, name -> true);
         measured(105);
         assertTrue(session.receiving("gravity", base + 105_000_000L));
         session.finish("stopped", base + 120_000_000L, Instant.EPOCH.plusMillis(120));
         Map<String,String> files = archive();
-        assertTrue(files.get("events.csv").contains("50000000,screen_on\n50000000,resume\n50000000,resume_failed_gravity\n"));
+        assertTrue(files.get("events.csv").contains("50000000,screen_on\n50000000,resume\n50000000,resume_failed_gravity\n50000000,rate_100hz\n"));
         assertTrue(files.get("recording-quality.json").contains("\"resume_failures\":1,"));
         assertEquals(3, session.sampleCount());
     }
@@ -95,17 +116,19 @@ public class SessionTest {
         start();
         measured(0);
         session.pause(base + 20_000_000L);
-        assertThrows(IOException.class, () -> session.resume(base + 50_000_000L, name -> false));
+        assertThrows(IOException.class, () -> session.resume(base + 50_000_000L, Rate.HIGH, name -> false));
         session.finish("error", base + 60_000_000L, Instant.EPOCH.plusMillis(60));
         Map<String,String> files = archive();
         assertEquals(2, files.get("gravity.csv").lines().count());
         assertTrue(files.get("end.json").contains("\"reason\":\"error\""));
+        assertFalse(files.get("events.csv").contains("rate_"));
+        assertTrue(files.get("end.json").contains("\"rate_changes\":0,\"final_requested_hz\":50"));
     }
 
     @Test public void noSamplesBeforePauseDoesNotExtendTheFirstPostResumeGap() throws IOException {
         start();
         session.pause(base + 500_000_000L);
-        session.resume(base + 1_000_000_000L, name -> true);
+        session.resume(base + 1_000_000_000L, Rate.STANDARD, name -> true);
         measured(1250);
         session.finish("stopped", base + 1_300_000_000L, Instant.EPOCH.plusMillis(1300));
         String data = archive().get("recording-quality.json");
@@ -119,10 +142,10 @@ public class SessionTest {
         start();
         measured(0);
         session.pause(base + 251_000_000L);
-        session.resume(base + 500_000_000L, name -> true);
+        session.resume(base + 500_000_000L, Rate.STANDARD, name -> true);
         measured(510);
         session.pause(base + 520_000_000L);
-        session.resume(base + 800_000_000L, name -> true);
+        session.resume(base + 800_000_000L, Rate.STANDARD, name -> true);
         measured(1100);
         session.finish("stopped", base + 1_100_000_000L, Instant.EPOCH.plusMillis(1100));
         String data = archive().get("recording-quality.json");
@@ -135,7 +158,7 @@ public class SessionTest {
         start();
         measured(0);
         session.pause(base + 10_000_000L);
-        session.resume(base + 50_000_000L, name -> true);
+        session.resume(base + 50_000_000L, Rate.STANDARD, name -> true);
         session.pause(base + 150_000_000L);
         assertTrue(session.state("gravity", base + 200_000_000L).contains("一時停止中"));
         session.finish("time_limit", base + 250_000_000L, Instant.EPOCH.plusMillis(250));

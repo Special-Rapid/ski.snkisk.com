@@ -17,7 +17,8 @@ final class Session {
     private long anchorNs, anchorUtcMs, clockShifts;
     private boolean sensorClockMismatch, finished;
     private long pauseStart = -1, pausedNs, resumedAt;
-    private int pauseCount;
+    private int pauseCount, rateChanges;
+    private Rate currentRate;
     private static final long GAP_NS = 250_000_000L;
 
     private static final class Stream {
@@ -43,6 +44,7 @@ final class Session {
 
     Session(Path root, long start, Instant utc, boolean screenOff, CaptureProfile profile) throws IOException {
         this.start = flushed = resumedAt = start;
+        currentRate = profile.getRate();
         dir = Files.createDirectory(root.resolve("ski-session-" + id));
         write("metadata.json", "{\"schema\":1,\"session_id\":\"" + id
                 + "\",\"source\":\"Android SensorEvent\",\"clock\":\"elapsedRealtimeNanos\","
@@ -120,7 +122,7 @@ final class Session {
         pauseCount++;
     }
 
-    void resume(long now, java.util.function.Predicate<String> register) throws IOException {
+    void resume(long now, Rate rate, java.util.function.Predicate<String> register) throws IOException {
         if (!paused() || now <= pauseStart) throw new IOException("Invalid resume");
         event(now, "resume");
         pausedNs += now - pauseStart;
@@ -137,6 +139,11 @@ final class Session {
             } else active++;
         }
         if (active == 0) throw new IOException("No sensors on resume");
+        if (rate != currentRate) {
+            event(now, "rate_" + rate.getHz() + "hz");
+            currentRate = rate;
+            rateChanges++;
+        }
     }
 
     void sample(String name, long time, long now, Instant utc, int accuracy, float[] values)
@@ -237,6 +244,7 @@ final class Session {
         write("recording-quality.json", quality.toString());
         write("end.json", "{\"reason\":\"" + reason + "\",\"elapsed_ns\":\"" + (now-start)
                 + "\",\"end_utc\":\"" + utc + "\",\"samples\":" + samples
+                + ",\"rate_changes\":" + rateChanges + ",\"final_requested_hz\":" + currentRate.getHz()
                 + ",\"pause_count\":" + pauseCount + ",\"paused_ns\":\""
                 + (pausedNs + (paused() ? now - pauseStart : 0)) + "\""
                 + ",\"clock_shifts\":" + clockShifts

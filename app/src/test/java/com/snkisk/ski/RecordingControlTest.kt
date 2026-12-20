@@ -5,6 +5,41 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecordingControlTest {
+    @Test fun changesArePendingUntilResumeAndDoNotMutateTheStartingProfile() {
+        val control = RecordingControl()
+        val profile = CaptureProfile(rate = Rate.HIGH, position = Position.WAIST)
+        val id = control.begin(true, profile, true)!!
+        control.update(id, Progress())
+        assertFalse(control.chooseRate(id, Rate.ECONOMY))
+        assertTrue(control.pause(id))
+        assertFalse(control.chooseRate(id, Rate.ECONOMY))
+        control.update(id, Progress(paused = true))
+        assertFalse(control.chooseRate("previous", Rate.ECONOMY))
+        assertTrue(control.chooseRate(id, Rate.ECONOMY))
+        control.update(id, Progress(seconds = 60, paused = true))
+        assertEquals(Rate.HIGH, control.state.currentRate)
+        assertEquals(Rate.ECONOMY, control.state.nextRate)
+        assertEquals(Phase.PAUSED, control.state.phase)
+        assertTrue(control.resume(id))
+        assertFalse(control.chooseRate(id, Rate.STANDARD))
+        control.update(id, Progress(paused = true))
+        assertEquals(Rate.HIGH, control.state.currentRate)
+        control.update(id, Progress())
+        assertEquals(Rate.ECONOMY, control.state.currentRate)
+        assertEquals(profile, control.state.profile)
+        assertTrue(control.state.travelRequested)
+        assertTrue(control.pause(id))
+        control.update(id, Progress(paused = true))
+        assertEquals(Rate.ECONOMY, control.state.nextRate)
+        assertTrue(control.chooseRate(id, Rate.STANDARD))
+        assertTrue(control.stop(id, "stopped"))
+        assertEquals(Rate.ECONOMY, control.state.nextRate)
+        control.finish(id, "stopped")
+        assertFalse(control.chooseRate(id, Rate.HIGH))
+        control.begin(false)
+        assertEquals(Rate.STANDARD, control.state.nextRate)
+    }
+
     private val control = RecordingControl()
 
     @Test fun travelSelectionAndProgressAreBoundToOneRun() {
