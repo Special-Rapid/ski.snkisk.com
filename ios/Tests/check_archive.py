@@ -93,11 +93,12 @@ if __name__ == "__main__":
         recording = ios / "SkiMotion/Recording"
         for harness, sources, check in [
             ("RecordingTests.swift", ["SessionWriter.swift"], verify),
-            ("CaptureTests.swift", ["SessionWriter.swift", "MotionCapture.swift", "AccelerationCapture.swift"], verify_capture),
+            ("CaptureTests.swift", ["SessionWriter.swift", "MotionCapture.swift", "SensorCapture.swift"], verify_capture),
         ]:
+            helpers = [ios / "Tests" / "SensorChecks.swift"] if harness == "CaptureTests.swift" else []
             subprocess.run([*compiler, "-swift-version", "6", "-warnings-as-errors",
                             *(str(recording / src) for src in sources),
-                            str(ios / "Tests" / harness), "-o", str(executable)], check=True)
+                            *map(str, helpers), str(ios / "Tests" / harness), "-o", str(executable)], check=True)
             result = subprocess.run([str(executable), folder], check=True, text=True,
                                     stdout=subprocess.PIPE, timeout=60)
             paths = [Path(folder) / line for line in result.stdout.splitlines()]

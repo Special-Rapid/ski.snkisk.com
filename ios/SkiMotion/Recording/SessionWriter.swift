@@ -1,5 +1,20 @@
 import Foundation
 
+/// Independent Core Motion streams. Preserve the established accelerometer file names.
+enum RawSensor: String, CaseIterable, Codable, Sendable {
+    case accelerometer, gyroscope, magnetometer
+
+    var summaryName: String { self == .accelerometer ? "acceleration" : rawValue }
+    var selectionKey: String { "record_" + summaryName }
+    var unit: String {
+        switch self {
+        case .accelerometer: "g"
+        case .gyroscope: "rad/s"
+        case .magnetometer: "uT"
+        }
+    }
+}
+
 enum RecordingError: Error {
     case invalidTimestamp, invalidSample, invalidRate, invalidEnd, closed
 }
@@ -301,7 +316,7 @@ final class SessionWriter {
 
     init(parent: URL, uptime: Double, utc: Date, requestedHz: Int,
          attitudeDirection: AttitudeDirection, placement: Placement? = nil, app: RecordingApp? = nil,
-         recordAcceleration: Bool = false) throws {
+         sensors: Set<RawSensor> = []) throws {
         guard [25, 50, 100].contains(requestedHz) else { throw RecordingError.invalidRate }
         guard utc.timeIntervalSince1970.isFinite else { throw RecordingError.invalidTimestamp }
         start = try Self.nanoseconds(uptime)
@@ -318,7 +333,7 @@ final class SessionWriter {
                 "start_utc": formatter.string(from: utc), "requested_hz": requestedHz,
                 "attitude_frame": "xArbitraryZVertical", "attitude_direction": attitudeDirection.rawValue
             ]
-            if recordAcceleration { metadata["record_acceleration"] = true }
+            for sensor in sensors { metadata[sensor.selectionKey] = true }
             metadata["placement"] = placement?.fields
             metadata["app_version"] = app?.version
             metadata["app_build"] = app?.build

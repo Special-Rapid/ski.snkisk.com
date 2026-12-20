@@ -19,7 +19,7 @@ struct SavedSession: Identifiable, Sendable {
     let timing: FrameTiming?
     let clockShifts: Int?
     let requestedAcceleration: Bool
-    let acceleration: AccelerationSummary?
+    let acceleration: SensorSummary?
     var canShareAcceleration: Bool {
         guard canShare, reason?.normal == true, requestedAcceleration, let acceleration else { return false }
         return acceleration.status == .finished && acceleration.timing.frames > 0
@@ -92,8 +92,9 @@ struct SavedSession: Identifiable, Sendable {
         reason = status == .interrupted && detail?.stop_detail == SessionEnd.lowStorage.rawValue
             ? .lowStorage : status
         if requestedAcceleration, let bytes = try? read("acceleration.json"),
-           let summary = try? JSONDecoder().decode(AccelerationSummary.self, from: bytes),
-           summary.schema == 1, summary.sessionID == header.session_id, summary.requestedHz == header.requested_hz,
+           let summary = try? JSONDecoder().decode(SensorSummary.self, from: bytes),
+           summary.schema == 1, summary.sensor == nil, summary.unit == nil,
+           summary.sessionID == header.session_id, summary.requestedHz == header.requested_hz,
            summary.status != .waiting, summary.status != .receiving,
            summary.status != .finished || summary.timing.frames > 0,
            summary.status != .notStarted || summary.timing.frames == 0,

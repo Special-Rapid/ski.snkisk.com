@@ -33,6 +33,20 @@ The engine can request [accelerometer measurements](https://developer.apple.com/
 - Unsupported hardware, a sensor error, two seconds without a receipt, 256 outstanding writes when another sample arrives, a known capacity below 96 MiB or a write failure stop only the extra stream. All files still share the same device and free space. The main capture keeps its own lower limit.
 - Stopping closes both inputs. The callback waits for accepted writes and finalization on both queues. Check the optional status independently of the four processed streams. The seven-file export excludes the accelerometer, its summary and the opt-in flag.
 
+### Independent sensor capture
+
+The engine accepts a set of optional sensors. The phone currently offers the accelerometer. The other two inputs are exercised by the [simultaneous capture tests](Tests/SensorChecks.swift). They share one Core Motion manager with the processed channels. For each requested sensor, only its own serial callback queue stamps receipt and only its own writer touches the CSV. Each writer admits at most 256 outstanding readings, up to 768 across all three. Delivery starts and stops on a common control queue.
+
+| Input | Native values | Private metadata flag | Local files |
+| --- | --- | --- | --- |
+| Acceleration including gravity | g | `record_acceleration` | `accelerometer.csv`, `acceleration.json` |
+| [Gyroscope](https://developer.apple.com/documentation/coremotion/getting-raw-gyroscope-events) | rad/s | `record_gyroscope` | `gyroscope.csv`, `gyroscope.json` |
+| [Raw magnetic field](https://developer.apple.com/documentation/coremotion/cmmagnetometerdata/magneticfield) | [µT](https://developer.apple.com/documentation/coremotion/cmmagneticfield) | `record_magnetometer` | `magnetometer.csv`, `magnetometer.json` |
+
+Gyroscope and magnetometer summaries carry their stream name and unit. Acceleration retains its existing untagged summary. The gyroscope and processed rotation rate have independent timing and filtering. Magnetic readings can carry information about the local surroundings. Keep the original files private.
+
+Each input can fail or time out independently. Known capacity below 96 MiB stops all optional inputs. A session stop closes admission under the main lock and then each optional lock in declaration order. One final clock reading covers the accepted inputs. Completion waits asynchronously for all selected writers, including failed ones. The main result still describes the four processed channels. Inspect each extra status separately. Confirm sustained rates, gaps, power use and heating on devices before relying on simultaneous collection.
+
 ### Space for recording
 
 The app checks [available capacity for important usage](https://developer.apple.com/documentation/foundation/checking-volume-storage-capacity) on the volume holding the private records. A reading below 128 MiB prevents a start before a session is created. During capture, a reading below 64 MiB stops admission and drains accepted frames. These are initial reserves, not a prediction of how long a session will fit. Unknown capacity does not block recording. A sudden drop can still prevent the last write or the end marker.

@@ -1,12 +1,12 @@
 import Foundation
 import SwiftUI
 
-final class PairedSource: MotionSource, AccelerationSource, @unchecked Sendable {
+final class PairedSource: MotionSource, SensorSource, @unchecked Sendable {
     let available = true
-    let accelerationAvailable = true
+    func supports(_ sensor: RawSensor) -> Bool { sensor == .accelerometer }
     private let lock = NSLock()
     private var processed: (@Sendable (MotionFrame?) -> Void)?
-    private var raw: (@Sendable (AccelerationReading?) -> Void)?
+    private var raw: (@Sendable (SensorReading?) -> Void)?
     private var requests = 0
 
     var started: Bool { lock.withLock { processed != nil } }
@@ -16,7 +16,7 @@ final class PairedSource: MotionSource, AccelerationSource, @unchecked Sendable 
         lock.withLock { processed = receive }
     }
 
-    func startAcceleration(hz: Int, receive: @escaping @Sendable (AccelerationReading?) -> Void) {
+    func startSensor(_ sensor: RawSensor, hz: Int, receive: @escaping @Sendable (SensorReading?) -> Void) {
         lock.withLock {
             precondition(hz == 50)
             requests += 1
@@ -33,12 +33,12 @@ final class PairedSource: MotionSource, AccelerationSource, @unchecked Sendable 
 
     func emitAcceleration(failed: Bool = false) {
         let stamp = MotionTime.now()
-        lock.withLock { raw }?(failed ? nil : AccelerationReading(
+        lock.withLock { raw }?(failed ? nil : SensorReading(
             measured: stamp.uptime, receipt: stamp, x: 0, y: 0, z: -1))
     }
 
     func stop() { lock.withLock { processed = nil } }
-    func stopAcceleration() { lock.withLock { raw = nil } }
+    func stopSensor(_ sensor: RawSensor) { lock.withLock { raw = nil } }
 }
 
 extension PhoneTests {
@@ -142,7 +142,7 @@ extension PhoneTests {
             try await waitFor { phone.phase == .idle }
             let item = SavedSession(directory: phone.result!.directory)
             precondition(!phone.includeAcceleration && item.canShare && !item.canShareAcceleration)
-            let expected: AccelerationStatus = outcome == "failed" ? .sensorError
+            let expected: SensorStatus = outcome == "failed" ? .sensorError
                 : outcome == "silent" ? .silent : .finished
             precondition(item.acceleration?.status == expected)
             try render(SavedSessionRow(session: item, busy: false, preparing: false, request: {}, cancel: {})

@@ -45,7 +45,8 @@ struct CaptureProgress: Sendable {
     let pending: Int
     let elapsed: Double
     let accepting: Bool
-    let acceleration: AccelerationStatus?
+    let sensors: [RawSensor: SensorStatus]
+    var acceleration: SensorStatus? { sensors[.accelerometer] }
 }
 
 struct CaptureResult: Sendable {
@@ -55,7 +56,8 @@ struct CaptureResult: Sendable {
     let elapsed: Double
     let timingWarnings: Int
     let finalized: Bool
-    let acceleration: AccelerationStatus?
+    let sensors: [RawSensor: SensorStatus]
+    var acceleration: SensorStatus? { sensors[.accelerometer] }
 }
 
 /// One capture owns one source. Call the initializer off the UI thread.
@@ -64,7 +66,10 @@ struct CaptureResult: Sendable {
 final class MotionCapture: @unchecked Sendable {
     private let source: MotionSource
     private let writer: SessionWriter
-    private let acceleration: AccelerationCapture?
+    private let feeds: [SensorCapture]
+    private var statuses: [RawSensor: SensorStatus] {
+        Dictionary(uniqueKeysWithValues: feeds.map { ($0.sensor, $0.status) })
+    }
     private let storage: RecordingStorage
     private let parent: URL
     private var nextStorageCheck: Double
@@ -87,7 +92,7 @@ final class MotionCapture: @unchecked Sendable {
     private var writeFailed = false // writer queue only
 
     init(parent: URL, requestedHz: Int, source: MotionSource, limit: Int = 512,
-         target: DispatchQueue? = nil, deferStart: Bool = false, recordAcceleration: Bool = false,
+         target: DispatchQueue? = nil, deferStart: Bool = false, sensors: Set<RawSensor> = [],
          storage: RecordingStorage = .device, placement: Placement? = nil, app: RecordingApp? = nil,
          now: @escaping @Sendable () -> MotionTime = { MotionTime.now() },
          completion: @escaping @Sendable (CaptureResult) -> Void) throws {
@@ -107,9 +112,10 @@ final class MotionCapture: @unchecked Sendable {
         self.completion = completion
         writer = try SessionWriter(parent: parent, uptime: initial.uptime, utc: initial.utc,
                                    requestedHz: requestedHz, attitudeDirection: .unknown,
-                                   placement: placement, app: app, recordAcceleration: recordAcceleration)
-        acceleration = recordAcceleration ? AccelerationCapture(
-            writer: writer, hz: requestedHz, source: source, controls: controls) : nil
+                                   placement: placement, app: app, sensors: sensors)
+        feeds = RawSensor.allCases.filter(sensors.contains).map { [writer, controls] sensor in
+            SensorCapture(sensor: sensor, writer: writer, hz: requestedHz, source: source, controls: controls)
+        }
         timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
         timer.setEventHandler { [weak self] in self?.checkDeadline() }
         timer.resume()
@@ -130,7 +136,10 @@ final class MotionCapture: @unchecked Sendable {
                 if let frame { self?.receive(frame) }
                 else { self?.end(.error) }
             }
-            if progress.accepting { acceleration?.begin(now: now) }
+            for feed in feeds {
+                guard lock.withLock({ accepting }) else { return }
+                feed.begin(now: now)
+            }
         }
     }
 
@@ -153,7 +162,7 @@ final class MotionCapture: @unchecked Sendable {
         defer { lock.unlock() }
         return CaptureProgress(accepted: accepted, pending: pending,
                                elapsed: max(0, now().uptime - start), accepting: accepting,
-                               acceleration: acceleration?.status)
+                               sensors: statuses)
     }
 
     func stop() { end(.stopped) }
@@ -174,7 +183,7 @@ final class MotionCapture: @unchecked Sendable {
             finishLocked(reason, stamp)
             return
         }
-        acceleration?.check(stamp.uptime)
+        for feed in feeds { feed.check(stamp.uptime) }
         guard started, !checkingStorage, stamp.uptime >= nextStorageCheck else { return }
         checkingStorage = true
         // A slow volume query must not delay a stop or the silence watchdog.
@@ -192,7 +201,9 @@ final class MotionCapture: @unchecked Sendable {
         checkingStorage = false
         nextStorageCheck = stamp.uptime + 5
         guard let available, available >= 0 else { return }
-        if available < AccelerationCapture.reserveBytes { acceleration?.end(.lowStorage) }
+        if available < SensorCapture.reserveBytes {
+            for feed in feeds { feed.end(.lowStorage) }
+        }
         if available < RecordingStorage.recordingBytes { finishLocked(expiry(stamp.uptime) ?? .lowStorage, stamp) }
     }
 
@@ -242,7 +253,7 @@ final class MotionCapture: @unchecked Sendable {
 
     private func finishLocked(_ reason: SessionEnd, _ trigger: MotionTime) {
         accepting = false
-        let stamp = acceleration?.finishRecording(trigger: trigger, now: now) ?? trigger
+        let stamp = SensorCapture.finishRecording(feeds, trigger: trigger, now: now)
         timer.cancel()
         // Stop sensor delivery promptly even if the disk queue is blocked.
         controls.async { [self] in
@@ -261,19 +272,22 @@ final class MotionCapture: @unchecked Sendable {
         let directory = writer.directory
         let finalized = !writeFailed
         let elapsed = max(0, stamp.uptime - start)
-        let notify: @Sendable (AccelerationStatus?) -> Void = { [completion] status in
+        let drained = DispatchGroup()
+        for feed in feeds {
+            drained.enter()
+            feed.drained { _ in drained.leave() }
+        }
+        drained.notify(queue: controls) { [self] in
             completion(CaptureResult(directory: directory, reason: finalized ? reason : .error,
                                      frames: frames, elapsed: elapsed, timingWarnings: warnings,
-                                     finalized: finalized, acceleration: status))
+                                     finalized: finalized, sensors: statuses))
         }
-        if let acceleration { acceleration.drained(notify) }
-        else { notify(nil) }
     }
 
     deinit {
         timer.cancel()
         if accepting {
-            acceleration?.end(.finished)
+            for feed in feeds { feed.end(.finished) }
             controls.async { [source] in source.stop() }
         }
     }
