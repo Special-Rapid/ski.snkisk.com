@@ -46,15 +46,22 @@ private final class SimulatorFixture: MotionSource, AccelerationSource, @uncheck
     private var accelerationTimer: DispatchSourceTimer?
     let accelerationAvailable = true
 
+    private func samples(hz: Int, emit: @escaping @Sendable () -> Void) -> DispatchSourceTimer {
+        // Exercise synchronous first delivery even on a cold simulator. Keep subsequent gaps observable.
+        emit()
+        let interval = 1 / Double(hz)
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+        timer.schedule(deadline: .now() + interval, repeating: interval)
+        timer.setEventHandler(handler: emit)
+        timer.resume()
+        return timer
+    }
+
     func startAcceleration(hz: Int, receive: @escaping @Sendable (AccelerationReading?) -> Void) {
-        let timer = DispatchSource.makeTimerSource()
-        timer.schedule(deadline: .now(), repeating: 1 / Double(hz))
-        timer.setEventHandler {
+        accelerationTimer = samples(hz: hz) {
             let time = MotionTime.now()
             receive(AccelerationReading(measured: time.uptime, receipt: time, x: 0, y: 0, z: -1))
         }
-        accelerationTimer = timer
-        timer.resume()
     }
 
     func stopAcceleration() {
@@ -63,16 +70,12 @@ private final class SimulatorFixture: MotionSource, AccelerationSource, @uncheck
     }
 
     func start(hz: Int, receive: @escaping @Sendable (MotionFrame?) -> Void) {
-        let timer = DispatchSource.makeTimerSource()
-        timer.schedule(deadline: .now(), repeating: 1 / Double(hz))
-        timer.setEventHandler {
+        timer = samples(hz: hz) {
             let stamp = MotionTime.now()
             receive(MotionFrame(uptime: stamp.uptime, receivedUptime: stamp.uptime, receivedUTC: stamp.utc,
                                 attitude: [0, 0, 0, 1], rotationRate: [0, 0, 0],
                                 gravity: [0, 0, -1], userAcceleration: [0, 0, 0]))
         }
-        self.timer = timer
-        timer.resume()
     }
 
     func stop() {

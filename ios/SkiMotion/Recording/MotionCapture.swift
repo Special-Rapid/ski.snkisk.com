@@ -82,7 +82,8 @@ final class MotionCapture: @unchecked Sendable {
     private var started = false
     private var pending = 0
     private var accepted = 0
-    private var lastReceipt: Double
+    // Preparation can take longer than the first-delivery timeout.
+    private var lastReceipt: Double?
     private var writeFailed = false // writer queue only
 
     init(parent: URL, requestedHz: Int, source: MotionSource, limit: Int = 512,
@@ -98,7 +99,6 @@ final class MotionCapture: @unchecked Sendable {
         let initial = now()
         nextStorageCheck = initial.uptime + 5
         start = initial.uptime
-        lastReceipt = start
         self.source = source
         self.requestedHz = requestedHz
         self.now = now
@@ -125,13 +125,27 @@ final class MotionCapture: @unchecked Sendable {
         started = true
         timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
         controls.async { [self] in
-            guard progress.accepting else { return }
+            guard armDelivery() else { return }
             source.start(hz: requestedHz) { [weak self] frame in
                 if let frame { self?.receive(frame) }
                 else { self?.end(.error) }
             }
-            if progress.accepting { acceleration?.begin() }
+            if progress.accepting { acceleration?.begin(now: now) }
         }
+    }
+
+    /// Arm before start because the source can call back synchronously.
+    private func armDelivery() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard accepting else { return false }
+        let stamp = now()
+        if let reason = expiry(stamp.uptime) {
+            finishLocked(reason, stamp)
+            return false
+        }
+        lastReceipt = stamp.uptime
+        return true
     }
 
     var progress: CaptureProgress {
@@ -146,7 +160,7 @@ final class MotionCapture: @unchecked Sendable {
     func interrupt() { end(.interrupted) }
 
     private func expiry(_ uptime: Double) -> SessionEnd? {
-        if uptime - lastReceipt >= 2 { return .error }
+        if let lastReceipt, uptime - lastReceipt >= 2 { return .error }
         if uptime - start >= 7200 { return .timeLimit }
         return nil
     }
@@ -197,7 +211,7 @@ final class MotionCapture: @unchecked Sendable {
         }
         pending += 1
         accepted += 1
-        lastReceipt = max(lastReceipt, frame.receivedUptime)
+        lastReceipt = max(lastReceipt ?? start, frame.receivedUptime)
         queue.async { [self] in
             if !writeFailed {
                 do { try writer.record(frame) }

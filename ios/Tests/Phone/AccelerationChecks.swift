@@ -114,6 +114,18 @@ extension PhoneTests {
         history.export(next, acceleration: true)
         precondition(history.preparing == nil)
 
+        let before = source.extraStarts
+        phone.chooseAcceleration(true)
+        phone.start()
+        phone.setActive(false)
+        try await waitFor { phone.phase == .idle }
+        precondition(source.extraStarts == before && phone.result?.reason == .interrupted)
+        precondition(phone.result?.acceleration == .notStarted)
+        let unstarted = SavedSession(directory: phone.result!.directory)
+        precondition(unstarted.acceleration?.status == .notStarted && !unstarted.canShareAcceleration)
+        try render(RecorderPanel(model: phone) {}, "extra-not-started", width: 320)
+        phone.setActive(true)
+
         for outcome in ["failed", "silent", "interrupted"] {
             let count = source.extraStarts
             phone.chooseAcceleration(true)
