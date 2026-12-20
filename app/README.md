@@ -29,6 +29,14 @@ Schema 1 remains readable with or without the additional status and quality file
 - `recording-quality.json` summarizes counts, mean rate from first to last sample, timing anomalies, gaps, maximum signed receipt delay and early receipts per active stream. A measurement gap over 250 ms is a diagnostic hint. The mean rate is null when timestamps repeat, go backwards or there are fewer than two samples.
 - `end.json` records the terminal reason, elapsed time, UTC end, clock shift count and sample total. Reasons include stopped, interrupted, time_limit, notifications_disabled, overloaded and error. A missing end marker means an unclean exit. Export labels it unclean. Treat the final CSV row as potentially incomplete. The writer flushes every second while scheduled. A flush does not guarantee persistence across power loss.
 
+## Post-session labels
+
+History uses the recorded start time, with a file timestamp for recovery. A session with positive duration and samples is editable after a manual stop or the two-hour limit. Incomplete and interrupted sessions remain exportable. The editor accepts overlapping half-open intervals in elapsed seconds. An empty end field preserves the exact recording end. The categories describe self-reported activity, including handling the phone. They do not establish individual turns, technique or performance.
+
+A new optional `annotations.json` uses schema 1. It binds a session ID and duration in ns to an ordered `history` of revisions and the corresponding `current` entries. Each creation uses its revision number as the ID. Updates keep that ID, and deletion removes the current entry but retains its history **in the exported ZIP**. Ranges store integer nanoseconds as decimal strings. The author is `self` and the method is `manual_after_session`. Confidence can be unknown, low, medium or high. Edit times are UTC, and revision numbers determine order across clock changes.
+
+The app queues reads, edits and exports on one executor. A save rechecks the completed session and previous revisions, serializes at most 1 MiB of annotations, syncs a temporary file and atomically replaces the document. Only then is success reported. A stale save, a failed write or an unreadable document requires reopening the saved state. The original sensor files never change. ZIP export ignores temporary files. Sessions without annotations still work.
+
 ## Verification
 
 Run the root verification command. Regenerate the monochrome notification vector from [recording.svg](artwork/recording.svg) with `python3 app/artwork/generate.py` and check it with `python3 app/artwork/generate.py --check`. The 24 dp vector maps the SVG view box directly to the Android viewport.
@@ -37,3 +45,4 @@ Run the root verification command. Regenerate the monochrome notification vector
 2. Start again. Return from Home, check that elapsed time advances and stop from the app. Confirm the notification and wake lock are gone.
 3. Deny notification permission and explicitly start in screen-only mode. Verify interruption on leaving the screen. Force-stop a test run, relaunch and export the unfinished session.
 4. On a physical phone repeat for 30–60 minutes offline. Compare screen transitions, per-stream coverage, time anchors and battery use, including in power-saving mode. Keep logs and device details out of public issues and CI. Emulator results cannot establish real-device continuity, thermal behavior or on-slope readiness.
+5. In history, label a finished recording, rotate the screen mid-edit, change a span and delete it. Confirm a blank end matches the exact recording length. Export again and compare all original ZIP members byte for byte. Verify the current labels and complete edit history. Try an out-of-range span and check that an interrupted recording still offers export only.
