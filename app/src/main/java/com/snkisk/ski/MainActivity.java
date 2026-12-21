@@ -37,6 +37,7 @@ public final class MainActivity extends Activity {
     private ProfileEditor editor;
     private CaptureProfile profile = new CaptureProfile();
     private CaptureProfile waitingForGrant, startAfterGrant, restoredDraft;
+    private Bundle restoredPreset;
     private boolean notificationDenied;
     private int historyEpoch;
     private String selected;
@@ -79,6 +80,7 @@ public final class MainActivity extends Activity {
             if (restored != null) profile = restored;
             waitingForGrant = CaptureProfile.decode(saved.getString("pendingProfile"));
             restoredDraft = CaptureProfile.decode(saved.getString("draftProfile"));
+            if (restoredDraft != null) restoredPreset = saved.getBundle("draftPreset");
         }
         editor = new ProfileEditor(this);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
@@ -226,13 +228,16 @@ public final class MainActivity extends Activity {
     }
 
     private void editProfile(CaptureProfile draft) {
-        if (control.getState().getActive() || waitingForGrant != null) return;
-        editor.show(draft, applied -> {
-            if (control.getState().getActive()) return;
+        Bundle preset = restoredPreset;
+        restoredPreset = null;
+        if (control.getState().getActive() || waitingForGrant != null || startAfterGrant != null) return;
+        editor.show(draft, preset, applied -> {
+            if (control.getState().getActive() || waitingForGrant != null || startAfterGrant != null) return false;
             profile = applied;
             profileButton.setText(editor.summary(profile));
             monitor.preview(profile);
             if (control.getState().getProgress().getStreams().isEmpty()) showSelectedSensors();
+            return true;
         });
     }
 
@@ -586,7 +591,10 @@ public final class MainActivity extends Activity {
         out.putString("profile", profile.encode());
         if (waitingForGrant != null) out.putString("pendingProfile", waitingForGrant.encode());
         CaptureProfile draft = editor.draft();
-        if (draft != null) out.putString("draftProfile", draft.encode());
+        if (draft != null) {
+            out.putString("draftProfile", draft.encode());
+            out.putBundle("draftPreset", editor.presetDraft());
+        }
         out.putBoolean("screenOff", screenOff.isChecked());
         out.putBoolean("denied", notificationDenied);
         super.onSaveInstanceState(out);

@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.hardware.SensorManager
+import android.os.Bundle
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
@@ -14,7 +15,7 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
-import java.util.function.Consumer
+import java.util.function.Predicate
 import kotlin.math.roundToInt
 
 /** Activity-owned dialog. A draft survives rotation without applying edits on cancel. */
@@ -107,10 +108,12 @@ class ProfileEditor(private val owner: Activity) {
         if (paused) group.check(group.getChildAt(state.nextRate.ordinal).id)
     }
 
+    private var options: PresetOptions? = null
+    fun presetDraft(): Bundle? = options?.draft()
     fun draft(): CaptureProfile? = selection?.invoke()
     fun dismiss() { dialog?.dismiss() }
 
-    fun show(initial: CaptureProfile, apply: Consumer<CaptureProfile>) {
+    fun show(initial: CaptureProfile, restored: Bundle?, apply: Predicate<CaptureProfile>) {
         if (dialog != null) return
         val column = LinearLayout(owner).apply {
             orientation = LinearLayout.VERTICAL
@@ -138,6 +141,8 @@ class ProfileEditor(private val owner: Activity) {
             }
         }
 
+        val preset = PresetOptions(owner, column, restored)
+        options = preset
         heading(R.string.profile_frequency)
         val frequencies = rateOptions(column, initial.rate)
         column.addView(TextView(owner).apply {
@@ -185,14 +190,15 @@ class ProfileEditor(private val owner: Activity) {
             // Keep one available sensor checked. If availability changed, allow recovery.
             val required = usable.singleOrNull() ?: chosen.singleOrNull()
             checks.forEach { (sensor, box) -> box.isEnabled = sensor != required }
-            dialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = usable.isNotEmpty()
+            dialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = usable.isNotEmpty() && preset.ready()
             hint.text = when {
                 usable.isEmpty() -> owner.getString(R.string.sensors_unavailable)
                 usable.size == 1 -> owner.getString(R.string.sensors_last, usable.single().label)
                 else -> owner.getString(R.string.sensors_hint)
             }
         }
-        checks.values.forEach { it.setOnCheckedChangeListener { _, _ -> refreshChecks() } }
+        frequencies.setOnCheckedChangeListener { _, _ -> preset.edited() }
+        checks.values.forEach { it.setOnCheckedChangeListener { _, _ -> preset.edited(); refreshChecks() } }
         fun current(): CaptureProfile {
             val selected = frequencies.findViewById<RadioButton>(frequencies.checkedRadioButtonId)
             return CaptureProfile(Rate.entries[frequencies.indexOfChild(selected)],
@@ -203,12 +209,22 @@ class ProfileEditor(private val owner: Activity) {
         dialog = AlertDialog.Builder(owner)
             .setTitle(R.string.profile_title)
             .setView(ScrollView(owner).apply { addView(column) })
-            .setPositiveButton(R.string.profile_confirm) { _, _ -> apply.accept(current()) }
+            .setPositiveButton(R.string.profile_confirm) { _, _ ->
+                val profile = current()
+                if (canStart(profile) && apply.test(profile)) preset.confirm(profile)
+            }
             .setNegativeButton(R.string.profile_cancel, null)
             .setOnDismissListener {
+                options = null
                 selection = null
                 dialog = null
             }.show()
         refreshChecks()
+        preset.load({ options === preset && dialog?.isShowing == true }, ::refreshChecks) { saved ->
+            frequencies.check(frequencies.getChildAt(saved.rate.ordinal).id)
+            checks.forEach { (sensor, box) -> box.isChecked = saved.selection.includes(sensor) }
+            refreshChecks()
+            saved.selection.anyAvailable { it in equipped }
+        }
     }
 }
