@@ -71,18 +71,7 @@ class IntervalActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         page = column()
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(0xfff1f7fa.toInt())
-            @Suppress("DEPRECATION")
-            setOnApplyWindowInsetsListener { v, insets ->
-                v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-                insets
-            }
-            addView(page)
-        })
+        setContentView(ScreenLayout.scroll(window, page))
         page.label("区間を読み込んでいます")
         val name = intent.getStringExtra("session")
         loading = state?.getBundle("draft")
@@ -150,7 +139,10 @@ class IntervalActivity : Activity() {
         val times = markers
         if (times == null) page.label(getString(R.string.mark_unavailable), color = red)
         else if (times.isNotEmpty()) page.label(getString(R.string.mark_history, times.size), color = teal)
-        if (note.isNotEmpty()) page.label(note, color = teal).announceForAccessibility(note)
+        if (note.isNotEmpty()) page.label("", color = teal).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            text = note
+        }
         page.action("区間を追加", true) { edit(null) }
         val entries = log.current.values.sortedBy { it.value!!.startNs }
         page.label("登録済み　${entries.size} 件", 19f).setTypeface(null, Typeface.BOLD)

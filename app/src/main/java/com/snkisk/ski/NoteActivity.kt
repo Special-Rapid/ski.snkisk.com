@@ -13,7 +13,6 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import java.util.function.Consumer
 import kotlin.math.roundToInt
@@ -83,18 +82,7 @@ class NoteActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(12), dp(24), dp(24))
         }
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(0xfff1f7fa.toInt())
-            @Suppress("DEPRECATION")
-            setOnApplyWindowInsetsListener { v, insets ->
-                v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-                insets
-            }
-            addView(page)
-        })
+        setContentView(ScreenLayout.scroll(window, page))
         label("メモを読み込んでいます")
         val name = intent.getStringExtra("session")
         val restored = lastNonConfigurationInstance as? Draft

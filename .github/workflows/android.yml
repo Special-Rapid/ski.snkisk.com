@@ -49,7 +49,18 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - name: Build and lint the Android debug APK and unsigned release bundle
+        run: |
+          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug bundleRelease lintRelease
+          bundle=app/build/outputs/bundle/release/app-release.aab
+          test -s "$bundle"
+          unzip -tqq "$bundle"
+          unzip -Z1 "$bundle" > "$RUNNER_TEMP/bundle-entries.txt"
+          grep -Fxq 'base/manifest/AndroidManifest.xml' "$RUNNER_TEMP/bundle-entries.txt"
+          if grep -Ei '^META-INF/[^/]+\.(SF|RSA|DSA|EC)$' "$RUNNER_TEMP/bundle-entries.txt"; then
+            echo "Expected an unsigned bundle"
+            exit 1
+          fi
       - name: Check a Kotlin motion-only export against the Python replay contract
         run: |
           recording=app/build/test-recordings/android-motion.zip

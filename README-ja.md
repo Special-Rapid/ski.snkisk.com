@@ -6,7 +6,7 @@
 
 ## Android
 
-JDK 17、Android SDK 35、Build Tools 35.0.0を用意し、ANDROID_HOMEにSDKの場所を指定します。
+JDK 17、Android SDK 36、Build Tools 35.0.0を用意し、ANDROID_HOMEにSDKの場所を指定します。
 
 ```sh
 ./gradlew testDebugUnitTest lintDebug assembleDebug
