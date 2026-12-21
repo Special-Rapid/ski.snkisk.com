@@ -283,7 +283,22 @@ python3 -B analysis/waveform.py session.zip --stream pressure --output pressure-
 
 The [Android recording](../app/README.md) stores pressure in hPa. Select `pressure` explicitly. Each sample has one positive finite value. The time and sequence checks are the same as for motion. Compare two pressure streams at matching measurement times for absolute differences in hPa. A pressure-only recording requires an explicit selection.
 
-The plot fits its vertical scale to the visible range in hPa, with a minimum span of 0.01 hPa. Read its upper, middle and lower labels when comparing views. The middle line can move between windows. The extrema in `streams.pressure.window.axes.pressure` are measured values, without the plot padding. No altitude, vertical speed or calibration is inferred.
+The plot fits its vertical scale to the visible range in hPa, with a minimum span of 0.01 hPa. Read its upper, middle and lower labels when comparing views. The middle line can move between windows. The extrema in `streams.pressure.window.axes.pressure` are measured values, without the plot padding. The plot shows the measured pressure without inferring altitude or vertical speed.
+
+### Short-term height changes from pressure
+
+```sh
+python3 -B analysis/pressure_change.py session.zip
+```
+
+Use a completed Android standard ZIP after the transfer check. This optional report reads pressure, timing and recording metadata. No GPS or other motion measurements are needed. Keep the result private. A pattern of changes can reveal details of the surroundings.
+
+- `pressure-change-v1` uses the first complete window in each continuous interval as its reference. Each nonoverlapping window needs at least three samples spanning at least two seconds. Discard a pending window at a break or the end. Restart the reference after five minutes. A long recording can have many independent references.
+- Using [Android pressure units](https://developer.android.com/develop/sensors-and-location/sensors/sensors_environment) and the [Android height difference formula](https://developer.android.com/reference/android/hardware/SensorManager#getAltitude(float,%20float)), compute `44330 * ((reference / 1013.25) ** (1 / 5.255) - (current / 1013.25) ** (1 / 5.255))` from the median hPa of the two windows. Positive values indicate a rise. Each interval reports the number of comparisons, the minimum, maximum and last change in meters, and elapsed nanoseconds for the reference and last windows.
+- Restart after a pause, a measurement or receipt gap over two seconds, invalid timing, delivery over two seconds late, an accuracy code outside 1–3, or a value outside the experimental 300–1100 hPa range. The logger's 250 ms gap flag alone permits slower pressure sensors. Original samples and quality flags stay unchanged. A missing sequence, invalid pause history or mismatch with the pressure count invalidates this report.
+- Exit 0 means at least one comparison. Exit 1 means no active pressure channel or too little continuous data. Exit 2 means no result could be verified. Limits include two million pressure rows, 1,024 samples per window, 4,096 reported intervals and 180 seconds. Run `verify_backup.py` separately for the other members.
+
+The thresholds are provisional. The two decimal places support comparison across implementations. Wind, weather, clothing and the phone itself influence pressure. Check drift on a stationary device and compare a known change of floor before interpreting these estimates. They do not measure absolute elevation or cumulative climb.
 
 ## Offline waveforms
 
