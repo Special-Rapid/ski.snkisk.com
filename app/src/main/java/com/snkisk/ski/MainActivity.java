@@ -30,7 +30,7 @@ public final class MainActivity extends Activity {
     private TravelOption travel;
     private TextView title, message, hint, historyTitle, sensorTitle;
     private Button profileButton, sensorCheck, marker;
-    private TextView markerInfo;
+    private TextView markerInfo, height;
     private SensorTrialDialog trial;
     private boolean resumed;
     private DeviceMonitor monitor;
@@ -149,6 +149,8 @@ public final class MainActivity extends Activity {
         marker.setMinHeight(dp(48));
         markerInfo = label("", 14, INK);
         markerInfo.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        height = label("", 15, INK);
+        height.setVisibility(View.GONE);
         editor.addResumeOptions(page, control);
         settings = button(page, "通知設定を開く", v -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -331,12 +333,28 @@ public final class MainActivity extends Activity {
         if (!copy.contentEquals(markerInfo.getText())) markerInfo.setText(copy);
     }
 
+    private void showHeight(boolean recording, Progress progress) {
+        boolean visible = recording && progress.getEstimatingHeight();
+        height.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (!visible) return;
+        HeightChange change = progress.getHeightChange();
+        String line = getString(R.string.pressure_waiting);
+        if (change != null) {
+            int meters = change.getRoundedMeters();
+            line = getString(R.string.pressure_change, meters > 0 ? "+" + meters : Integer.toString(meters),
+                    elapsed(change.getReferenceNs() / 1_000_000_000L),
+                    elapsed(change.getMeasuredNs() / 1_000_000_000L));
+        }
+        if (!line.contentEquals(height.getText())) height.setText(line);
+    }
+
     private void render(RecordingState state) {
         showMarkers(state);
         travel.render(state);
         Progress progress = state.getProgress();
         boolean active = state.getActive();
         boolean recording = state.getPhase() == Phase.RECORDING;
+        showHeight(recording, progress);
         boolean paused = state.getPhase() == Phase.PAUSED;
         pause.setVisibility(active ? View.VISIBLE : View.GONE);
         pause.setText(paused || state.getPhase() == Phase.RESUMING ? "記録を再開" : "一時停止");

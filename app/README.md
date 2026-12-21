@@ -55,6 +55,14 @@ The 追加のセンサー section lets you request four more channels. Each is o
 
 The CSV keeps all reported components in order. It does not fill in missing components or subtract bias estimates. These estimates may vary by device. Nonexistent sensors and failed registrations have separate states. An additional channel can be the only selected channel if it is available.
 
+### Estimated height change during recording
+
+When an active pressure stream is available, the recording screen can show a signed change in meters. Check the display only while stationary in a safe place. The two times are elapsed time at the start of the reference window and at the end of the comparison window. A positive value indicates a rise. The estimate can drift with weather, wind and clothing. It provides no absolute elevation or cumulative climb.
+
+The recorder updates the estimate from pressure rows written to its existing buffer. It uses the [same two-second medians and five-minute reference limit](../analysis/README.md#short-term-height-changes-from-pressure) as the offline tool. The UI rounds to whole meters. It waits for two complete windows after a new start, pause, delivery or measurement gap above two seconds, invalid reading or expired reference. It also suppresses stale results when the last measurement is more than two seconds old or the comparison more than six seconds old. If a window exceeds 1,024 samples, the estimate stays off for that session and raw capture continues.
+
+This adds no permission, sensor registration or stored measurement. The standard ZIP keeps the original hPa values. To compare with the offline report, match reference and comparison times before rounding.
+
 ## Pausing and resuming
 
 Use the visible app to pause, then resume or end the same session. The stop action in the ongoing notification stays available. Pausing flushes the streams, unregisters motion and optional GPS listeners, and releases the exercise wake lock. Device status and screen events may continue. The original elapsed clock and two-hour deadline keep running. While suspended by Android, termination can be delayed until wake. The service checks the limit and notification availability before resuming, and the writer checks elapsed time again.

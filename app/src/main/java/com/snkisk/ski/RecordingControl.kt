@@ -23,7 +23,9 @@ data class Progress(
     val resumableGps: Boolean = false,
     val earlyReceipt: Boolean = false,
     val outsideSession: Boolean = false,
-    val savedDirectory: String? = null
+    val savedDirectory: String? = null,
+    val estimatingHeight: Boolean = false,
+    val heightChange: HeightChange? = null
 ) {
     val needsTimingReview get() = clockWarning || earlyReceipt || outsideSession
 

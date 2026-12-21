@@ -19,6 +19,7 @@ final class Session {
     private long pauseStart = -1, pausedNs, resumedAt;
     private int pauseCount, rateChanges;
     private Rate currentRate;
+    private PressureWindows pressure;
     private static final long GAP_NS = 250_000_000L;
 
     private static final class Stream {
@@ -100,6 +101,7 @@ final class Session {
             if (state.equals("active")) {
                 BufferedWriter writer = Files.newBufferedWriter(dir.resolve(name + ".csv"));
                 streams.put(name, new Stream(writer));
+                if ("pressure".equals(name)) pressure = new PressureWindows();
                 writer.write(HEADER);
                 writer.flush();
             }
@@ -123,6 +125,7 @@ final class Session {
             }
             s.hasCurrent = false;
         }
+        if (pressure != null) pressure.reset();
         event(now, "pause");
         pauseStart = now;
         pauseCount++;
@@ -203,6 +206,17 @@ final class Session {
         samples++;
         s.previous = time;
         s.received = now;
+        if (pressure != null && "pressure".equals(name))
+            pressure.add(time - start, now - start, status, accuracy, values);
+    }
+
+    boolean estimatingHeight() {
+        return !finished && !paused() && pressure != null && pressure.available()
+                && !streams.get("pressure").resumeFailed;
+    }
+
+    HeightChange heightChange(long now) {
+        return estimatingHeight() ? pressure.current(now - start) : null;
     }
 
     long sampleCount() { return samples; }
