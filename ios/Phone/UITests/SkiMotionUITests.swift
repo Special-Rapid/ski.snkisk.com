@@ -15,11 +15,13 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
-    private func expectStatus(_ title: String, in app: XCUIApplication) {
+    private func expectStatus(_ title: String, in app: XCUIApplication, receiving: [String] = []) {
         // Query the final label and identifier together, including across view replacement at stop.
         let match = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "status", title)
         let status = app.descendants(matching: .any).matching(match).firstMatch
         XCTAssertTrue(status.waitForExistence(timeout: 20), app.debugDescription)
+        // Check delivery before waiting for screenshot collection on a busy simulator.
+        for key in receiving { expectSensor(key + "Live", text: "受信中", in: app) }
         let image = XCTAttachment(screenshot: app.screenshot())
         image.name = title
         image.lifetime = .keepAlways
@@ -154,14 +156,6 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
-    private func expectAcceleration(in app: XCUIApplication) {
-        let stream = app.staticTexts["accelerationLive"]
-        let receiving = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "受信中"),
-                                                 object: stream)
-        XCTAssertEqual(XCTWaiter.wait(for: [receiving], timeout: 8), .completed, app.debugDescription)
-    }
-
-    @MainActor
     private func expectSensor(_ identifier: String, text: String, in app: XCUIApplication) {
         let match = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", identifier, text)
         XCTAssertTrue(app.staticTexts.matching(match).firstMatch.waitForExistence(timeout: 15), app.debugDescription)
@@ -183,8 +177,7 @@ final class SkiMotionUITests: XCTestCase {
         option.tap()
         XCTAssertTrue(option.isSelected)
         app.buttons["capture"].tap()
-        expectStatus("記録中", in: app)
-        expectAcceleration(in: app)
+        expectStatus("記録中", in: app, receiving: ["acceleration"])
         app.buttons["capture"].tap()
         expectStatus("記録を保存しました", in: app)
         XCTAssertTrue(option.waitForExistence(timeout: 5))
@@ -214,12 +207,9 @@ final class SkiMotionUITests: XCTestCase {
         }
         XCTAssertTrue(app.staticTexts["magneticNotice"].exists)
         app.buttons["capture"].tap()
-        expectStatus("記録中", in: app)
+        expectStatus("記録中", in: app, receiving: sensors.map { $0.0 })
         let stop = app.buttons["capture"]
         XCTAssertTrue(stop.isHittable, app.debugDescription)
-        for (key, _) in sensors {
-            expectSensor(key + "Live", text: "受信中", in: app)
-        }
         stop.tap()
         expectStatus("記録を保存しました", in: app)
         for (key, _) in sensors {
@@ -256,8 +246,7 @@ final class SkiMotionUITests: XCTestCase {
         let app = launch(synthetic: true)
         app.buttons["accelerationOption"].tap()
         app.buttons["capture"].tap()
-        expectStatus("記録中", in: app)
-        expectAcceleration(in: app)
+        expectStatus("記録中", in: app, receiving: ["acceleration"])
         app.buttons["capture"].tap()
         expectStatus("記録を保存しました", in: app)
         app.buttons["history"].tap()
