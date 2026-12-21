@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 
-private final class TestSource: MotionSource, @unchecked Sendable {
+final class TestSource: MotionSource, @unchecked Sendable {
     let available: Bool
     private let lock = NSLock()
     private var receivers = [@Sendable (MotionFrame?) -> Void]()
@@ -441,6 +441,7 @@ struct PhoneTests {
         try await checkSensorOptions(store)
         try await checkAltitude(store)
         try await checkRemoval(store)
+        try await checkDevice(store)
         print("Verified phone availability, foreground loss, storage, stop races, rates, late callbacks, history and ZIP lifetime.")
     }
 }

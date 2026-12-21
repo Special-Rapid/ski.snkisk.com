@@ -269,6 +269,7 @@ private struct EndMarker: Encodable {
     let samples, frames, clockShifts, timingWarnings: Int
     let timing: FrameTiming
     let timingCheck: String
+    let device: DeviceSummary?
 }
 
 private enum Stream: String, CaseIterable {
@@ -443,7 +444,7 @@ final class SessionWriter {
         }
     }
 
-    func finish(_ reason: SessionEnd, uptime: Double, utc: Date) throws {
+    func finish(_ reason: SessionEnd, uptime: Double, utc: Date, device: DeviceSummary? = nil) throws {
         guard !closed else { throw RecordingError.closed }
         do {
             if frameCount == 0 && (reason == .stopped || reason == .timeLimit) {
@@ -464,7 +465,8 @@ final class SessionWriter {
                                    samples: frameCount * Stream.allCases.count,
                                    frames: frameCount, clockShifts: shifts, timingWarnings: timingWarnings,
                                    timing: timing,
-                                   timingCheck: timing.check(session: id, elapsedNs: end - start, shifts: shifts))
+                                   timingCheck: timing.check(session: id, elapsedNs: end - start, shifts: shifts),
+                                   device: device?.finished(elapsed: end - start))
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             encoder.keyEncodingStrategy = .convertToSnakeCase

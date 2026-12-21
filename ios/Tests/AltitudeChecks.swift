@@ -51,6 +51,7 @@ extension CaptureTests {
         let test = try Fixture(parent, sensors: Set(RawSensor.allCases), altimeter: source)
         source.wait()
         precondition(test.run.progress.altitude == .waiting)
+        test.run.observe(DeviceReading(percent: 76, battery: .charging, heat: .fair, lowPower: true))
         for second in 1...7 {
             let t = Double(second)
             for sensor in RawSensor.allCases { test.source.raw(t - 0.05, sensor: sensor) }

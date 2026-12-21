@@ -34,9 +34,10 @@ struct RecordingStorage: Sendable {
         #endif
     }
 
-    func below(_ threshold: Int64, at directory: URL) -> Bool {
-        guard let bytes = available(directory), bytes >= 0 else { return false }
-        return bytes < threshold
+    func checkedCapacity(_ threshold: Int64, at directory: URL) throws -> Int64? {
+        guard let bytes = available(directory), bytes >= 0 else { return nil }
+        guard bytes >= threshold else { throw CaptureError.lowStorage }
+        return bytes
     }
 }
 
@@ -45,6 +46,7 @@ struct CaptureProgress: Sendable {
     let pending: Int
     let elapsed: Double
     let accepting: Bool
+    let device: DeviceSummary?
     let sensors: [RawSensor: SensorStatus]
     let altitude: AltitudeStatus?
     var acceleration: SensorStatus? { sensors[.accelerometer] }
@@ -77,6 +79,8 @@ final class MotionCapture: @unchecked Sendable {
     private let parent: URL
     private var nextStorageCheck: Double
     private var checkingStorage = false
+    private var space = DeviceSpace()
+    private var device: DeviceSummary?
     private let controls = DispatchQueue(label: "com.snkisk.ski.motion-control")
     private let queue: DispatchQueue
     private let requestedHz: Int
@@ -102,7 +106,7 @@ final class MotionCapture: @unchecked Sendable {
          completion: @escaping @Sendable (CaptureResult) -> Void) throws {
         guard source.available else { throw CaptureError.unavailable }
         precondition(limit > 0)
-        guard !storage.below(RecordingStorage.startBytes, at: parent) else { throw CaptureError.lowStorage }
+        space.update(try storage.checkedCapacity(RecordingStorage.startBytes, at: parent))
         self.parent = parent
         self.storage = storage
         let initial = now()
@@ -170,7 +174,22 @@ final class MotionCapture: @unchecked Sendable {
         defer { lock.unlock() }
         return CaptureProgress(accepted: accepted, pending: pending,
                                elapsed: max(0, now().uptime - start), accepting: accepting,
-                               sensors: statuses, altitude: altitude?.status)
+                               device: device, sensors: statuses, altitude: altitude?.status)
+    }
+
+    // The phone reads UIKit before taking this lock. Never wait for a reading
+    // when an automatic stop wins the race.
+    func observe(_ reading: DeviceReading, final: Bool = false) {
+        lock.withLock {
+            guard started, accepting, reading.valid,
+                  let instant = try? SessionWriter.nanoseconds(now().uptime), instant >= writer.start else { return }
+            let offset = instant - writer.start
+            if device == nil {
+                device = DeviceSummary(session: writer.id, reading: reading, offset: offset, space: space)
+            } else {
+                device?.observe(reading, offset: offset, final: final)
+            }
+        }
     }
 
     func stop() { end(.stopped) }
@@ -209,6 +228,8 @@ final class MotionCapture: @unchecked Sendable {
         let stamp = now()
         checkingStorage = false
         nextStorageCheck = stamp.uptime + 5
+        space.update(available)
+        device?.space = space
         guard let available, available >= 0 else { return }
         if available < SensorCapture.reserveBytes {
             for feed in feeds { feed.end(.lowStorage) }
@@ -271,17 +292,18 @@ final class MotionCapture: @unchecked Sendable {
         } else {
             stamp = SensorCapture.finishRecording(feeds, trigger: trigger, now: now)
         }
+        let summary = device
         timer.cancel()
         // Stop sensor delivery promptly even if the disk queue is blocked.
         controls.async { [self] in
             source.stop()
-            queue.async { [self] in finalize(reason, stamp) }
+            queue.async { [self] in finalize(reason, stamp, summary) }
         }
     }
 
-    private func finalize(_ reason: SessionEnd, _ stamp: MotionTime) {
+    private func finalize(_ reason: SessionEnd, _ stamp: MotionTime, _ summary: DeviceSummary?) {
         if !writeFailed {
-            do { try writer.finish(reason, uptime: stamp.uptime, utc: stamp.utc) }
+            do { try writer.finish(reason, uptime: stamp.uptime, utc: stamp.utc, device: summary) }
             catch { writeFailed = true }
         }
         let frames = writer.frameCount

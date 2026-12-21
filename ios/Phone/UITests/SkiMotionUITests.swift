@@ -124,6 +124,9 @@ final class SkiMotionUITests: XCTestCase {
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app)
         XCTAssertFalse(placement.exists)
+        let deviceLive = app.descendants(matching: .any)["deviceLive"]
+        XCTAssertTrue(deviceLive.waitForExistence(timeout: 6))
+        XCTAssertTrue(deviceLive.label.contains("80%"))
         XCTAssertFalse(app.descendants(matching: .any)["displayHeld"].exists)
         XCTAssertFalse(app.buttons["history"].isEnabled)
         app.buttons["capture"].tap()
@@ -133,6 +136,13 @@ final class SkiMotionUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["savedPlacement"].label.contains("胸"))
         let recorded = app.staticTexts["recordingApp"].label
         XCTAssertTrue(recorded.contains("0.1.0") && recorded.contains("ビルド 1"))
+        let device = app.buttons["device"]
+        XCTAssertTrue(device.waitForExistence(timeout: 6))
+        device.tap()
+        let deviceSummary = app.descendants(matching: .any)["deviceDetails"]
+        XCTAssertTrue(deviceSummary.waitForExistence(timeout: 6))
+        XCTAssertTrue(deviceSummary.label.contains("ZIPには含みません"))
+        device.tap()
         let timing = app.buttons["timing"]
         XCTAssertTrue(timing.isEnabled)
         timing.tap()

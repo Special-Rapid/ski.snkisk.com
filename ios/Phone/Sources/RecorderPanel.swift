@@ -273,6 +273,10 @@ struct RecorderPanel: View {
                             Text("通常の記録は続いています。").font(.subheadline)
                         }
                     }
+                    if model.phase == .recording, let summary = model.progress?.device {
+                        Divider()
+                        DevicePanel(summary: summary, live: true)
+                    }
                     if model.phase == .recording && model.keepDisplayOn {
                         Label("画面の自動消灯を一時的にオフにしています", systemImage: "sun.max")
                             .font(.subheadline).accessibilityIdentifier("displayHeld")

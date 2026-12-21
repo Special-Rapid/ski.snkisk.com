@@ -61,6 +61,7 @@ struct SavedSession: Identifiable, Sendable {
     let warnings: Int
     let timing: FrameTiming?
     let clockShifts: Int?
+    let device: DeviceSummary?
     let requestedSensors: [RawSensor]
     let summaries: [RawSensor: SensorSummary]
     let requestedAltitude: Bool
@@ -92,6 +93,8 @@ struct SavedSession: Identifiable, Sendable {
     }
 
     private struct LocalStop: Decodable { let stop_detail: String }
+
+    private struct Conditions: Decodable { let device: DeviceSummary }
 
     private struct Details: Decodable {
         let timing: FrameTiming
@@ -139,6 +142,7 @@ struct SavedSession: Identifiable, Sendable {
             warnings = 0
             timing = nil
             clockShifts = nil
+            device = nil
             summaries = [:]
             altitude = nil
             return
@@ -175,6 +179,12 @@ struct SavedSession: Identifiable, Sendable {
         // Optional details cannot invalidate an otherwise shareable legacy recording.
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        if let marker, let item = try? decoder.decode(Conditions.self, from: marker).device,
+           item.valid(session: header.session_id, elapsed: elapsed) {
+            device = item
+        } else {
+            device = nil
+        }
         if let marker, let details = try? decoder.decode(Details.self, from: marker),
            (0...(frames + 1)).contains(details.clockShifts),
            details.timing.matches(frames: frames, warnings: warnings, elapsedNs: elapsed),
