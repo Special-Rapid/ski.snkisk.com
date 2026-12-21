@@ -21,6 +21,7 @@ TOOLS = {
     "evaluate_turns": ["a", "b", "c", "--algorithm", "test-v1", "--tolerance-ms", "50"],
     "review_rhythm": ["a", "b"],
     "travel_quality": ["a.zip"],
+    "pressure_change": ["a.zip"],
     "device_report": ["a.zip"],
     "verify_backup": ["a.zip"],
     "recover_motion": ["a.zip"],
