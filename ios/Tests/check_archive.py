@@ -120,3 +120,5 @@ if __name__ == "__main__":
         if exporter:
             from check_export import verify_exports
             verify_exports(exporter, *sessions)
+            from check_recovery import verify_recovery
+            verify_recovery(exporter, altitude)

@@ -21,6 +21,7 @@ private final class ChannelRows {
         "duplicate", "receipt_reversed", "gap"
     ]
     private let channel: String
+    private let recovering: Bool
     private let input: FileHandle
     private let output: FileHandle
     private var buffer = Data()
@@ -28,7 +29,8 @@ private final class ChannelRows {
     private var columnCount = 0
     private var previous: (measured: Int64, received: Int64)?
 
-    init(_ name: String, session: URL, work: URL) throws {
+    init(_ name: String, session: URL, work: URL, recovering: Bool = false) throws {
+        self.recovering = recovering
         channel = name
         input = try FileHandle(forReadingFrom: session.appendingPathComponent(name + ".csv"))
         let target = work.appendingPathComponent(name + ".csv")
@@ -36,7 +38,8 @@ private final class ChannelRows {
         output = try FileHandle(forWritingTo: target)
         guard let header = try line() else { throw ArchiveFailure.incompleteSession }
         let names = header.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-        guard names.starts(with: Self.columns), names.count <= 32 else {
+        guard names.starts(with: Self.columns), names.count <= 32,
+              !recovering || names == Self.columns else {
             throw ArchiveFailure.inconsistentData
         }
         columnCount = names.count
@@ -66,10 +69,18 @@ private final class ChannelRows {
         let received: Int64
         let status: Substring
         let values: String
+        let utc: Substring
     }
 
     func read(id: String, sequence: Int, start: Int64, duration: Int64) throws -> Row {
-        guard let text = try line() else { throw ArchiveFailure.incompleteSession }
+        guard let row = try next(id: id, sequence: sequence, start: start, duration: duration) else {
+            throw ArchiveFailure.incompleteSession
+        }
+        return row
+    }
+
+    func next(id: String, sequence: Int, start: Int64, duration: Int64) throws -> Row? {
+        guard let text = try line() else { return nil }
         let fields = text.split(separator: ",", omittingEmptySubsequences: false)
         guard fields.count == columnCount, fields[0] == id, fields[1] == channel,
               Int(fields[2]) == sequence,
@@ -79,14 +90,22 @@ private final class ChannelRows {
               !fields[8].isEmpty,
               fields[8].split(separator: "|", omittingEmptySubsequences: false).allSatisfy(Self.flags.contains)
         else { throw ArchiveFailure.inconsistentData }
-        // Single-channel shares retain flags from the complete input,
-        // including samples that precede the export window.
+        if recovering {
+            guard fields[2] == String(sequence), fields[3] == String(native),
+                  fields[4] == String(measured), fields[5] == String(received),
+                  fields[6].utf8.count == 24, fields[6].last == "Z", fields[7].isEmpty,
+                  let seconds = Double(fields[10]), seconds.isFinite, seconds >= 0,
+                  Int64(exactly: (seconds * 1e9).rounded()) == native else {
+                throw ArchiveFailure.inconsistentData
+            }
+        }
+        // Flags refer to the original sequence, including pre-start rows.
         let altitude = channel == "altimeter"
         if altitude && (measured < 0 || received < 0) {
             // Never drop the event that defined the device's relative zero.
             throw ArchiveFailure.inconsistentData
         }
-        if SessionArchive.Sensor(rawValue: channel) != nil {
+        if recovering || SessionArchive.Sensor(rawValue: channel) != nil {
             guard (-start...Int64.max - start).contains(received) else {
                 throw ArchiveFailure.inconsistentData
             }
@@ -119,8 +138,16 @@ private final class ChannelRows {
         if altitude {
             guard let kPa = Double(numbers[1]), kPa > 0 else { throw ArchiveFailure.inconsistentData }
         }
+        let canonical = numbers.joined(separator: " ")
+        if recovering {
+            guard fields[9] == canonical else { throw ArchiveFailure.inconsistentData }
+            if channel == "attitude" {
+                let norm = sqrt(values.compactMap { Double($0) }.reduce(0) { $0 + $1 * $1 })
+                guard abs(norm - 1) <= 0.001 else { throw ArchiveFailure.inconsistentData }
+            }
+        }
         return Row(measured: measured, received: received, status: fields[8],
-                   values: numbers.joined(separator: " "))
+                   values: canonical, utc: fields[6])
     }
 
     func append(_ row: Row, id: String, sequence: Int) throws {
@@ -134,6 +161,10 @@ private final class ChannelRows {
 
     func finish() throws {
         guard try line() == nil else { throw ArchiveFailure.inconsistentData }
+        try finishPrefix()
+    }
+
+    func finishPrefix() throws {
         try output.write(contentsOf: pending)
         try output.close()
         try input.close()
@@ -141,6 +172,80 @@ private final class ChannelRows {
 }
 
 enum RelativeRows {
+    struct Prefix {
+        let id = UUID().uuidString.lowercased()
+        var frames = 0
+        var excluded = 0
+        var lastNs: Int64 = 0
+        var warnings = 0
+        var boundary = SessionArchive.RecoveryBoundary.availableEnd
+    }
+
+    /// Commit a frame to the temporary projection only after checking all four
+    /// streams. Read errors and output errors abort the job, never shorten it.
+    static func recover(session: URL, work: URL, id: String, start: Int64,
+                        check: () throws -> Void) throws -> Prefix {
+        let streams = try SessionArchive.channels.map {
+            try ChannelRows($0, session: session, work: work, recovering: true)
+        }
+        var prefix = Prefix()
+        let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        var finished = false
+        while !finished {
+            try check()
+            try archivePool {
+                for _ in 0..<128 {
+                    let index = prefix.frames + prefix.excluded + 1
+                    let frame: [ChannelRows.Row]
+                    do {
+                        frame = try streams.compactMap {
+                            try $0.next(id: id, sequence: index, start: start, duration: 10_800_000_000_000)
+                        }
+                    } catch ArchiveFailure.incompleteSession {
+                        prefix.boundary = .partialRow
+                        finished = true
+                        break
+                    } catch ArchiveFailure.inconsistentData {
+                        prefix.boundary = .inconsistentRow
+                        finished = true
+                        break
+                    }
+                    guard let first = frame.first else {
+                        finished = true
+                        break
+                    }
+                    guard frame.count == streams.count else {
+                        prefix.boundary = .unequalLengths
+                        finished = true
+                        break
+                    }
+                    guard (try? stamp.parse(String(first.utc))) != nil, frame.allSatisfy({
+                        $0.measured == first.measured && $0.received == first.received
+                            && $0.status == first.status && $0.utc == first.utc
+                    }), prefix.frames == 0 || min(first.measured, first.received) >= 0 else {
+                        prefix.boundary = .inconsistentRow
+                        finished = true
+                        break
+                    }
+                    guard index <= 2_000_000 else { throw ArchiveFailure.inconsistentData }
+                    if min(first.measured, first.received) < 0 {
+                        prefix.excluded += 1
+                        continue
+                    }
+                    prefix.frames += 1
+                    prefix.lastNs = max(prefix.lastNs, first.measured, first.received)
+                    if first.status != "ok" { prefix.warnings += 1 }
+                    for (stream, row) in zip(streams, frame) {
+                        try stream.append(row, id: prefix.id, sequence: prefix.frames)
+                    }
+                }
+            }
+        }
+        guard prefix.frames > 0 else { throw ArchiveFailure.incompleteSession }
+        for stream in streams { try stream.finishPrefix() }
+        return prefix
+    }
+
     struct AltitudeReference {
         let elapsed: Int64
         let meters: Double
