@@ -3,12 +3,13 @@ import XCTest
 
 final class SkiMotionUITests: XCTestCase {
     @MainActor
-    private func launch(synthetic: Bool, large: Bool = false) -> XCUIApplication {
+    private func launch(synthetic: Bool, large: Bool = false, recovery: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
         if synthetic { app.launchArguments.append("-ski-synthetic-fixture") }
         if large { app.launchArguments.append("-ski-large-fixture") }
+        if recovery { app.launchArguments.append("-ski-recovery-fixture") }
         app.launch()
         XCTAssertTrue(app.buttons["capture"].waitForExistence(timeout: 15))
         return app
@@ -115,6 +116,31 @@ final class SkiMotionUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed)
         app.buttons["history"].tap()
         XCTAssertTrue(app.staticTexts["emptyHistory"].waitForExistence(timeout: 6))
+        closeHistory(in: app)
+    }
+
+    @MainActor
+    func testUnfinishedRecordingOffersReviewBeforeSharing() {
+        let app = launch(synthetic: true, recovery: true)
+        app.buttons["history"].tap()
+        let action = app.buttons["attemptRecovery"]
+        XCTAssertTrue(action.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["export"].exists)
+        XCTAssertFalse(app.buttons["shareRecovery"].exists)
+        action.tap()
+        let count = app.staticTexts["recoveryFrames"]
+        XCTAssertTrue(count.waitForExistence(timeout: 8))
+        XCTAssertTrue(count.label.contains("128"))
+        XCTAssertTrue(app.buttons["shareRecovery"].isEnabled)
+        XCTAssertFalse(app.buttons["inspectRecording"].isEnabled)
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "回収できた範囲"
+        image.lifetime = .keepAlways
+        add(image)
+        app.buttons["discardRecovery"].tap()
+        XCTAssertTrue(action.waitForExistence(timeout: 6))
+        XCTAssertFalse(count.exists)
+        XCTAssertTrue(app.buttons["inspectRecording"].isEnabled)
         closeHistory(in: app)
     }
 

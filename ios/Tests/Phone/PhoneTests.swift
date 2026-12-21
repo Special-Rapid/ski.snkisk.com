@@ -442,6 +442,7 @@ struct PhoneTests {
         try await checkAltitude(store)
         try await checkRemoval(store)
         try await checkDevice(store)
+        try await checkRecovery(store)
         print("Verified phone availability, foreground loss, storage, stop races, rates, late callbacks, history and ZIP lifetime.")
     }
 }

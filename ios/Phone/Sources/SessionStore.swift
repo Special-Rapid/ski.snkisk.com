@@ -62,6 +62,7 @@ struct SavedSession: Identifiable, Sendable {
     let timing: FrameTiming?
     let clockShifts: Int?
     let device: DeviceSummary?
+    let canRecover: Bool
     let requestedSensors: [RawSensor]
     let summaries: [RawSensor: SensorSummary]
     let requestedAltitude: Bool
@@ -127,6 +128,11 @@ struct SavedSession: Identifiable, Sendable {
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         date = header.flatMap { formatter.date(from: $0.start_utc) }
         rate = header?.requested_hz
+        canRecover = marker == nil && date != nil && header?.schema == 1
+            && header?.source == "iOS Core Motion" && UUID(uuidString: header?.session_id ?? "") != nil
+            && [25, 50, 100].contains(rate ?? 0) && directory.lastPathComponent.hasPrefix("ski-session-")
+            && header?.session_id == String(directory.lastPathComponent.dropFirst("ski-session-".count))
+            && SessionArchive.canAttemptRecovery(directory)
         guard let header, header.schema == 1, header.source == "iOS Core Motion", date != nil,
               UUID(uuidString: header.session_id) != nil,
               directory.lastPathComponent == "ski-session-" + header.session_id,
@@ -220,11 +226,16 @@ private extension AltitudeSummary {
 struct SharedLog: Identifiable, Sendable {
     let id: URL
     let use: SessionUse
+    let session: URL
+    let recovery: SessionArchive.Recovery?
+
     func discard() {
         try? FileManager.default.removeItem(at: id.deletingLastPathComponent())
         use.end()
     }
 }
+
+enum RecoveryIssue: Error { case busy, unavailable }
 
 struct SessionStore: Sendable {
     let records: URL
@@ -251,22 +262,37 @@ struct SessionStore: Sendable {
         }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
-    func export(_ session: SavedSession, sensor: ShareSensor? = nil) throws -> SharedLog {
+    func export(_ session: SavedSession, sensor: ShareSensor? = nil, recovering: Bool = false) throws -> SharedLog {
         try Task.checkCancellation()
-        guard let use = SessionUse(self), session.canShare(sensor),
-              session.id.deletingLastPathComponent().standardizedFileURL.path == records.standardizedFileURL.path
+        let eligible = recovering ? (sensor == nil && session.canRecover) : session.canShare(sensor)
+        guard eligible, session.id.deletingLastPathComponent().standardizedFileURL.path == records.standardizedFileURL.path
         else { throw ArchiveFailure.incompleteSession }
+        guard let use = SessionUse(self, exclusive: recovering) else {
+            if recovering { throw RecoveryIssue.busy }
+            throw ArchiveFailure.incompleteSession
+        }
         let folder = temporary.appendingPathComponent("ski-share-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         do {
             let url: URL
-            if let sensor {
+            var preview: SessionArchive.Recovery?
+            if recovering {
+                let attributes = try FileManager.default.attributesOfItem(atPath: session.id.path)
+                guard attributes[.type] as? FileAttributeType == .typeDirectory else {
+                    throw ArchiveFailure.incompleteSession
+                }
+                let recovered: SessionArchive.Recovery
+                do { recovered = try SessionArchive.recover(session: session.id, in: folder) }
+                catch is ArchiveFailure { throw RecoveryIssue.unavailable }
+                preview = recovered
+                url = recovered.url
+            } else if let sensor {
                 url = try SessionArchive.writeSensor(sensor, session: session.id, in: folder)
             } else {
                 url = try SessionArchive.write(session: session.id, in: folder)
             }
             try Task.checkCancellation()
-            return SharedLog(id: url, use: use)
+            return SharedLog(id: url, use: use, session: session.id, recovery: preview)
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error

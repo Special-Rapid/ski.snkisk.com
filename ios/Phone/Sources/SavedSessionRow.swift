@@ -1,3 +1,4 @@
+import SkiMotionArchive
 import SwiftUI
 
 struct SavedSessionRow: View {
@@ -11,6 +12,9 @@ struct SavedSessionRow: View {
     var preparingSensor: ShareSensor?
     var inspect: (() -> Void)? = nil
     var inspecting = false
+    var recover: (() -> Void)?
+    var recovery: SessionArchive.Recovery?
+    var shareRecovery: ((URL) -> Void)?
     @State private var showingQuality = false
     @State private var showingDevice = false
     @Environment(\.colorScheme) private var scheme
@@ -140,6 +144,12 @@ struct SavedSessionRow: View {
                         .accessibilityIdentifier("altimeterDetails")
                 }
                 if !session.canShare { Text("共有できるデータがありません。") }
+            } else if session.canRecover {
+                Text("終了情報がありません。").font(.headline).foregroundStyle(colors.warning)
+                if !preparing && recovery == nil {
+                    Text("4種類の動きがそろった先頭部分だけを回収用ZIPにまとめます。元の記録は残ります。")
+                        .font(.subheadline)
+                }
             } else {
                 Text("保存の完了を確認できないため共有できません。").foregroundStyle(colors.warning)
             }
@@ -157,9 +167,17 @@ struct SavedSessionRow: View {
             if preparing {
                 HStack {
                     ProgressView()
-                    Text(preparingSensor.map { $0.title + "のZIPを作成中" } ?? "ZIPを作成中")
+                    Text(session.canRecover ? "回収できる範囲を確認中" : (preparingSensor.map { $0.title + "のZIPを作成中" } ?? "ZIPを作成中"))
                 }
                 Button("作成を取り消す", action: cancel).frame(minHeight: 44)
+            } else if let recovery, let shareRecovery {
+                RecoveryDetails(file: recovery, cancel: cancel, share: shareRecovery)
+            } else if session.canRecover, let recover {
+                Button(action: recover) {
+                    Label("回収できる範囲を確認", systemImage: "doc.text.magnifyingglass")
+                        .font(.headline).frame(minHeight: 44).multilineTextAlignment(.leading)
+                }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
+                    .accessibilityIdentifier("attemptRecovery")
             } else if session.canShare {
                 Button { request(nil) } label: {
                     Label(session.requestedSensors.isEmpty && !session.requestedAltitude ? "ZIPを共有" : "通常の4種類を共有", systemImage: "square.and.arrow.up")
@@ -196,6 +214,47 @@ struct SavedSessionRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 12)
+    }
+}
+
+struct RecoveryDetails: View {
+    let file: SessionArchive.Recovery
+    let cancel: () -> Void
+    let share: (URL) -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    private var boundary: String {
+        switch file.boundary {
+        case .availableEnd: "保存されていた最後の行まで照合しました。"
+        case .unequalLengths: "種類によって保存できた件数が違うため、4種類がそろうところで区切りました。"
+        case .partialRow: "書きかけの行の手前で区切りました。"
+        case .inconsistentRow: "記録の内容が一致しなくなったところで区切りました。"
+        }
+    }
+
+    var body: some View {
+        let colors = PhonePalette(scheme)
+        VStack(alignment: .leading, spacing: 8) {
+            Text("回収できた範囲").font(.headline)
+            Text("4種類の動き　\(file.frames) フレーム")
+                .font(.body.monospacedDigit()).accessibilityIdentifier("recoveryFrames")
+            Text("最後の観測は開始から \(String(format: "%.3f", Double(file.lastNs) / 1e9)) 秒後です。")
+            Text(boundary)
+            if file.excluded > 0 { Text("開始前の \(file.excluded) フレームを除きました。") }
+            if file.warnings > 0 {
+                Text("時刻に注意が必要なフレームが \(file.warnings) 件あります。").foregroundStyle(colors.warning)
+            }
+            Text("終了時刻と失われた範囲は分かりません。").fontWeight(.semibold).foregroundStyle(colors.warning)
+            Text("動きと経過時間、回収結果だけを共有します。日時、メモ、追加の測定は含みません。共有先を確認してください。")
+            Button { share(file.url) } label: {
+                Label("回収用ZIPを共有", systemImage: "square.and.arrow.up")
+                    .font(.headline).multilineTextAlignment(.leading).frame(minHeight: 44)
+            }.buttonStyle(.plain).foregroundStyle(colors.teal).accessibilityIdentifier("shareRecovery")
+            Button("共有せずに閉じる", action: cancel).frame(minHeight: 44)
+                .foregroundStyle(colors.teal).accessibilityIdentifier("discardRecovery")
+        }
+        .font(.subheadline).foregroundStyle(colors.ink)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
