@@ -61,6 +61,23 @@ The default command only reads the file. It checks the archive directory, member
 
 Exit 1 returns the interrupted report, including when every available line is readable. Exit 2 returns no row totals if the archive is corrupt, unsupported, changed during reading or above the transfer limits. Ctrl+C cancels with exit 130. For normal or time-limit stops, use the ordinary transfer check and replay commands.
 
+### Save one private recovery copy
+
+After reading the report, specify one active motion stream and a **new** destination together. Keep this file private. All twelve motion channels are eligible, including magnetic field, pressure and north-referenced rotations that can reveal information about the surroundings.
+
+```sh
+python3 -B analysis/recover_motion.py interrupted.zip --stream gyroscope --output recovered-gyro.zip
+```
+
+The recovery ZIP is for offline inspection. It contains exactly two files.
+
+- `interrupted.csv` retains the verified prefix in row order with sequence, measurement and receipt times in elapsed nanoseconds, accuracy, recorded status and space-separated native values. Negative times and timing anomalies remain visible. There is no interpolation, unit conversion, ID, absolute time, location, device information, annotation or second sensor.
+- `recovery.json` identifies the `interrupted-android-motion` format, version 1, stream, interruption reason, row count, final elapsed times, warning count and first unreadable boundary. A partial copy is ineligible for normal replay.
+
+On success the command returns **1** with `status=interrupted` and `recovery.status=saved`. The source remains incomplete. Exit 2 indicates that no recovery was confirmed. A missing or empty stream, rejected archive, changed source or write failure cannot replace an existing file. Use a new destination on a local filesystem supporting hard links.
+
+The tool stages the ZIP under a private `.ski-recovery-*` folder beside the destination, flushes it, reads it back and rechecks the source. Creating a hard link at the requested path commits the complete file without replacing any existing entry. Canceling before that step leaves no published copy. After a crash or forced exit, check the destination before retrying. An abandoned staging folder can contain private data. Remove only the temporary folder belonging to a stopped run.
+
 ## Android device snapshots
 
 ```sh
