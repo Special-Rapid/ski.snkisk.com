@@ -24,6 +24,7 @@ TOOLS = {
     "travel_quality": ["a.zip"],
     "pressure_change": ["a.zip"],
     "device_report": ["a.zip"],
+    "screen_check": ["a.zip"],
     "verify_backup": ["a.zip"],
     "recover_motion": ["a.zip"],
 }

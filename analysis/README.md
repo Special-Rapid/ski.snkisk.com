@@ -78,6 +78,24 @@ On success the command returns **1** with `status=interrupted` and `recovery.sta
 
 The tool stages the ZIP under a private `.ski-recovery-*` folder beside the destination, flushes it, reads it back and rechecks the source. Creating a hard link at the requested path commits the complete file without replacing any existing entry. Canceling before that step leaves no published copy. After a crash or forced exit, check the destination before retrying. An abandoned staging folder can contain private data. Remove only the temporary folder belonging to a stopped run.
 
+## Review an Android screen-off trial
+
+Record at a single requested rate with the accelerometer and gyroscope for at least 30 continuous minutes with the screen off. Stop from the notification. Keep the standard ZIP and a second copy private. This read-only check combines the transfer report, screen-off measurements and phone status without scanning the motion CSVs twice.
+
+```sh
+python3 -B analysis/screen_check.py android.zip --copy /other/volume/android.zip --progress
+python3 -B analysis/screen_check.py android.zip --copy /other/volume/android.zip --json
+```
+
+The default text is Japanese. Use `--json` for the `screen-check-v1` report. `--progress` writes counters to stderr. The copy is optional. Missing or unreadable copies need review. The [transfer check](#check-a-transfer-and-a-second-copy) limits apply. Keep aggregates private, since activity patterns can be identifying.
+
+- **Recording and copies.** Check the CRC result, file inventory, counts and completion separately. A byte-for-byte match can be another file on the same filesystem. Even different filesystems can share the same drive. Confirm physical separation yourself.
+- **Coverage.** Pauses split the screen-off period. The summary uses the first longest uninterrupted interval for each active stream's sample count, measured Hz and maximum measurement gap including edges. Check that device snapshots indicate a noninteractive phone in this interval. A conflicting observation or no supporting observation needs review. The existing 250 ms coverage check still applies to all intervals. A 5 Hz stream can satisfy the gap check. The accelerometer and gyroscope also need a measured mean of at least 80% of their requested rate in the longest interval. This is a provisional screening threshold. Compare integer measurement intervals against `sample_span_ns` (last minus first measurement time) before rounding for display. A changed request, unreliable timing or missing primary stream requires review. A pressure sensor may have a much slower cadence. Check other streams individually.
+- **Time and phone status.** Early receipts, timing warnings, battery change in percentage points and the highest reported thermal state cover the entire recording. They include time outside the selected interval. Missing battery data, unsupported thermal readings, reported thermal restrictions or incomplete observations need review. Battery use from other apps or charging can affect the result.
+- **Exit codes.** 0 means no checklist items are flagged. 1 lists sections needing attention in `needs_review`, including a missing copy, same filesystem or incomplete session. 2 means no reliable summary could be produced. 130 indicates cancellation. Keep the original ZIP in every case.
+
+This checklist cannot tell a simulator from a physical phone or establish field readiness. Use the detailed commands to inspect a warning, evaluate other test conditions or compare separate recording intervals.
+
 ## Android device snapshots
 
 ```sh

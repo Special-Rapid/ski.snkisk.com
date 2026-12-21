@@ -1,0 +1,257 @@
+"""Summarize a private Android screen-off trial and its optional second copy."""
+import json
+from pathlib import Path
+import sys
+import time
+from zipfile import ZipFile
+
+import device_report
+from private_args import PrivateParser
+from session_quality import SECOND, number, read_csv, read_json, require, timeline
+from verify_backup import (MAX_BYTES, READ_ERRORS, Progress, compare, identity,
+                           recording, snapshot)
+from waveform import LimitError, limit
+
+
+MIN_DURATION = 1800 * SECOND
+PRIMARY = ("accelerometer", "gyroscope")
+MIN_NUMERATOR, MIN_DENOMINATOR = 4, 5
+
+
+def stream_detail(item, requested):
+    windows = item["screen_off"]
+    window = max(windows, key=lambda w: w["duration_ns"], default={})
+    span = window.get("sample_span_ns")
+    measured = (window["count"] - 1) * SECOND / span if span else None
+    rates = {segment["requested_hz"] for segment in item["segments"]}
+    stable = requested in (25, 50, 100) and rates == {requested}
+    ratio = measured / requested if measured is not None and stable and not item["issues"] else None
+    return {
+        "samples": window.get("count"), "measured_hz": measured,
+        "max_gap_ns": window.get("max_gap_including_edges_ns"),
+        "within_gap_limit": window.get("within_gap_limit"),
+        "requested_hz": requested if stable else None,
+        "sample_span_ns": span, "fraction_of_request": ratio,
+        "whole_session_early_receipts": item["early_receipts"],
+        "whole_session_issues": item["issues"],
+    }
+
+
+def screen_detail(quality):
+    streams = {name: stream_detail(item, quality["requested_hz"])
+               for name, item in quality["streams"].items()}
+    reasons = set(quality["issues"])
+    if quality["longest_screen_off_ns"] < MIN_DURATION:
+        reasons.add("need_30_minutes")
+    low, unknown = [], []
+    for name in PRIMARY:
+        item = streams.get(name)
+        if not item or item["fraction_of_request"] is None:
+            unknown.append(name)
+        # Compare integer counts and nanoseconds. A rounded 40 Hz can be below 80% of 50 Hz.
+        elif ((item["samples"] - 1) * SECOND * MIN_DENOMINATOR
+              < item["sample_span_ns"] * item["requested_hz"] * MIN_NUMERATOR):
+            low.append(name)
+    if low:
+        reasons.add("low_primary_rate")
+    if unknown:
+        reasons.add("unknown_primary_rate")
+    if any(state == "failed" for state in quality["inactive"].values()):
+        reasons.add("registration_failed")
+    if quality["screen_off_status"] != "within_gap_limit":
+        reasons.add("coverage_needs_review")
+    return {
+        "longest_ns": quality["longest_screen_off_ns"], "gap_limit_ns": quality["gap_limit_ns"],
+        "minimum_ns": MIN_DURATION, "minimum_primary_fraction": MIN_NUMERATOR / MIN_DENOMINATOR,
+        "low_rate": low, "unknown_rate": unknown, "inactive": quality["inactive"],
+        "unselected": quality["unselected"], "streams": streams, "reasons": sorted(reasons),
+    }
+
+
+def device_detail(source):
+    try:
+        info = device_report.inspect(source)
+    except LimitError:
+        raise
+    except READ_ERRORS:
+        return {"status": "unverified"}
+    if info["status"] != "recorded":
+        return {"status": info["status"]}
+    thermal = info.get("thermal_status", {})
+    battery = info.get("battery_percent", {})
+    level = thermal.get("highest")
+    unsupported = thermal.get("unsupported", 0)
+    if unsupported and unsupported == info["observations"]:
+        level = "unsupported"
+    return {
+        "status": info["status"], "observations": info["observations"],
+        "battery_change_points": battery.get("change"), "peak_thermal": level,
+        "unsupported_readings": unsupported, "issues": info["issues"],
+    }
+
+
+def observed_screen(source, duration, deadline):
+    # A screen-off event alone cannot rule out a later wake with a missing transition.
+    # Compare snapshots with the same first longest interval used for sensor rates.
+    with ZipFile(source) as archive:
+        windows, _ = timeline(archive, read_json(archive, "end.json"), set())
+        if not windows:
+            return "unknown"
+        start, end = max(windows, key=lambda pair: pair[1] - pair[0])
+        require(end - start == duration)
+        limit(archive.getinfo(device_report.TABLE).file_size <= 8 * 1024**2)
+        off = 0
+        for i, row in enumerate(read_csv(archive, device_report.TABLE, device_report.BASE), 1):
+            limit(i <= device_report.MAX_ROWS and time.monotonic() <= deadline)
+            stamp = number(row["session_elapsed_ns"])
+            if start <= stamp < end:
+                if row["interactive"] == "true":
+                    return "conflict"
+                if row["interactive"] == "false":
+                    off += 1
+    return "observed" if off else "unknown"
+
+
+def trial(path, copy=None, verbose=False):
+    progress = Progress(verbose)
+    require(path.is_file())
+    with path.open("rb") as source:
+        before = snapshot(path, source)
+        limit(before.st_size <= MAX_BYTES)
+        transfer = {}
+        captured = recording(source, progress, transfer, include_android_quality=True)
+        require(transfer["platform"] == "android" and not captured.get("motion_only"))
+        report = {
+            "method": "screen-check-v1", "archive": transfer["archive"]["status"],
+            "recording": captured["status"], "end": captured["reason"],
+            "recording_problems": captured.get("problems", []),
+            "timing_warnings": captured.get("quality_warnings", []),
+        }
+        if "quality" in captured:
+            report["screen_off"] = screen_detail(captured["quality"])
+        report["device"] = device_detail(source)
+        if "screen_off" in report:
+            screen = report["screen_off"]
+            observed = "unknown"
+            if screen["longest_ns"] and report["device"]["status"] == "recorded":
+                observed = observed_screen(source, screen["longest_ns"], progress.deadline)
+            screen["device_observation"] = observed
+            if observed != "observed":
+                screen["reasons"].append("screen_" + observed)
+        report["copy"] = {"status": "not_requested"}
+        if copy is not None:
+            try:
+                report["copy"] = compare(source, before, copy, progress)
+            except LimitError:
+                raise
+            except READ_ERRORS:
+                report["copy"] = {"status": "unverified"}
+        require(identity(snapshot(path, source)) == identity(before))
+        progress.check("Finished", 1)
+
+    attention = []
+    if captured["status"] != "counts_match":
+        attention.append("recording")
+    if "screen_off" not in report or report["screen_off"]["reasons"]:
+        attention.append("screen_off")
+    device = report["device"]
+    if (device["status"] != "recorded" or device["issues"] or
+            device["battery_change_points"] is None or device["peak_thermal"] != "none" or
+            device["unsupported_readings"]):
+        attention.append("device")
+    if report["copy"] != {"status": "identical", "filesystem": "different"}:
+        attention.append("copy")
+    report["needs_review"] = attention
+    return report
+
+
+SECTIONS = {"recording": "終了状態・件数", "screen_off": "消灯中の測定",
+            "device": "端末状態", "copy": "コピー"}
+COPY_STATUS = {
+    "not_requested": "未指定", "same_file": "原本と同じファイル",
+    "identical": "内容は一致", "different": "内容が不一致", "unverified": "確認できません",
+}
+THERMAL = {"none": "制限の報告なし", "unsupported": "非対応", "light": "軽度", "moderate": "中程度",
+           "severe": "重度", "critical": "重大", "emergency": "緊急", "shutdown": "停止"}
+RECORDING = {"counts_match": "件数一致", "review": "件数や構成を要確認", "interrupted": "中断"}
+
+
+def show(report):
+    attention = "、".join(SECTIONS[key] for key in report["needs_review"])
+    print(f"要確認　{attention}" if attention else "集計上の要確認項目はありません")
+    print("ZIPのCRCを確認済み　" + RECORDING[report["recording"]])
+    if "missing_evidence" in report["recording_problems"]:
+        print("終了時の集計または確認用ファイルが不足しています。")
+    if "utc_clock_shift" in report["timing_warnings"]:
+        print("端末の時計と経過時間にずれがあります。")
+    copy = report["copy"]
+    where = {"same": "同じファイルシステム", "different": "別のファイルシステム"}
+    print("コピー　" + COPY_STATUS[copy["status"]], where.get(copy.get("filesystem"), ""))
+    print("別の機器にコピーできたかは保存先で確認してください。")
+    screen = report.get("screen_off")
+    if screen:
+        duration = screen["longest_ns"]
+        label = "30分以上" if duration >= MIN_DURATION else "30分未満"
+        print(f"最長の連続消灯　{duration // SECOND} 秒（{label}）")
+        if screen["device_observation"] == "conflict":
+            print("消灯区間に端末が操作可能だった記録があります。")
+        elif screen["device_observation"] == "unknown":
+            print("端末状態の記録からは消灯を確認できません。")
+        print("センサー　実測 / 指定　最大間隔（端を含む）　全体の受信先行")
+        for name, item in screen["streams"].items():
+            measured = item["measured_hz"]
+            requested = item["requested_hz"]
+            gap = item["max_gap_ns"]
+            rate = f"{measured:.8g} / {requested or '不明'} Hz" if measured is not None else "不明"
+            longest = f"{gap / 1e6:.2f} ms" if gap is not None else "不明"
+            detail = ""
+            if name in screen["low_rate"]:
+                threshold = requested * MIN_NUMERATOR // MIN_DENOMINATOR
+                if float(f"{measured:.8g}") >= threshold:
+                    rate = f"{threshold}未満 / {requested} Hz"
+                detail = "　指定の8割未満"
+            elif name in screen["unknown_rate"]:
+                detail = "　頻度比は不明"
+            if item["within_gap_limit"] is False:
+                detail += "　250 ms超または受信なし"
+            print(f"{name}　{rate}　{longest}　{item['whole_session_early_receipts']}件{detail}")
+        for name, state in screen["inactive"].items():
+            print(name, "非対応" if state == "unsupported" else "登録失敗")
+        for name in screen["unknown_rate"]:
+            if name not in screen["streams"] and name not in screen["inactive"]:
+                print(name, "対象に含まれていません")
+    else:
+        print("消灯中の測定を確認できません。中断した記録は原本を残してください。")
+    device = report["device"]
+    change = device.get("battery_change_points")
+    level = THERMAL.get(device.get("peak_thermal"), "不明")
+    battery = f"{change:+d}ポイント" if change is not None else "不明"
+    print(f"記録全体の端末状態　電池残量の変化 {battery}　熱状態 {level}")
+    if report["timing_warnings"] or device.get("issues") or report["recording_problems"]:
+        print("警告の詳細は --json で確認してください。")
+
+
+def main(argv=None):
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("archive", type=Path, help="Android standard ZIP for the indoor screen-off trial")
+    parser.add_argument("--copy", type=Path, help="Existing second copy to compare")
+    parser.add_argument("--progress", action="store_true")
+    parser.add_argument("--json", action="store_true", help="Print a machine-readable summary")
+    args = parser.parse_args(argv)
+    try:
+        report = trial(args.archive, args.copy, args.progress)
+        if args.json:
+            print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
+        else:
+            show(report)
+        return 1 if report["needs_review"] else 0
+    except KeyboardInterrupt:
+        print("確認を中止しました。", file=sys.stderr)
+        return 130
+    except READ_ERRORS:
+        print("確認できませんでした。Androidの標準ZIPと保存先を確認してください。", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

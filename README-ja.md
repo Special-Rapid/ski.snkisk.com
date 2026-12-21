@@ -80,7 +80,13 @@ python3 -B analysis/verify_backup.py /path/to/session.zip --copy /other/volume/s
 
 [転送の検証結果](analysis/README.md#check-a-transfer-and-a-second-copy)で `crc_checked`、`counts_match`、`identical` を確認します。同じドライブ内での複製はドライブ故障への備えにはなりません。問題が出ても原本を残してください。計測の品質は別に確認します。
 
-Androidの消灯テストで保存した標準ZIPに対し、次の2つを実行します。
+Androidの消灯テストでは、標準ZIPから[転送・コピー・連続消灯時間・頻度・端末状態をまとめて確認](analysis/README.md#review-an-android-screen-off-trial)できます。集計をJSONで取得する場合は `--json` を追加してください。
+
+```sh
+python3 -B analysis/screen_check.py /path/to/android.zip --copy /other/volume/android.zip --progress
+```
+
+区間ごとの頻度や端末の状態を詳しく調べる場合は、次の2つを実行します。
 
 ```sh
 python3 -B analysis/session_quality.py /path/to/android.zip --segments --min-screen-off-seconds 1800
