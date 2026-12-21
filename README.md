@@ -15,6 +15,8 @@ Use JDK 17, Android SDK 35 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK 
 
 On Android 8 or later, open Ski Motion while stationary. Use 記録条件を変更 to request 25, 50 (default) or 100 Hz and optionally describe how you carry the phone. Eight motion channels are selected by default. Under 追加のセンサー you can also request uncalibrated acceleration, gyroscope, magnetic field and the geomagnetic rotation vector. Selected channels are included in the standard ZIP. Scroll to 記録するセンサー and keep at least one available sensor checked.
 
+To reuse one setup, check 決定時に頻度とセンサーを保存 and tap 決定. Later, tap 保存した設定を呼び出す to review the rate and sensors before applying them. You can replace or remove the saved setup when confirming. Placement, screen-off mode and GPS stay separate. Cancel leaves both the saved setup and the current selection unchanged.
+
 Before recording, tap センサーを確認 then 5秒間試す. Keep the phone still to check each selected sensor's latest values and measured rate. This five-second test does not use GPS or save a session.
 
 Check センサーの保存量の目安 for 30-minute and two-hour storage estimates. Actual usage varies. Leave extra space for GPS and ZIP files.
