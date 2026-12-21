@@ -5,9 +5,13 @@ import ZIPFoundation
 
 extension PhoneTests {
     static func renderFields(_ text: NoteText, _ name: String, width: CGFloat = 390, dark: Bool = false) throws {
+        try renderNativeFields(NoteFields(draft: .constant(text)), name, width: width, dark: dark)
+    }
+
+    static func renderNativeFields(_ fields: some View, _ name: String, width: CGFloat, dark: Bool = false) throws {
         guard CommandLine.arguments.count == 2 else { return }
         // ImageRenderer cannot draw the native text controls embedded by TextField.
-        let content = NoteFields(draft: .constant(text)).padding(22)
+        let content = fields.padding(22)
             .background(PhonePalette(dark ? .dark : .light).background)
             .environment(\.colorScheme, dark ? .dark : .light)
             .environment(\.locale, Locale(identifier: "ja_JP"))
@@ -17,7 +21,7 @@ extension PhoneTests {
         host.setFrameSize(host.fittingSize)
         host.layoutSubtreeIfNeeded()
         guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
-            preconditionFailure("Missing note controls")
+            preconditionFailure("Missing text controls")
         }
         host.cacheDisplay(in: host.bounds, to: bitmap)
         let png = bitmap.representation(using: .png, properties: [:])!

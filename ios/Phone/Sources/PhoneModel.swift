@@ -368,6 +368,17 @@ final class HistoryModel: ObservableObject {
         }
     }
 
+    func loadIntervals(_ session: SavedSession) async throws -> IntervalLog {
+        guard editing != nil else { throw SessionNotes.Failure.unavailable }
+        return try await SessionNotes.shared.intervals(for: session, in: store)
+    }
+
+    func saveInterval(_ value: ReportedInterval?, id: Int?, for session: SavedSession,
+                      expected: IntervalLog) async throws -> IntervalLog {
+        guard editing != nil else { throw SessionNotes.Failure.unavailable }
+        return try await SessionNotes.shared.saveInterval(value, id: id, for: session, in: store, expected: expected)
+    }
+
     func saveNote(_ draft: NoteText, for session: SavedSession, expected: SessionNote) async throws {
         let saved = try await SessionNotes.shared.save(draft, for: session, in: store, expected: expected)
         loading = nil

@@ -9,6 +9,7 @@ struct SavedSessionRow: View {
     let cancel: () -> Void
     var note: SessionNote? = nil
     var editNote: (() -> Void)? = nil
+    var editIntervals: (() -> Void)? = nil
     var preparingSensor: ShareSensor?
     var inspect: (() -> Void)? = nil
     var inspecting = false
@@ -154,6 +155,14 @@ struct SavedSessionRow: View {
                 Text("保存の完了を確認できないため共有できません。").foregroundStyle(colors.warning)
             }
             MarkerList(times: session.markers)
+            if session.canReport, let editIntervals {
+                Button(action: editIntervals) {
+                    Label("区間を編集", systemImage: "timeline.selection")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("editIntervals")
+                .disabled(busy)
+            }
             if session.canEditNote, let editNote {
                 if let note {
                     Button(action: editNote) {

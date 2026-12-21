@@ -49,7 +49,7 @@ actor SessionNotes {
         return (directory.appendingPathComponent(key + ".json"), key)
     }
 
-    private func attributes(_ url: URL) throws -> URLResourceValues? {
+    func attributes(_ url: URL) throws -> URLResourceValues? {
         do {
             return try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {

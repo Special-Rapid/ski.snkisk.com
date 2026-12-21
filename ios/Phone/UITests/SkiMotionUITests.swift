@@ -51,6 +51,35 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
+    private func checkReportedInterval(in app: XCUIApplication) {
+        let open = app.buttons["editIntervals"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        open.tap()
+        let addInterval = app.buttons["addInterval"]
+        XCTAssertTrue(addInterval.waitForExistence(timeout: 10))
+        addInterval.tap()
+        let menu = app.buttons["intervalStartMark"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        let choice = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "目印 1")).firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 10))
+        choice.tap()
+        let start = app.textFields["intervalStart"]
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != '0'"), object: start)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "目印から区間を指定"
+        image.lifetime = .keepAlways
+        add(image)
+        app.buttons["saveInterval"].tap()
+        XCTAssertTrue(app.staticTexts["interval-1"].waitForExistence(timeout: 10))
+        let close = app.buttons["closeIntervals"]
+        close.tap()
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: close)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 10), .completed)
+    }
+
+    @MainActor
     private func checkPrivateNote(in app: XCUIApplication) {
         let edit = app.buttons["editNote"]
         XCTAssertTrue(edit.waitForExistence(timeout: 6))
@@ -204,6 +233,7 @@ final class SkiMotionUITests: XCTestCase {
         list.tap()
         XCTAssertTrue(app.staticTexts["marker-0"].waitForExistence(timeout: 6))
         list.tap()
+        checkReportedInterval(in: app)
         checkPrivateNote(in: app)
         let export = app.buttons["export"]
         XCTAssertTrue(export.waitForExistence(timeout: 6))

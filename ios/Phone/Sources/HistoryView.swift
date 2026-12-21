@@ -7,6 +7,7 @@ struct HistoryView: View {
     @State private var selected: ShareRequest?
     @State private var sharing = false
     @State private var editing: SavedSession?
+    @State private var intervals: SavedSession?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
@@ -29,6 +30,7 @@ struct HistoryView: View {
                                             request: { selected = ShareRequest(session: session, sensor: $0) },
                                             cancel: model.cancel, note: model.notes[session.id],
                                             editNote: { if model.beginEditing() { editing = session } },
+                                            editIntervals: { if model.beginEditing() { intervals = session } },
                                             preparingSensor: model.preparing?.sensor,
                                             inspect: { Task { await model.inspect(session) } },
                                             inspecting: model.inspecting == session.id,
@@ -92,6 +94,9 @@ struct HistoryView: View {
             .background(PhonePalette(scheme).background.ignoresSafeArea())
             .interactiveDismissDisabled(model.removing)
             .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $intervals, onDismiss: model.endEditing) { session in
+            IntervalPanel(session: session, model: model)
         }
         .sheet(item: $editing, onDismiss: model.endEditing) { session in
             if let note = model.notes[session.id] {

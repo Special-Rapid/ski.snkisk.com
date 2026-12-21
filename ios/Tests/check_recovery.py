@@ -33,6 +33,7 @@ def verify_recovery(exporter, recording):
         run(exporter, source, out, status=1)
         (source / "notes.json").write_bytes(b"PRIVATE_FIXTURE")
         (source / "markers.json").write_bytes(b"PRIVATE_FIXTURE")
+        (source / "intervals.json").write_bytes(b"PRIVATE_FIXTURE")
         # Never stage in the original. An unavailable destination leaves nothing behind.
         run(exporter, source, source, sensor="recovery", status=1)
         missing = root / "missing"
