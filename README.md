@@ -29,6 +29,8 @@ Choose a recording mode, tap 記録を開始 and compare the measured rates with
 - The app will not start a recording below 128 MiB of free space. If it detects less than 64 MiB while recording, it interrupts the session. Check history to see what was saved.
 - Both modes have a two-hour limit from the start, including pauses. If the phone sleeps while paused, the app checks the limit on wake. Choose 記録を終了 to stop earlier, then ZIPを保存 in history. Keep exported files private. Uninstalling removes internal history.
 
+If the phone supplies pressure, check the estimated height change only while stationary in a safe place. A plus sign indicates a rise since the displayed reference time. The reference resets at least every five minutes and after pauses or gaps. Wind and weather can affect the estimate.
+
 To add speed and direction of travel to one recording, enable 速度と移動方向も記録, review the explanation and allow precise location. Motion recording works without it. GPS uses more battery and can continue while the screen is off. The app does not save latitude or longitude. For each export, choose 標準で保存 to omit the GPS files or GPSも追加 to include them. A saved copy may reveal movement patterns. Your document provider may sync it.
 
 In history, tap メモを追加 on a completed recording to add a title and notes. Only the title appears in the list. Neither field is included in a ZIP. Both are stored on this device and removed on uninstall.
