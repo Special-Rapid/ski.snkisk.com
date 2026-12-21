@@ -201,8 +201,8 @@ final class SensorCapture: @unchecked Sendable {
     /// selected feed once in RawSensor order. No individual feed acquires a peer
     /// or main lock. Stop delivery and flush asynchronously on the serial queues.
     static func finishRecording(_ feeds: [SensorCapture], trigger: MotionTime,
-                                now: () -> MotionTime) -> MotionTime {
-        guard !feeds.isEmpty else { return trigger }
+                                now: () -> MotionTime, refresh: Bool = false) -> MotionTime {
+        guard refresh || !feeds.isEmpty else { return trigger }
         for feed in feeds { feed.lock.lock() }
         defer { for feed in feeds.reversed() { feed.lock.unlock() } }
         let boundary = now()

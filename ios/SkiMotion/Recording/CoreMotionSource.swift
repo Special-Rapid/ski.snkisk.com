@@ -99,3 +99,41 @@ final class CoreMotionSource: MotionSource, SensorSource, @unchecked Sendable {
         callbacks.cancelAllOperations()
     }
 }
+
+/// The permission request belongs to a separate preflight, outside active capture.
+final class CoreAltitudeSource: AltitudeSource, @unchecked Sendable {
+    private let altimeter = CMAltimeter()
+    private let callbacks: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "com.snkisk.ski.altimeter"
+        queue.maxConcurrentOperationCount = 1
+        return queue
+    }()
+
+    var altitudeAccess: AltitudeAccess {
+        guard CMAltimeter.isRelativeAltitudeAvailable() else { return .unavailable }
+        switch CMAltimeter.authorizationStatus() {
+        case .authorized: return .authorized
+        case .notDetermined: return .undecided
+        case .denied: return .denied
+        case .restricted: return .restricted
+        @unknown default: return .unavailable
+        }
+    }
+
+    func startAltitude(_ receive: @escaping @Sendable (AltitudeReading?) -> Void) {
+        guard altitudeAccess == .authorized else { return receive(nil) }
+        altimeter.startRelativeAltitudeUpdates(to: callbacks) { value, error in
+            let receipt = MotionTime.now()
+            guard let value, error == nil else { return receive(nil) }
+            receive(AltitudeReading(measured: value.timestamp, receipt: receipt,
+                                    relativeMeters: value.relativeAltitude.doubleValue,
+                                    kilopascals: value.pressure.doubleValue))
+        }
+    }
+
+    func stopAltitude() {
+        altimeter.stopRelativeAltitudeUpdates()
+        callbacks.cancelAllOperations()
+    }
+}

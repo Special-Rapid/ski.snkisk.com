@@ -101,11 +101,12 @@ final class Fixture: Sendable {
 
     init(_ parent: URL, limit: Int = 512, storage: RecordingStorage = .device,
          acceleration: Bool = false, supported: Bool = true, deferred: Bool = false,
-         sensors: Set<RawSensor> = []) throws {
+         sensors: Set<RawSensor> = [], altimeter: AltitudeSource? = nil) throws {
         source = SyntheticSource(accelerationAvailable: supported)
         run = try MotionCapture(parent: parent, requestedHz: 25, source: source,
                                 limit: limit, target: target, deferStart: deferred,
-                                sensors: acceleration ? [.accelerometer] : sensors, storage: storage, now: { [clock, nextStopRead] in
+                                sensors: acceleration ? [.accelerometer] : sensors, altimeter: altimeter,
+                                storage: storage, now: { [clock, nextStopRead] in
             let stamp = Self.time(clock.access { $0 })
             if Thread.isMainThread {
                 nextStopRead.access { operation in
@@ -473,6 +474,7 @@ struct CaptureTests {
         try FileManager.default.createDirectory(at: extra, withIntermediateDirectories: false)
         let acceleration = try verifyAcceleration(extra)
         let sensors = try verifySensors(parent)
+        let altitude = try verifyAltitude(parent)
         try verifyDeliveryClocks(parent)
         try verifyStorage(parent)
         let clean = try Fixture(parent)
@@ -489,7 +491,8 @@ struct CaptureTests {
         clean.target.resume()
         let playable = try clean.expect(.stopped, 2)
         precondition(clean.source.accelerationRate.access { $0 } == 0 && clean.run.progress.acceleration == nil)
-        for name in ["accelerometer.csv", "acceleration.json"] {
+        precondition(clean.run.progress.altitude == nil)
+        for name in ["accelerometer.csv", "acceleration.json", "altimeter.csv", "altimeter.json"] {
             precondition(!FileManager.default.fileExists(atPath: playable.appendingPathComponent(name).path))
         }
 
@@ -542,5 +545,6 @@ struct CaptureTests {
         print(playable.lastPathComponent)
         print(extra.lastPathComponent + "/" + acceleration.lastPathComponent)
         print(sensors.lastPathComponent)
+        print(altitude.lastPathComponent)
     }
 }
