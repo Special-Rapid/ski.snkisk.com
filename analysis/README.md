@@ -201,6 +201,12 @@ Replay requires exactly the four motion CSVs, metadata, sensor capabilities and 
 python3 -B analysis/replay.py recording.zip --stream gravity --stream linear-acceleration --stream rotation-rate
 ```
 
+### iPhone motion with self-reported intervals
+
+Schema 8 packages the four synchronized motion channels with `reported-intervals.json` using one fresh recording ID. Check the ZIP with `verify_backup.py` before using the [review tools](#prepare-an-independent-review). A matching report includes `reported_intervals` in the recording summary. The verifier checks identity, duration, count, exact bounds and order. It cannot confirm whether an activity really happened. A file from another share of the same duration is not interchangeable.
+
+Only the current labels and confidence levels are included, sorted by start and end times, kind and confidence. The limits are 512 labels and three hours of elapsed time. Overlaps are allowed. Measurement times and units follow the normal iPhone four-channel export. All existing attitude checks still apply.
+
 ### Separate iPhone accelerometer export
 
 The [separate accelerometer ZIP](../ios/README.md#separate-iphone-accelerometer-export) uses schema 3 and the same seven relative CSV columns as schema 2. It contains a single `accelerometer.csv` with its own sequence and timing plus metadata, sensor capabilities and the end marker. The values are in g **including gravity**. The reader requires a clean main stop, `stream_status` of `finished`, and at most two million samples including exclusions. This file alone cannot verify the main recording. Export IDs are independent. Keep each related pair together privately.
@@ -388,13 +394,13 @@ The tool accepts ordinary single-volume mobile ZIPs up to 512 MiB, 64 entries an
 
 ### Prepare an independent review
 
-Use the same completed Android ZIP (schema 1 with a duration) or iPhone ZIP (schema 2) throughout. Work locally in new, private directories. Do this **before** viewing detector predictions. Run the separate recording quality checks first. This step reads the timeline and annotation metadata. It does not inspect individual motion samples for gaps or determine whether they depict a turn.
+Use the same completed Android ZIP (schema 1 with a duration) or iPhone ZIP (schema 2 or 8) throughout. Work locally in new, private directories. Do this **before** viewing detector predictions. Run the separate recording quality checks first. This step reads the timeline and annotation metadata. It does not inspect individual motion samples for gaps or determine whether they depict a turn.
 
 ```sh
 python3 -B analysis/prepare_review.py session.zip --output review
 ```
 
-Read `review/timeline.csv` for the elapsed duration and actual recording pauses. Other time starts as `unknown`. The optional Android self-reports in `hints.csv` are context only. The tool checks the revision history against the current labels, omits deletions and flags edits, overlaps and intersections with pauses using 1 for yes. A label such as `stopped` describes a reported activity. It cannot establish a recording pause or a confirmed negative. Neither labels nor predictions fill the two worksheets.
+Read `review/timeline.csv` for the elapsed duration and actual recording pauses. Other time starts as `unknown`. The self-reports in `hints.csv` are context only. For Android, the tool checks the revision history against current labels, omits deletions and flags edits, overlaps and intersections with pauses using 1 for yes. For iPhone schema 8 it checks the current labels and flags overlaps. The `edited` column is blank because the revision history stays on the phone. Schema 2 has no hints. A label such as `stopped` describes a reported activity. It cannot establish a recording pause or a confirmed negative. Neither labels nor predictions fill the two worksheets.
 
 Enter only independently reviewed spans in `review/intervals.csv`. Use elapsed seconds from the start, including pauses, with a decimal point and up to nine fractional digits. Keep each reviewed span separate, in chronological order. The start is included and the end is excluded. For `turns`, enter the exact number of independently observed transitions, including a literal 0 if none occurred. Leave the count blank for `stationary`, `walking`, `lift`, `handling` and `safety`. Omit unreviewed time and actual pauses.
 

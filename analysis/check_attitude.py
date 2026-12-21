@@ -102,7 +102,7 @@ class Motion:
 def inspect(archive, deadline):
     limit(sum(member.file_size for member in archive.infolist()) <= MAX_EXPANDED)
     metadata, end, duration, active, count = checked_session(archive)
-    require(metadata["schema"] == 2 and metadata["attitude_frame"] == "xArbitraryZVertical")
+    require(metadata["schema"] in (2, 8) and metadata["attitude_frame"] == "xArbitraryZVertical")
     require(metadata["attitude_direction"] in (DEVICE, REFERENCE, "unknown"))
     limit(duration <= MAX_SPAN and count * len(active) <= MAX_ROWS)
     excluded = end.get("excluded_before_start", 0)

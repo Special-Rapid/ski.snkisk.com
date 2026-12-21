@@ -86,6 +86,13 @@ public enum SessionArchive {
         try project(session: session, in: parent, sensor: nil, cancelled: cancelled)
     }
 
+    /// The caller must hold exclusive access from confirmation through sharing.
+    /// Ordinary four-channel and single-sensor exports never read the interval log.
+    public static func writeReported(session: URL, in parent: URL, confirmed: IntervalLog,
+                                     cancelled: () -> Bool = { Task.isCancelled }) throws -> URL {
+        try project(session: session, in: parent, sensor: nil, reports: confirmed, cancelled: cancelled)
+    }
+
     /// An explicit, separate export. It never joins independent streams by row number.
     public static func writeAcceleration(session: URL, in parent: URL,
                                          cancelled: () -> Bool = { Task.isCancelled }) throws -> URL {
@@ -192,7 +199,7 @@ public enum SessionArchive {
                         lastNs: prefix.lastNs, warnings: prefix.warnings, boundary: prefix.boundary)
     }
 
-    private static func project(session: URL, in parent: URL, sensor: Sensor?,
+    private static func project(session: URL, in parent: URL, sensor: Sensor?, reports: IntervalLog? = nil,
                                 cancelled: () -> Bool) throws -> URL {
         let fm = FileManager.default
         let root = parent.resolvingSymlinksInPath().standardizedFileURL
@@ -212,6 +219,13 @@ public enum SessionArchive {
               end.samples == end.frames * channels.count,
               (0...end.frames).contains(end.timing_warnings) else {
             throw ArchiveFailure.inconsistentData
+        }
+
+        if let reports {
+            guard sensor == nil, ["stopped", "time_limit"].contains(end.reason),
+                  duration <= 10_800_000_000_000, end.frames <= 2_000_000, reports.durationNs == duration,
+                  reports.sessionID == fields.session_id, try IntervalLog.read(in: original) == reports,
+                  try !reports.entries().isEmpty else { throw ArchiveFailure.inconsistentData }
         }
 
         var reference: RelativeRows.AltitudeReference?
@@ -264,9 +278,10 @@ public enum SessionArchive {
         } else {
             frames = end.frames
             warnings = end.timing_warnings
-            prefix = "SkiMotion-"
+            prefix = reports == nil ? "SkiMotion-" : "SkiMotion-Reported-"
             selected = channels
-            metadata["schema"] = 2
+            metadata["schema"] = reports == nil ? 2 : 8
+            if let reports { metadata["reported_intervals"] = try reports.entries().count }
             metadata["attitude_frame"] = fields.attitude_frame
             metadata["attitude_direction"] = fields.attitude_direction
         }
@@ -294,8 +309,15 @@ public enum SessionArchive {
         try writeJSON("sensor-capabilities", in: work,
                       fields: Dictionary(uniqueKeysWithValues: selected.map { ($0, "active") }))
 
-        let members = selected.map { $0 + ".csv" } + ["metadata.json", "end.json", "sensor-capabilities.json"]
+        var members = selected.map { $0 + ".csv" } + ["metadata.json", "end.json", "sensor-capabilities.json"]
+        if let reports {
+            try writeJSON("reported-intervals", in: work, fields: reports.projection(id: output.id))
+            members.append("reported-intervals.json")
+        }
         try pack(members: members, in: work, to: staged, check: check)
+        if let reports {
+            guard try IntervalLog.read(in: original) == reports else { throw ArchiveFailure.inconsistentData }
+        }
         try check()
         try fm.moveItem(at: staged, to: destination)
         return destination

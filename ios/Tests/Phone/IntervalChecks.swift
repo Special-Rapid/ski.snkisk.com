@@ -1,3 +1,4 @@
+import SkiMotionArchive
 import Foundation
 import SwiftUI
 
@@ -93,6 +94,31 @@ extension PhoneTests {
         let staleRemoval = await notes.remove(preview, in: store)
         precondition(staleRemoval == .unchanged)
         let bytes = try Data(contentsOf: path)
+        // Select one revision, then simulate a competing edit before or during export.
+        let work = store.temporary.appendingPathComponent("reported-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        do {
+            _ = try SessionArchive.writeReported(session: session.id, in: work, confirmed: loaded)
+            preconditionFailure("Stale confirmation accepted")
+        } catch ArchiveFailure.inconsistentData {}
+        let replacement = try JSONEncoder().encode(loaded)
+        var didChange = false
+        do {
+            _ = try SessionArchive.writeReported(session: session.id, in: work, confirmed: viaUI) {
+                let folders = (try? FileManager.default.contentsOfDirectory(at: work, includingPropertiesForKeys: nil)) ?? []
+                if !didChange && folders.contains(where: {
+                    FileManager.default.fileExists(atPath: $0.appendingPathComponent("session.zip").path)
+                }) {
+                    didChange = (try? replacement.write(to: path, options: .atomic)) != nil
+                }
+                return false
+            }
+            preconditionFailure("Changed selection accepted")
+        } catch ArchiveFailure.inconsistentData {}
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: work.path)
+        precondition(didChange && leftovers.isEmpty)
+        try bytes.write(to: path, options: .atomic)
         let changedID = Data(String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: writer.id, with: "other").utf8)
         var shorter = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
         shorter["revision"] = 1

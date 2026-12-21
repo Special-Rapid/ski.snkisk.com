@@ -1,3 +1,4 @@
+import SkiMotionArchive
 import SwiftUI
 
 extension IntervalKind {
