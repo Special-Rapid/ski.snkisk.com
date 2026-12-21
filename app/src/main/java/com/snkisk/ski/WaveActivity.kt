@@ -5,10 +5,8 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.text.format.DateFormat
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import java.io.File
@@ -71,12 +69,10 @@ class WaveActivity : Activity() {
         addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = gap })
     }
 
-    @Suppress("DEPRECATION")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         sensor = waveSensors.find { it.stream == state?.getString("sensor") }
         section = state?.getInt("section", -1) ?: -1
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(6), dp(20), dp(28))
@@ -87,15 +83,7 @@ class WaveActivity : Activity() {
         body.label("動きの波形", 26, bold = true)
         body.addView(top, LinearLayout.LayoutParams(-1, -2))
         body.addView(graph, LinearLayout.LayoutParams(-1, -2))
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(0xfff1f7fa.toInt())
-            setOnApplyWindowInsetsListener { view, insets ->
-                view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-                insets
-            }
-            addView(body)
-        })
+        setContentView(ScreenLayout.scroll(window, body))
     }
 
     private fun cancel() {

@@ -6,7 +6,7 @@ Ski Motion aims to turn real ski turns into rhythm practice on Android and iOS. 
 
 ## Android
 
-Use JDK 17, Android SDK 35 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK directory.
+Use JDK 17, Android SDK 36 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK directory.
 
 ```sh
 ./gradlew testDebugUnitTest lintDebug assembleDebug

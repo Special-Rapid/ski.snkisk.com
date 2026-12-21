@@ -83,19 +83,10 @@ public final class MainActivity extends Activity {
             if (restoredDraft != null) restoredPreset = saved.getBundle("draftPreset");
         }
         editor = new ProfileEditor(this);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xfff1f7fa);
-        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
-            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
-        });
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(24), dp(24), dp(24), dp(32));
-        scroll.addView(page);
-        setContentView(scroll);
+        setContentView(ScreenLayout.scroll(getWindow(), page));
         label("SKI MOTION    /    室内テスト", 15, TEAL).setLetterSpacing(.08f);
         title = label("計測の準備", 32, INK);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);

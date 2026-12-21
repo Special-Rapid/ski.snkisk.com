@@ -51,16 +51,7 @@ class QualityActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(10), dp(22), dp(28))
         }
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(0xfff1f7fa.toInt())
-            setOnApplyWindowInsetsListener { view, insets ->
-                view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-                insets
-            }
-            addView(page)
-        }
+        val scroll = ScreenLayout.scroll(window, page)
         setContentView(scroll)
         label("記録品質を読み込んでいます")
         val name = intent.getStringExtra("session")

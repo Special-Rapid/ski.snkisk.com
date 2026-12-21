@@ -6,6 +6,12 @@ The [Android version fields](https://developer.android.com/studio/publish/versio
 
 Use a three-part semantic version for compatible fixes, additions and breaking changes. Increase the independent positive build code for each new distribution, checking prior uploads before assigning it. Rebuilding locally does not allocate a store build or synchronize the number with another platform. For test upgrades, keep the package and signing identity unchanged. Removing the app also removes its local recordings.
 
+## Android build and display
+
+Use Android SDK Platform 36 and Build Tools 35.0.0 with JDK 17. The app targets Android 16 (API 36) and supports Android 8.0 (API 26) and later. Run `./gradlew testDebugUnitTest lintDebug assembleDebug bundleRelease lintRelease` from the repository root. CI checks the debug APK build and verifies that the unsigned release bundle contains the base manifest. It keeps both builds on the runner. Store signing and distribution require separate steps.
+
+The recording, history details, waveform, notes and interval screens share [ScreenLayout](src/main/java/com/snkisk/ski/ScreenLayout.kt). On Android 11 and later the layout reserves the union of system bars, display cutouts and the keyboard. On Android 15 and later it adapts the navigation button background to the system appearance, rotation and navigation mode. Test text entry and saving in portrait and landscape with both navigation modes. Check that an active recording survives rotation, pausing and screen-off operation, and can be stopped from its notification.
+
 ## Session lifetime
 
 A user starts a recording from the visible activity. One start owns one app-private directory. The main thread serializes requests, tags each with an opaque run ID and accepts the first matching stop. An old notification cannot stop a new run. The activity observes progress only while visible. Recording never auto-restarts after process death.
