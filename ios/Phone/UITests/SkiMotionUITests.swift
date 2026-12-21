@@ -166,6 +166,13 @@ final class SkiMotionUITests: XCTestCase {
         XCTAssertTrue(deviceLive.label.contains("80%"))
         XCTAssertFalse(app.descendants(matching: .any)["displayHeld"].exists)
         XCTAssertFalse(app.buttons["history"].isEnabled)
+        let mark = app.buttons["mark"]
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: mark)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 6), .completed)
+        mark.tap()
+        let saved = app.staticTexts["markerSaved"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 6))
+        XCTAssertTrue(saved.label.contains("目印 1 件"))
         app.buttons["capture"].tap()
         expectStatus("記録を保存しました", in: app)
         app.buttons["history"].tap()
@@ -192,6 +199,11 @@ final class SkiMotionUITests: XCTestCase {
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
                                                 object: app.staticTexts["timingDetails"])
         XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed)
+        let list = app.buttons["savedMarkers"]
+        XCTAssertTrue(list.waitForExistence(timeout: 6))
+        list.tap()
+        XCTAssertTrue(app.staticTexts["marker-0"].waitForExistence(timeout: 6))
+        list.tap()
         checkPrivateNote(in: app)
         let export = app.buttons["export"]
         XCTAssertTrue(export.waitForExistence(timeout: 6))

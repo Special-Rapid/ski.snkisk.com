@@ -238,6 +238,12 @@ final class PhoneModel: ObservableObject {
         }
     }
 
+    func addMarker() {
+        guard foreground, phase == .recording, let capture else { return }
+        capture.mark()
+        progress = capture.progress
+    }
+
     func stop() { end(.stopped) }
 
     private func end(_ reason: SessionEnd) {

@@ -47,9 +47,14 @@ struct CaptureProgress: Sendable {
     let elapsed: Double
     let accepting: Bool
     let device: DeviceSummary?
+    let markers: MarkerProgress
     let sensors: [RawSensor: SensorStatus]
     let altitude: AltitudeStatus?
     var acceleration: SensorStatus? { sensors[.accelerometer] }
+    var canMark: Bool {
+        guard accepting, accepted > 0, let offset = try? SessionWriter.nanoseconds(elapsed) else { return false }
+        return markers.acceptsTap(at: offset)
+    }
 }
 
 struct CaptureResult: Sendable {
@@ -59,6 +64,7 @@ struct CaptureResult: Sendable {
     let elapsed: Double
     let timingWarnings: Int
     let finalized: Bool
+    let markers: MarkerProgress
     let sensors: [RawSensor: SensorStatus]
     let altitude: AltitudeStatus?
     var acceleration: SensorStatus? { sensors[.accelerometer] }
@@ -81,6 +87,8 @@ final class MotionCapture: @unchecked Sendable {
     private var checkingStorage = false
     private var space = DeviceSpace()
     private var device: DeviceSummary?
+    private let markerQueue: DispatchQueue
+    private var markers = MarkerProgress()
     private let controls = DispatchQueue(label: "com.snkisk.ski.motion-control")
     private let queue: DispatchQueue
     private let requestedHz: Int
@@ -115,6 +123,7 @@ final class MotionCapture: @unchecked Sendable {
         self.source = source
         self.requestedHz = requestedHz
         self.now = now
+        markerQueue = DispatchQueue(label: "com.snkisk.ski.marker-writer", target: target)
         queue = DispatchQueue(label: "com.snkisk.ski.motion-writer", target: target)
         self.limit = limit
         self.completion = completion
@@ -174,7 +183,7 @@ final class MotionCapture: @unchecked Sendable {
         defer { lock.unlock() }
         return CaptureProgress(accepted: accepted, pending: pending,
                                elapsed: max(0, now().uptime - start), accepting: accepting,
-                               device: device, sensors: statuses, altitude: altitude?.status)
+                               device: device, markers: markers, sensors: statuses, altitude: altitude?.status)
     }
 
     // The phone reads UIKit before taking this lock. Never wait for a reading
@@ -189,6 +198,34 @@ final class MotionCapture: @unchecked Sendable {
             } else {
                 device?.observe(reading, offset: offset, final: final)
             }
+        }
+    }
+
+    /// Record the tap time, before waiting for the writer. A marker can fail
+    /// independently without changing sensor admission or the prior list.
+    @discardableResult
+    func mark() -> Bool {
+        let tap = now().uptime
+        return lock.withLock {
+            guard started, accepting, accepted > 0, expiry(tap) == nil,
+                  let instant = try? SessionWriter.nanoseconds(tap), instant >= writer.start else { return false }
+            let offset = instant - writer.start
+            guard markers.acceptsTap(at: offset) else { return false }
+            let expected = markers
+            markers.pending = true
+            markerQueue.async { [self] in
+                let saved = SessionMarkers.append(in: writer.directory, id: writer.id,
+                                                  expected: expected, offset: offset)
+                lock.withLock {
+                    markers.pending = false
+                    markers.failed = !saved
+                    if saved {
+                        markers.count += 1
+                        markers.latestNs = offset
+                    }
+                }
+            }
+            return true
         }
     }
 
@@ -290,7 +327,8 @@ final class MotionCapture: @unchecked Sendable {
                 SensorCapture.finishRecording(feeds, trigger: trigger, now: now, refresh: true)
             }
         } else {
-            stamp = SensorCapture.finishRecording(feeds, trigger: trigger, now: now)
+            stamp = SensorCapture.finishRecording(feeds, trigger: trigger, now: now,
+                                                  refresh: markers.pending || markers.count > 0)
         }
         let summary = device
         timer.cancel()
@@ -312,6 +350,7 @@ final class MotionCapture: @unchecked Sendable {
         let finalized = !writeFailed
         let elapsed = max(0, stamp.uptime - start)
         let drained = DispatchGroup()
+        markerQueue.async(group: drained) {}
         for feed in feeds {
             drained.enter()
             feed.drained { _ in drained.leave() }
@@ -323,7 +362,8 @@ final class MotionCapture: @unchecked Sendable {
         drained.notify(queue: controls) { [self] in
             completion(CaptureResult(directory: directory, reason: finalized ? reason : .error,
                                      frames: frames, elapsed: elapsed, timingWarnings: warnings,
-                                     finalized: finalized, sensors: statuses, altitude: altitude?.status))
+                                     finalized: finalized, markers: lock.withLock { markers },
+                                     sensors: statuses, altitude: altitude?.status))
         }
     }
 

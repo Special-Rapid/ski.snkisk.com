@@ -93,7 +93,7 @@ if __name__ == "__main__":
         recording = ios / "SkiMotion/Recording"
         for harness, sources, check in [
             ("RecordingTests.swift", ["SessionWriter.swift", "DeviceStatus.swift"], verify),
-            ("CaptureTests.swift", ["SessionWriter.swift", "DeviceStatus.swift", "MotionCapture.swift", "SensorCapture.swift", "AltitudeCapture.swift"], verify_capture),
+            ("CaptureTests.swift", ["SessionWriter.swift", "DeviceStatus.swift", "SessionMarkers.swift", "MotionCapture.swift", "SensorCapture.swift", "AltitudeCapture.swift"], verify_capture),
         ]:
             helpers = []
             if harness == "CaptureTests.swift":

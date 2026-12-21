@@ -229,6 +229,7 @@ struct RecorderPanel: View {
                 if let result = model.result {
                     Text(result.finalized ? "\(result.frames) フレームを保存" : "履歴で状態を確認してください")
                         .font(.subheadline.bold())
+                    MarkerFeedback(progress: result.markers)
                     sensorStates(result.sensors, live: false)
                     if let extra = result.altitude { altitudeState(extra, live: false) }
                     if result.timingWarnings > 0 {
@@ -258,6 +259,10 @@ struct RecorderPanel: View {
                 }
             } else {
                 captureButton
+                if model.phase == .recording, let state = model.progress {
+                    MarkerControl(progress: state.markers, ready: state.canMark,
+                                  mark: model.addMarker)
+                }
                 VStack(alignment: .leading, spacing: 10) {
                     Text("記録頻度").font(.headline)
                     HStack(spacing: 0) {

@@ -355,6 +355,7 @@ def verify_sensor_exports(exporter, recording):
 
 
 def verify_altitude_exclusion(exporter, session):
+    assert json.loads((session / "markers.json").read_text())["elapsed_ns"] == ["7000000000"]
     assert json.loads((session / "end.json").read_text())["device"]["first"]["percent"] == 76
     assert (session / "altimeter.csv").stat().st_size > 0
     assert json.loads((session / "altimeter.json").read_text())["timing"]["frames"] == 2
@@ -375,6 +376,7 @@ def verify_altitude_exclusion(exporter, session):
             with ZipFile(path) as archive:
                 for name in archive.namelist():
                     data = archive.read(name)
-                    for field in (b'"device"', b'"minimum_mib"', b'"low_power"', b'"charging"', b'"max_gap_ns"'):
+                    assert "markers" not in name
+                    for field in (b'"markers"', b'"device"', b'"minimum_mib"', b'"low_power"', b'"charging"', b'"max_gap_ns"'):
                         assert field not in data
-    print("Verified that the four existing ZIPs exclude altitude and all five exclude device status.")
+    print("Verified that the four existing ZIPs exclude altitude and all five exclude markers and device status.")

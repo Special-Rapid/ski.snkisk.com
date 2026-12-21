@@ -153,6 +153,7 @@ struct SavedSessionRow: View {
             } else {
                 Text("保存の完了を確認できないため共有できません。").foregroundStyle(colors.warning)
             }
+            MarkerList(times: session.markers)
             if session.canEditNote, let editNote {
                 if let note {
                     Button(action: editNote) {

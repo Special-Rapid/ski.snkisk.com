@@ -104,6 +104,14 @@ Open 記録品質を見る in history after recording. All four channels share a
 - A gap is a positive measurement interval over 250 ms. The gap count cannot determine the number of missing frames. The maximum interval uses positive intervals only.
 - Maximum delay uses receipts at or after measurement. Early receipts have a separate count and maximum lead. A missing maximum is unavailable. Multiple anomalies in one frame still count as one timing warning. Device clock shifts are tracked separately.
 
+## Elapsed-time markers
+
+When safely stopped, tap 目印を付ける once to remember a boundary. The button is available only during a foreground recording after the first accepted frame. History displays the elapsed times down to milliseconds, rounded down. Each marker is a manual reference. It does not identify the instant of a turn.
+
+The app samples the same monotonic clock as the recording at the tap. The control ignores taps within 300 ms of a saved marker to prevent accidental double taps. This leaves the times in existing recordings untouched. A separate serial writer accepts one pending save at a time and atomically replaces `markers.json` inside the recording directory. Schema 1 stores the recording ID and up to 128 strictly increasing, decimal nanosecond strings in `elapsed_ns`. No new marker is admitted after two seconds of silence or at the two-hour limit. The completion callback waits for an accepted marker. A missing file is normal for older recordings. An unreadable list prevents new saves and does not invalidate the motion data.
+
+Markers stay on the phone. All exports, including recovery, omit them. Removing the recording also removes the marker list.
+
 ## Local titles and notes
 
 Open メモを追加 or メモを編集 in history after a normal or time-limit stop. Enter a single-line title (up to 60 UTF-16 code units), a memo (up to 1,500) or both. Only the title appears in the list. Saving trims surrounding whitespace. Closing with changes offers to discard them. Clearing both fields requires confirmation and leaves the recording intact. A failed save leaves the editor open.
