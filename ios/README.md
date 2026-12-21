@@ -116,7 +116,7 @@ Markers stay on the phone. All exports, including recovery, omit them. Removing 
 
 In 履歴 choose 区間を編集 after a normal or time-limit stop. Enter elapsed seconds with up to nine fractional digits, or pick a marker for either endpoint. The default range is the whole recording. Bounds are exact integer nanoseconds from the start, inclusive at the start and exclusive at the end. Overlaps are allowed. Labels use the same activity and confidence options as Android. Each entry is a self-report about a time range. It cannot establish the timing or direction of a turn.
 
-The private [interval log](Phone/Sources/ReportedInterval.swift) in `intervals.json` holds the recording ID, duration, method and ordered revisions. Each revision contains the change time, operation and original creation number. Additions and edits include the full interval and optional memo of up to 256 UTF-16 code units. Deleting an interval keeps its past content in 変更履歴. Removing the recording deletes the log as well. The app limits the log to 512 revisions and 1 MiB. At the revision limit it becomes read-only.
+The private [interval log](SkiMotion/Export/IntervalLog.swift) in `intervals.json` holds the recording ID, duration, method and ordered revisions. Each revision contains the change time, operation and original creation number. Additions and edits include the full interval and optional memo of up to 256 UTF-16 code units. Deleting an interval keeps its past content in 変更履歴. Removing the recording deletes the log as well. The app limits the log to 512 revisions and 1 MiB. At the revision limit it becomes read-only.
 
 The same actor serializes edits and removal. It checks the saved recording, marker list, log identity and complete revision chain before each atomic replacement and verifies the result by rereading it. A stale editor must be reopened. The log is independent of title, notes and motion files. Normal, extra-sensor and recovery ZIPs all omit the interval log.
 
@@ -141,6 +141,12 @@ Call `SessionArchive.write(session:in:)` away from the UI thread, with the close
 - The original files remain private and unchanged. The projection rebuilds seven entries from an allowlist. It omits device uptime, actual dates, the original session ID, time anchors, absolute and native timestamps, self-reported placement, app version, build and extra fields. ZIP member dates are fixed. Each export has a fresh random ID. Motion and elapsed time can still be sensitive.
 - The exporter requires final metadata, consistent counts and four channels with the same sequence and timing. It skips an entire frame if its measurement or receipt predates the start and reports that count. A malformed row or mismatched stream aborts the export. A non-successful terminal reason stays visible and prevents normal replay.
 - The work directory holds the projected CSVs and ZIP, so allow enough free space for both. The operation checks cancellation between batches and during compression. Errors or cancellation before the final move discard the scratch directory. The caller can retry using the original recording. A process kill can leave temporary files for the OS or caller to clean up.
+
+### Four channels with selected activity reports
+
+The archive library provides a separate `SessionArchive.writeReported(session:in:confirmed:cancelled:)` export. Only a completed normal or time-limit recording is eligible. The caller holds the recording exclusively and passes the reviewed log. The exporter checks the current file against that snapshot before conversion and after compression. A stale or empty selection stops the export.
+
+This produces a `SkiMotion-Reported-` ZIP with schema 8. It shares one new ID across the four elapsed-time motion files and `reported-intervals.json`. Only the active self-reports' start, end, activity and confidence are included. It omits edit times and identifiers, private memos, deleted intervals, the marker list, independent streams and device conditions. An activity or time range can still be recognizable. The ordinary export remains schema 2 without self-reports.
 
 ### Separate iPhone accelerometer export
 

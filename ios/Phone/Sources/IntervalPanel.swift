@@ -1,3 +1,4 @@
+import SkiMotionArchive
 import SwiftUI
 
 struct IntervalCard: View {

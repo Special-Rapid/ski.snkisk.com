@@ -10,6 +10,7 @@ from typing import Union
 from zipfile import BadZipFile, ZipFile
 import zlib
 
+from activity_hints import iphone_intervals
 import android_motion
 import iphone_channel
 import motion_zip
@@ -235,12 +236,12 @@ def checked_session(archive, *, allow_interrupted_ios=False):
     members = checked_members(archive)
     metadata = read_json(archive, "metadata.json")
     schema = metadata["schema"]
-    require(type(schema) is int and schema in (1, 2, 3, 4, 5, 6))
+    require(type(schema) is int and schema in (1, 2, 3, 4, 5, 6, 8))
     platform = metadata["source"]
     require(platform in SUPPORTED and isinstance(metadata["session_id"], str) and metadata["session_id"])
     if schema == 4:
         require(platform == ANDROID and metadata["clock"] == ELAPSED)
-    elif schema in (2, 3, 5, 6):
+    elif schema in (2, 3, 5, 6, 8):
         require(platform == IOS and metadata["clock"] == ELAPSED and metadata["start_ns"] == "0")
     else:
         require(metadata["clock"] == ("elapsedRealtimeNanos" if platform == ANDROID else "systemUptime"))
@@ -256,17 +257,26 @@ def checked_session(archive, *, allow_interrupted_ios=False):
     frames = None
     if schema == 4:
         android_motion.validate(archive, metadata, end, capabilities, active, duration)
-    elif schema in (2, 3, 5, 6):
+    elif schema in (2, 3, 5, 6, 8):
         frames = end["frames"]
         require(duration is not None and type(frames) is int and frames > 0)
-        if schema == 2:
+        if schema in (2, 8):
             require(active == {"gravity", "linear-acceleration", "attitude", "rotation-rate"})
         else:
             iphone_channel.validate(archive, metadata, end, active)
         require(type(end["samples"]) is int and end["samples"] == len(active) * frames)
         require(set(capabilities) == active)
-        require(set(members) == {name + ".csv" for name in active} |
-                {"metadata.json", "sensor-capabilities.json", "end.json"})
+        expected = {"metadata.json", "sensor-capabilities.json", "end.json"}
+        if schema == 8:
+            require(set(end) == {"reason", "elapsed_ns", "frames", "samples", "excluded_before_start", "timing_warnings"})
+            require(end["elapsed_ns"] == str(duration))
+            excluded, warnings = end["excluded_before_start"], end["timing_warnings"]
+            require(type(excluded) is int and 0 <= excluded <= 2_000_000 - frames)
+            require(type(warnings) is int and 0 <= warnings <= frames + excluded)
+            expected.add("reported-intervals.json")
+        require(set(members) == {name + ".csv" for name in active} | expected)
+        if schema == 8:
+            iphone_intervals(archive, metadata, duration)
     return metadata, end, duration, active, frames
 
 

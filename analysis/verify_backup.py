@@ -139,7 +139,7 @@ def shared_rows(archive, metadata, name, duration, checkpoint):
 
 def iphone(archive, progress):
     metadata, end, duration, active, frames = checked_session(archive, allow_interrupted_ios=True)
-    require(metadata["schema"] in (2, 3, 5, 6))
+    require(metadata["schema"] in (2, 3, 5, 6, 8))
     limit(frames * len(active) <= MAX_ROWS)
     sources = [shared_rows(archive, metadata, name, duration, lambda: progress.motion(0))
                for name in sorted(active)]
@@ -177,6 +177,7 @@ def iphone(archive, progress):
         "status": "counts_match" if end["reason"] in quality.CLEAN_ENDS else "interrupted",
         "reason": end["reason"], "motion_rows": progress.total_rows,
         "frames": frames, "excluded_before_start": excluded, "quality_warnings": sorted(warnings),
+        **({"reported_intervals": metadata["reported_intervals"]} if metadata["schema"] == 8 else {}),
     }
 
 

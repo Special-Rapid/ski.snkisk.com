@@ -9,7 +9,8 @@ let choices: [String: SessionArchive.Sensor] = [
 ]
 let extra = arguments.last.flatMap { choices[$0] }
 let recovery = arguments.last == "--recovery"
-let count = arguments.count - (extra == nil && !recovery ? 0 : 1)
+let reported = arguments.last == "--reported"
+let count = arguments.count - (extra == nil && !recovery && !reported ? 0 : 1)
 guard (3...4).contains(count) else { exit(2) }
 let session = URL(fileURLWithPath: arguments[1], isDirectory: true)
 let output = URL(fileURLWithPath: arguments[2], isDirectory: true)
@@ -22,7 +23,10 @@ do {
         return step == cancelAt
     }
     let archive: URL
-    if recovery {
+    if reported {
+        let log = try IntervalLog.read(in: session)
+        archive = try SessionArchive.writeReported(session: session, in: output, confirmed: log, cancelled: cancelled)
+    } else if recovery {
         archive = try SessionArchive.recover(session: session, in: output, cancelled: cancelled).url
     } else if let extra {
         archive = try SessionArchive.writeSensor(extra, session: session, in: output, cancelled: cancelled)

@@ -13,7 +13,7 @@ from zipfile import BadZipFile, ZipFile
 import zlib
 
 from private_args import PrivateParser
-from activity_hints import current_intervals, hints, seconds_text
+from activity_hints import current_intervals, hints, iphone_intervals, seconds_text
 from evaluate_turns import DIRECTIONS, Event, MAX_NS, MAX_ROWS, NEGATIVES, rows, Window
 from replay import ANDROID, checked_session
 from session_quality import require, timeline
@@ -40,6 +40,9 @@ def recording(source, deadline):
         metadata, end, duration, active, _ = checked_session(archive)
         require(active and duration and duration <= MAX_NS)
         require(all(name + ".csv" in archive.namelist() for name in active))
+        if metadata["schema"] == 8:
+            entries = iphone_intervals(archive, metadata, duration)
+            return duration, [], list(hints(entries, []))
         if metadata["source"] != ANDROID:
             require(metadata["schema"] == 2)
             return duration, [], []

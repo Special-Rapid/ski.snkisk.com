@@ -1,7 +1,8 @@
-"""Use Android's self-reported intervals as context, never as reference turns."""
+"""Use self-reported intervals as context, never as reference turns."""
 from bisect import bisect_right
 from datetime import datetime
 import re
+from uuid import UUID
 
 from session_quality import number, read_json, require, SECOND
 
@@ -29,10 +30,42 @@ def validate_change(row, duration):
         return
     require(set(row) == CHANGE | INTERVAL)
     require(action == ("create" if revision == key else "update"))
+    interval_key(row, duration)
+
+
+def interval_key(row, duration):
     start, end = number(row["start_ns"]), number(row["end_ns"])
     require(0 <= start < end <= duration)
     require((str(start), str(end)) == (row["start_ns"], row["end_ns"]))
     require(row["kind"] in KINDS and row["confidence"] in CONFIDENCE)
+    return start, end, row["kind"], row["confidence"]
+
+
+def iphone_intervals(archive, metadata, duration):
+    """Read the current self-reports only. Edits and free text stay on the phone."""
+    require(set(metadata) == {"schema", "session_id", "source", "clock", "start_ns", "requested_hz",
+                              "attitude_frame", "attitude_direction", "reported_intervals"})
+    require(type(metadata["requested_hz"]) is int and metadata["requested_hz"] in (25, 50, 100))
+    require(metadata["attitude_frame"] == "xArbitraryZVertical")
+    require(metadata["attitude_direction"] in ("unknown", "reference_to_device", "device_to_reference"))
+    token = metadata["session_id"]
+    require(isinstance(token, str) and len(token) == 36 and str(UUID(token, version=4)) == token)
+    require(0 < duration <= 10_800 * SECOND)
+    data = read_json(archive, "reported-intervals.json")
+    require(set(data) == {"schema", "session_id", "duration_ns", "method", "current"})
+    require(type(data["schema"]) is int and data["schema"] == 1)
+    require(data["session_id"] == token and data["duration_ns"] == str(duration))
+    require(data["method"] == "self_report_after_recording")
+    rows = data["current"]
+    require(isinstance(rows, list) and 1 <= len(rows) <= 512)
+    require(type(metadata["reported_intervals"]) is int and metadata["reported_intervals"] == len(rows))
+    previous = None
+    for row in rows:
+        require(isinstance(row, dict) and set(row) == INTERVAL)
+        key = interval_key(row, duration)
+        require(previous is None or previous <= key)
+        previous = key
+    return rows
 
 
 def current_intervals(archive, session, duration):
@@ -72,4 +105,4 @@ def hints(entries, pauses):
         j = bisect_right(ends, start)
         paused = j < len(pauses) and pauses[j].start < end
         yield (seconds_text(start), seconds_text(end), row["kind"], row["confidence"],
-               int(row["action"] == "update"), int(overlaps), int(paused))
+               int(row["action"] == "update") if "action" in row else "", int(overlaps), int(paused))

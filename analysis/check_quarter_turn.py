@@ -32,7 +32,7 @@ def check_record(archive, deadline):
     meta, end, duration, active, frames = checked_session(archive)
     platform = meta["source"]
     require((platform == ANDROID and meta["schema"] in (1, 4)) or
-            (platform == IOS and meta["schema"] == 2))
+            (platform == IOS and meta["schema"] in (2, 8)))
     require(duration is not None and 0 < duration <= 30 * SECOND)
     names = ("gravity", GYRO_STREAMS[platform])
     require(set(names) <= active)
