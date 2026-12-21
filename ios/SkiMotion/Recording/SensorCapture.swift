@@ -145,7 +145,9 @@ final class SensorCapture: @unchecked Sendable {
         self.limit = limit
         self.source = source as? SensorSource
         self.writer = SensorWriter(sensor: sensor, writer: writer, hz: hz)
-        disk = DispatchQueue(label: "com.snkisk.ski.\(sensor.rawValue)-writer", qos: .utility, target: target)
+        // Like the primary writer, inherit the submitting work's priority.
+        // These queues must drain during capture, even while the UI is busy.
+        disk = DispatchQueue(label: "com.snkisk.ski.\(sensor.rawValue)-writer", target: target)
     }
 
     var status: SensorStatus {

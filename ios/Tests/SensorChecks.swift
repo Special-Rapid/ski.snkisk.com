@@ -40,7 +40,61 @@ extension CaptureTests {
         }
     }
 
+    // Simulate two seconds of pressure on storage without wall-clock sleeps. At
+    // the default cap each input still admits its entire burst independently.
+    private static func verifyBacklog(_ parent: URL, hz: Int, count: Int) throws {
+        let all = RawSensor.allCases
+        let writer = try SessionWriter(parent: parent, uptime: 100, utc: Fixture.time(0).utc,
+                                       requestedHz: hz, attitudeDirection: .unknown, sensors: Set(all))
+        let controls = DispatchQueue(label: "test.burst-controls")
+        let target = DispatchQueue(label: "test.burst-disk")
+        let source = SyntheticSource()
+        let feeds = all.map {
+            SensorCapture(sensor: $0, writer: writer, hz: hz, source: source, controls: controls, target: target)
+        }
+        target.suspend()
+        controls.sync {
+            for feed in feeds { feed.begin(now: { Fixture.time(0) }) }
+        }
+        for i in 1...count {
+            for sensor in all { source.raw(Double(i) / Double(hz), sensor: sensor) }
+        }
+        let end = Fixture.time(Double(count + 1) / Double(hz))
+        _ = SensorCapture.finishRecording(feeds, trigger: end, now: { end })
+        for sensor in all { source.raw(5, sensor: sensor) }
+        controls.sync {}
+        try writer.finish(.interrupted, uptime: end.uptime, utc: end.utc)
+        let terminal: SensorStatus = count > 256 ? .overloaded : .finished
+        let written = min(count, 256)
+        let group = DispatchGroup()
+        for feed in feeds {
+            precondition(feed.status == terminal)
+            group.enter()
+            feed.drained { status in
+                precondition(status == terminal)
+                group.leave()
+            }
+        }
+        target.resume()
+        precondition(group.wait(timeout: .now() + 10) == .success)
+        for sensor in all {
+            precondition(source.feedStops.snapshot()[sensor] == 1)
+            let report = try JSONDecoder().decode(SensorSummary.self,
+                from: Data(contentsOf: writer.directory.appendingPathComponent(sensor.summaryName + ".json")))
+            precondition(report.requestedHz == hz && report.status == terminal)
+            precondition(report.timing.frames == written && report.timing.warnings == 0)
+            let path = writer.directory.appendingPathComponent(sensor.rawValue + ".csv")
+            let lines = try String(contentsOf: path, encoding: .utf8).split(separator: "\n")
+            precondition(lines.count == written + 1)
+            for (i, row) in lines.dropFirst().enumerated() {
+                precondition(row.split(separator: ",")[2] == String(i + 1))
+            }
+        }
+    }
+
     static func verifySensors(_ parent: URL) throws -> URL {
+        for hz in [50, 100] { try verifyBacklog(parent, hz: hz, count: 2 * hz) }
+        for count in [256, 257] { try verifyBacklog(parent, hz: 100, count: count) }
         let all = Set(RawSensor.allCases)
         let normal = try Fixture(parent, sensors: all)
         normal.send(0.01)
