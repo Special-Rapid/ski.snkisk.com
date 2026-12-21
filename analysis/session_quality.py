@@ -237,11 +237,13 @@ class Interval:
         self.last = t
         self.count += 1
 
-    def report(self):
+    def report(self, *, include_span=False):
         longest = max(self.longest, self.end - (self.last if self.count else self.start))
         return {
             "duration_ns": self.end - self.start,
             "count": self.count,
+            **({"sample_span_ns": self.last - self.first if self.ordered and self.count > 1 else None}
+               if include_span else {}),
             "max_gap_including_edges_ns": longest if self.ordered else None,
             "measured_hz": rate(self.count, self.first, self.last) if self.ordered else None,
             "within_gap_limit": (self.count > 0 and longest <= GAP) if self.ordered else None,
@@ -338,7 +340,7 @@ class RecordingInterval:
                 "max_gap_including_edges_ns": None if invalid else metrics["max_gap_including_edges_ns"]}
 
 
-def measure(archive, name, metadata, windows, duration, pauses, plan, progress=None):
+def measure(archive, name, metadata, windows, duration, pauses, plan, progress=None, *, include_span=False):
     recording = [RecordingInterval(item, name) for item in plan]
     intervals = [Interval(start, end) for start, end in windows]
     starts = [interval.start for interval in intervals]
@@ -440,7 +442,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         "measured_hz": (rate(pairs + 1, 0, elapsed) if not duplicates and not reversals
                         and not {"outside_session", "sample_during_pause"} & issues else None),
         "segments": segments,
-        "screen_off": [item.report() for item in intervals],
+        "screen_off": [item.report(include_span=include_span) for item in intervals],
         "issues": sorted(issues),
     }
 
@@ -453,7 +455,7 @@ def checked_members(archive):
     return names
 
 
-def inspect(source, minimum_seconds=None, *, progress=None):
+def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=False):
     issues = set()
     with ZipFile(source) as archive:
         names = checked_members(archive)
@@ -491,7 +493,8 @@ def inspect(source, minimum_seconds=None, *, progress=None):
                 if name + ".csv" in names:
                     issues.add("unexpected_stream")
                 continue
-            stream = measure(archive, name, metadata, windows, duration, pauses, plan, progress)
+            stream = measure(archive, name, metadata, windows, duration, pauses, plan, progress,
+                             include_span=include_screen_span)
             streams[name] = stream
             if stream["issues"]:
                 issues.add("stream_inconsistent")

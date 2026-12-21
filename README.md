@@ -76,7 +76,13 @@ python3 -B analysis/verify_backup.py /path/to/session.zip --copy /other/volume/s
 
 Check the [transfer report](analysis/README.md#check-a-transfer-and-a-second-copy) for `crc_checked`, `counts_match` and `identical`. A second file on the same drive cannot protect against drive failure. Keep the originals even if the command reports a problem. Check measurement quality separately.
 
-For the Android screen-off test, run both commands on its standard ZIP.
+For an Android screen-off trial, one [summary](analysis/README.md#review-an-android-screen-off-trial) checks transfer, copies, continuous screen-off time, rates and phone status. Use a standard ZIP. The text is Japanese. Add `--json` for a machine-readable report.
+
+```sh
+python3 -B analysis/screen_check.py /path/to/android.zip --copy /other/volume/android.zip --progress
+```
+
+For individual recording intervals and detailed device readings, use these commands.
 
 ```sh
 python3 -B analysis/session_quality.py /path/to/android.zip --segments --min-screen-off-seconds 1800
