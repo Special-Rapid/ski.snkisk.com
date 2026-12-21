@@ -23,11 +23,12 @@ TIMES = ("1,800000000,801000000,ok,1 2 -1", "2,850000000,851000000,ok,1 2 -1")
 
 
 def single(name=GYRO, *, meta=None, end=None, streams=None, rows=TIMES,
-           columns=COLUMNS, extra=None, stamp=FIXED_DATE, comment=b"", swift=False):
+           columns=COLUMNS, extra=None, stamp=FIXED_DATE, comment=b"", swift=False, fields=None):
     data = io.BytesIO()
-    metadata = {"schema": 5, "source": IOS, "session_id": IDENTIFIER, "clock": "sessionElapsed",
-                "start_ns": "0", "stream": name, "unit": "uT" if name == FIELD else "rad/s",
-                "requested_hz": 50, **(meta or {})}
+    if fields is None:
+        fields = {"schema": 5, "unit": "uT" if name == FIELD else "rad/s", "requested_hz": 50}
+    metadata = {"source": IOS, "session_id": IDENTIFIER, "clock": "sessionElapsed",
+                "start_ns": "0", "stream": name, **fields, **(meta or {})}
     terminal = {"reason": "stopped", "elapsed_ns": "1000000000", "frames": 2, "samples": 2,
                 "stream_status": "finished", "excluded_before_start": 0, "timing_warnings": 0,
                 **(end or {})}

@@ -1,7 +1,7 @@
 """Plot selected Ski Motion streams locally, keeping gaps and within-column peaks."""
 import argparse
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import os
 from pathlib import Path
@@ -127,7 +127,7 @@ class Trace:
                 axis[-1].add(point)
 
     def summary(self):
-        labels = ("pressure",) if self.unit == "hPa" else "xyzw"
+        labels = {"hPa": ("pressure",), "m": ("relative_altitude",)}.get(self.unit, "xyzw")
         extrema = {name: {"min": min(c.low[1] for c in axis),
                           "max": max(c.high[1] for c in axis)}
                    for name, axis in zip(labels, self.columns)}
@@ -171,7 +171,7 @@ def select(source, requested, deadline):
         states = read_json(archive, "sensor-capabilities.json")
         allowed = supported_streams(metadata)
         active = {name for name in allowed if states.get(name) == "active"}
-        defaults = active if metadata["schema"] in (3, 5) else DEFAULTS
+        defaults = active if metadata["schema"] in (3, 5, 6) else DEFAULTS
         if metadata["schema"] == 4:
             defaults = android_motion.CHANNELS
         names = requested if requested is not None else [n for n in defaults if n in active]
@@ -197,8 +197,9 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
     if duration is not None:
         end = min(end, duration)
     require(start < end <= MAX_SPAN)
+    panels = ["relative-altitude", "pressure"] if "altimeter" in names else names
     traces = {}
-    for name in names:
+    for name in panels:
         traces[name] = Trace()
         if name in UNCALIBRATED:
             traces[name + "-bias"] = Trace(bias=True)
@@ -208,6 +209,12 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
         limit(row_number <= MAX_ROWS)
         if row_number % 1024 == 0:
             limit(time.monotonic() <= deadline)
+        if sample.stream == "altimeter":
+            if row_number == 1:
+                first_measured = sample.measured_ns
+            for panel, value, unit in zip(panels, sample.values, sample.unit):
+                traces[panel].add(replace(sample, values=(value,), unit=unit), start, end, width)
+            continue
         traces[sample.stream].add(sample, start, end, width)
         if sample.stream in UNCALIBRATED:
             traces[sample.stream + "-bias"].add(sample, start, end, width)
@@ -217,9 +224,11 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
               "start_ns": start, "end_ns": end, "columns": width,
               "visible_pauses_ns": [[max(a, start), min(b, end)] for a, b in windows
                                     if max(a, start) < min(b, end)],
-              "streams": {name: traces[name].summary() for name in names},
+              "streams": {name: traces[name].summary() for name in panels},
               "review": any(t.flagged or t.gaps or t.early or t.missing or t.unavailable or not t.in_view
                             for t in traces.values())}
+    if "altimeter" in names:
+        report["reference_elapsed_ns"] = first_measured
     for name in names:
         if name in UNCALIBRATED:
             trace = traces[name + "-bias"]

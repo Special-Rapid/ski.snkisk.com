@@ -6,6 +6,7 @@ import json
 import math
 import sys
 import time
+from typing import Union
 from zipfile import BadZipFile, ZipFile
 import zlib
 
@@ -13,7 +14,7 @@ import android_motion
 import iphone_channel
 import motion_zip
 from private_args import PrivateParser
-from session_quality import (CLEAN_ENDS, COLUMNS, GAP, SECOND, checked_members,
+from session_quality import (CLEAN_ENDS, COLUMNS, SECOND, checked_members,
                              Pauses, number, read_csv, read_json, require, timeline)
 
 
@@ -75,7 +76,7 @@ class Sample:
     received_ns: int
     sequence: int
     values: tuple
-    unit: str
+    unit: Union[str, tuple[str, str]]
     missing: int
     gap: bool
     segment: int = 0
@@ -118,7 +119,7 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
         columns = android_motion.COLUMNS
         frames = read_json(archive, "end.json")["stream_counts"][name]
         failed = {i for i, _, event in pauses.settings if event == "resume_failed_" + name}
-    rows = (iphone_channel.independent_rows(archive, name, checkpoint=checkpoint) if metadata["schema"] == 5 else
+    rows = (iphone_channel.independent_rows(archive, name, checkpoint=checkpoint) if metadata["schema"] in (5, 6) else
             read_csv(archive, name + ".csv", columns, exact=projected))
     for row in rows:
         require(row["session_id"] == metadata["session_id"] and row["stream_id"] == name)
@@ -174,6 +175,10 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
             require(len(raw) in (3, 6))
             values, unit = raw[:3], UNCALIBRATED[name]
             kind, extra = UncalibratedSample, (raw[3:] or None,)
+        elif name == "altimeter":
+            # One native event, two dimensions. Preserve the phone's first-event reference.
+            require(len(raw) == 2 and raw[1] > 0)
+            values, unit = (raw[0], raw[1] * 10), ("m", "hPa")
         elif name == "pressure":
             require(len(raw) == 1 and raw[0] > 0)
             values, unit = raw, "hPa"
@@ -195,11 +200,11 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
             require(segment not in failed)
         interval = (pauses.span(None, 0, t, segment) if previous is None else
                     pauses.span(previous.measured_ns, previous.segment, t, segment))
-        gap = interval is not None and interval > GAP
-        if diagnose_ios or metadata["schema"] == 5:
+        gap = interval is not None and interval > iphone_channel.gap_limit(name)
+        if diagnose_ios or metadata["schema"] in (5, 6):
             require(relative and metadata["source"] == IOS)
             kind, extra = NativeMotionSample, (row["status"],)
-            if metadata["schema"] == 5:
+            if metadata["schema"] in (5, 6):
                 gap = gap or "gap" in row["status"].split("|")
         previous = kind(name, t, receipt, sample, values, unit, sample - sequence - 1,
                         gap, segment, interval, *extra)
@@ -220,6 +225,8 @@ def attitude_samples(source, stream):
 
 
 def supported_streams(metadata):
+    if metadata["schema"] == 6:
+        return {"altimeter"}
     return set(iphone_channel.UNITS) if metadata["schema"] == 5 else SUPPORTED[metadata["source"]]
 
 
@@ -228,12 +235,12 @@ def checked_session(archive, *, allow_interrupted_ios=False):
     members = checked_members(archive)
     metadata = read_json(archive, "metadata.json")
     schema = metadata["schema"]
-    require(type(schema) is int and schema in (1, 2, 3, 4, 5))
+    require(type(schema) is int and schema in (1, 2, 3, 4, 5, 6))
     platform = metadata["source"]
     require(platform in SUPPORTED and isinstance(metadata["session_id"], str) and metadata["session_id"])
     if schema == 4:
         require(platform == ANDROID and metadata["clock"] == ELAPSED)
-    elif schema in (2, 3, 5):
+    elif schema in (2, 3, 5, 6):
         require(platform == IOS and metadata["clock"] == ELAPSED and metadata["start_ns"] == "0")
     else:
         require(metadata["clock"] == ("elapsedRealtimeNanos" if platform == ANDROID else "systemUptime"))
@@ -249,7 +256,7 @@ def checked_session(archive, *, allow_interrupted_ios=False):
     frames = None
     if schema == 4:
         android_motion.validate(archive, metadata, end, capabilities, active, duration)
-    elif schema in (2, 3, 5):
+    elif schema in (2, 3, 5, 6):
         frames = end["frames"]
         require(duration is not None and type(frames) is int and frames > 0)
         if schema == 2:
@@ -280,7 +287,7 @@ def _replay(source, streams, order, *, keep_reference, checkpoint=None):
         metadata, end, duration, active, frames = checked_session(archive)
         platform = metadata["source"]
         # Preserve existing output for a default replay, including eight-channel Android logs.
-        defaults = active if metadata["schema"] == 5 else active - EXTRA
+        defaults = active if metadata["schema"] in (5, 6) else active - EXTRA
         selected = set(streams) if streams is not None else defaults
         require(selected and selected <= active)
         pauses = Pauses()
@@ -320,7 +327,8 @@ def paced(events, order, speed, now=time.monotonic_ns, wait=time.sleep):
 def compare(first, second, left_name, right_name):
     """Compare exact measurement times only. No inferred time alignment or success threshold."""
     rotation = left_name in ATTITUDES and right_name in ATTITUDES
-    require(rotation or left_name == right_name)
+    # No common distance metric exists for a pair of meters and hPa.
+    require(rotation or (left_name == right_name and left_name != "altimeter"))
     left = replay(first, [left_name])
     right = replay(second, [right_name])
     a, b = next(left), next(right)

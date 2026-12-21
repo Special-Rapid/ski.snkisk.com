@@ -6,7 +6,7 @@ from session_quality import SECOND
 
 
 NAMES = {
-    "pressure": "気圧", "gravity": "重力", "accelerometer": "加速度", "linear-acceleration": "線形加速度",
+    "relative-altitude": "初回からの相対高度", "pressure": "気圧", "gravity": "重力", "accelerometer": "加速度", "linear-acceleration": "線形加速度",
     "gyroscope": "角速度（生ジャイロ）", "rotation-rate": "角速度（処理済み）",
     "accelerometer-uncalibrated": "未校正の加速度", "gyroscope-uncalibrated": "未校正の角速度",
     "magnetometer": "磁場", "magnetometer-uncalibrated": "未校正の磁場",
@@ -17,7 +17,7 @@ NAMES = {
     "rotation-vector": "相対姿勢（回転ベクトル）",
     "game-rotation-vector": "相対姿勢（ゲーム回転ベクトル）", "attitude": "相対姿勢",
 }
-UNITS = {"hPa": "hPa", "uT": "µT", "m/s^2": "m/s²", "rad/s": "rad/s", "relative_xyzw": "xyzw"}
+UNITS = {"m": "m", "hPa": "hPa", "uT": "µT", "m/s^2": "m/s²", "rad/s": "rad/s", "relative_xyzw": "xyzw"}
 COLORS = ("#006b70", "#305cba", "#ac441f", "#713d99")
 INK, MUTE, RULE = "#132d43", "#415b70", "#d9e3eb"
 LEFT, SPAN, LANE = 130, 1092, 70
@@ -40,12 +40,13 @@ def pressure_scale(axis):
     low = min(c.low[1] for c in axis)
     high = max(c.high[1] for c in axis)
     center = (low + high) / 2
-    extent = max((high - low) * 0.55, 0.005, center * 1e-6)
+    extent = max((high - low) * 0.55, 0.005, abs(center) * 1e-6)
     return center, extent
 
 
 def pressure_label(value):
-    return f"{value:.3f}" if abs(value) < 10000 else f"{value:.7g}"
+    text = f"{value:.3f}" if abs(value) < 10000 else f"{value:.7g}"
+    return "0.000" if text == "-0.000" else text
 
 
 def signal(axis, mid, extent, start, span, color, center=0):
@@ -109,7 +110,8 @@ def render(report, traces):
     for name, trace in channels:
         chart = top + 68
         bottom = chart + LANE * max(1, len(trace.columns))
-        stats = (f"表示 {trace.in_view:,} 件　　全体 {trace.samples:,} 件　　250 ms超 {trace.gaps:,} 回"
+        threshold = "10 秒" if "reference_elapsed_ns" in report else "250 ms"
+        stats = (f"表示 {trace.in_view:,} 件　　全体 {trace.samples:,} 件　　{threshold}超 {trace.gaps:,} 回"
                  f"　　欠番 {trace.missing:,} 件　　受信先行 {trace.early:,} 件")
         if trace.bias:
             stats = (f"表示 {trace.in_view:,} 件　　推定値あり {trace.samples:,} 件"
@@ -146,7 +148,7 @@ def render(report, traces):
         for i, axis in enumerate(trace.columns):
             mid = chart + LANE * i + LANE // 2
             color = COLORS[i]
-            if name == "pressure":
+            if name in ("pressure", "relative-altitude"):
                 center, extent = pressure_scale(axis)
                 for index in (-1, 0, 1):
                     y = mid - index * (LANE // 2 - 9)

@@ -81,6 +81,11 @@ private final class ChannelRows {
         else { throw ArchiveFailure.inconsistentData }
         // Single-channel shares retain flags from the complete input,
         // including samples that precede the export window.
+        let altitude = channel == "altimeter"
+        if altitude && (measured < 0 || received < 0) {
+            // Never drop the event that defined the device's relative zero.
+            throw ArchiveFailure.inconsistentData
+        }
         if SessionArchive.Sensor(rawValue: channel) != nil {
             guard (-start...Int64.max - start).contains(received) else {
                 throw ArchiveFailure.inconsistentData
@@ -94,14 +99,15 @@ private final class ChannelRows {
                 if interval < 0 { flags.append("reversed") }
                 if interval == 0 { flags.append("duplicate") }
                 if received < last.received { flags.append("receipt_reversed") }
-                if interval > 250_000_000 { flags.append("gap") }
+                if interval > (altitude ? 10_000_000_000 : 250_000_000) { flags.append("gap") }
             }
             let expected = flags.isEmpty ? "ok" : flags.joined(separator: "|")
             guard fields[8] == expected else { throw ArchiveFailure.inconsistentData }
             previous = (measured, received)
         }
         let values = fields[9].split(separator: " ")
-        guard values.count == (channel == "attitude" ? 4 : 3) else {
+        let width = altitude ? 2 : (channel == "attitude" ? 4 : 3)
+        guard values.count == width else {
             throw ArchiveFailure.inconsistentData
         }
         let numbers = try values.map { field -> String in
@@ -109,6 +115,9 @@ private final class ChannelRows {
                 throw ArchiveFailure.inconsistentData
             }
             return String(value)
+        }
+        if altitude {
+            guard let kPa = Double(numbers[1]), kPa > 0 else { throw ArchiveFailure.inconsistentData }
         }
         return Row(measured: measured, received: received, status: fields[8],
                    values: numbers.joined(separator: " "))
@@ -132,8 +141,13 @@ private final class ChannelRows {
 }
 
 enum RelativeRows {
+    struct AltitudeReference {
+        let elapsed: Int64
+        let meters: Double
+    }
+
     static func convert(session: URL, work: URL, id: String, start: Int64, duration: Int64,
-                        frames: Int, channels: [String],
+                        frames: Int, channels: [String], reference: AltitudeReference?,
                         check: () throws -> Void) throws -> (id: String, frames: Int, warnings: Int) {
         let streams = try channels.map { try ChannelRows($0, session: session, work: work) }
         let exportID = UUID().uuidString.lowercased()
@@ -149,6 +163,11 @@ enum RelativeRows {
                     guard let first = frame.first, frame.allSatisfy({
                         $0.measured == first.measured && $0.received == first.received && $0.status == first.status
                     }) else { throw ArchiveFailure.inconsistentData }
+                    if index == 0, let reference {
+                        guard first.measured == reference.elapsed,
+                              let meters = first.values.split(separator: " ").first,
+                              Double(meters) == reference.meters else { throw ArchiveFailure.inconsistentData }
+                    }
                     if first.status != "ok" { warnings += 1 }
                     if first.measured < 0 || first.received < 0 { continue }
                     count += 1

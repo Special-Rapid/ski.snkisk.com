@@ -111,6 +111,8 @@ if __name__ == "__main__":
                     verify_acceleration_export(exporter, acceleration)
                     verify_sensor_exports(exporter, sensors)
                     verify_altitude_exclusion(exporter, altitude)
+                    from check_altimeter import verify_altimeter_export
+                    verify_altimeter_export(exporter, altitude)
             else:
                 session, = paths
             check(session)

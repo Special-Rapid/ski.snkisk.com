@@ -4,7 +4,8 @@ import SkiMotionArchive
 // Exercise the same library used by the phone without exposing local paths in failures.
 let arguments = CommandLine.arguments
 let choices: [String: SessionArchive.Sensor] = [
-    "--acceleration": .accelerometer, "--gyroscope": .gyroscope, "--magnetometer": .magnetometer
+    "--acceleration": .accelerometer, "--gyroscope": .gyroscope, "--magnetometer": .magnetometer,
+    "--altimeter": .altimeter
 ]
 let extra = arguments.last.flatMap { choices[$0] }
 let count = arguments.count - (extra == nil ? 0 : 1)

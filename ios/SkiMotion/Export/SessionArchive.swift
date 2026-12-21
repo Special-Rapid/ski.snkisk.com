@@ -22,14 +22,15 @@ public enum SessionArchive {
     }
 
     public enum Sensor: String, Sendable {
-        case accelerometer, gyroscope, magnetometer
+        case accelerometer, gyroscope, magnetometer, altimeter
 
         fileprivate var summary: String { self == .accelerometer ? "acceleration" : rawValue }
-        fileprivate var unit: String {
+        fileprivate var unit: String? {
             switch self {
             case .accelerometer: "g"
             case .gyroscope: "rad/s"
             case .magnetometer: "uT"
+            case .altimeter: nil
             }
         }
     }
@@ -38,6 +39,7 @@ public enum SessionArchive {
     public struct SensorChoice: Decodable, Sendable {
         private enum Flag: String, CodingKey {
             case acceleration = "record_acceleration", gyroscope = "record_gyroscope", magnetometer = "record_magnetometer"
+            case altimeter = "record_altimeter"
         }
         private let selected: Set<Sensor>
 
@@ -47,6 +49,7 @@ public enum SessionArchive {
             if (try? flags.decode(Bool.self, forKey: .acceleration)) == true { sensors.insert(.accelerometer) }
             if (try? flags.decode(Bool.self, forKey: .gyroscope)) == true { sensors.insert(.gyroscope) }
             if (try? flags.decode(Bool.self, forKey: .magnetometer)) == true { sensors.insert(.magnetometer) }
+            if (try? flags.decode(Bool.self, forKey: .altimeter)) == true { sensors.insert(.altimeter) }
             selected = sensors
         }
 
@@ -67,6 +70,15 @@ public enum SessionArchive {
             if channel == .accelerometer { return sensor == nil && unit == nil }
             return sensor == channel.rawValue && unit == channel.unit
         }
+    }
+
+    private struct AltimeterEnd: Decodable {
+        let schema: Int
+        let sessionID, status, sensor, reference: String
+        let units: [String]
+        let referenceElapsedNs: Int64
+        let firstRelativeMeters: Double
+        let timing: SensorEnd.Counts
     }
 
     public static func write(session: URL, in parent: URL,
@@ -117,6 +129,7 @@ public enum SessionArchive {
             throw ArchiveFailure.inconsistentData
         }
 
+        var reference: RelativeRows.AltitudeReference?
         let selected: [String]
         let frames, warnings: Int
         let prefix: String
@@ -126,22 +139,43 @@ public enum SessionArchive {
         ]
         if let sensor {
             let choice = try load(SensorChoice.self, "metadata", from: original)
-            let extra = try load(SensorEnd.self, sensor.summary, from: original)
-            guard choice.includes(sensor), extra.matches(sensor),
-                  sensor == .accelerometer || duration <= 10_800_000_000_000,
-                  ["stopped", "time_limit"].contains(end.reason),
-                  extra.schema == 1, extra.status == "finished", extra.sessionID == fields.session_id,
-                  extra.requestedHz == fields.requested_hz, (1...2_000_000).contains(extra.timing.frames),
-                  (0...extra.timing.frames).contains(extra.timing.warnings) else {
+            guard choice.includes(sensor), sensor == .accelerometer || duration <= 10_800_000_000_000,
+                  ["stopped", "time_limit"].contains(end.reason) else {
                 throw ArchiveFailure.incompleteSession
             }
-            frames = extra.timing.frames
-            warnings = extra.timing.warnings
             prefix = "SkiMotion-" + sensor.summary.capitalized + "-"
             selected = [sensor.rawValue]
-            metadata["schema"] = sensor == .accelerometer ? 3 : 5
             metadata["stream"] = sensor.rawValue
-            metadata["unit"] = sensor.unit
+            let timing: SensorEnd.Counts
+            if sensor == .altimeter {
+                let extra = try load(AltimeterEnd.self, sensor.summary, from: original)
+                guard extra.schema == 1, extra.status == "finished", extra.sessionID == fields.session_id,
+                      extra.sensor == sensor.rawValue, extra.units == ["m", "kPa"],
+                      extra.reference == "first_event", (0...duration).contains(extra.referenceElapsedNs) else {
+                    throw ArchiveFailure.incompleteSession
+                }
+                reference = .init(elapsed: extra.referenceElapsedNs, meters: extra.firstRelativeMeters)
+                timing = extra.timing
+                metadata["schema"] = 6
+                metadata.removeValue(forKey: "requested_hz")
+                metadata["units"] = extra.units
+                metadata["reference"] = extra.reference
+                metadata["reference_elapsed_ns"] = String(extra.referenceElapsedNs)
+            } else {
+                let extra = try load(SensorEnd.self, sensor.summary, from: original)
+                guard extra.matches(sensor), extra.schema == 1, extra.status == "finished",
+                      extra.sessionID == fields.session_id, extra.requestedHz == fields.requested_hz else {
+                    throw ArchiveFailure.incompleteSession
+                }
+                timing = extra.timing
+                metadata["schema"] = sensor == .accelerometer ? 3 : 5
+                metadata["unit"] = sensor.unit
+            }
+            guard (1...2_000_000).contains(timing.frames), (0...timing.frames).contains(timing.warnings) else {
+                throw ArchiveFailure.incompleteSession
+            }
+            frames = timing.frames
+            warnings = timing.warnings
         } else {
             frames = end.frames
             warnings = end.timing_warnings
@@ -160,7 +194,7 @@ public enum SessionArchive {
         let destination = root.appendingPathComponent(prefix + token + ".zip")
         let output = try RelativeRows.convert(session: original, work: work, id: fields.session_id,
                                               start: start, duration: duration, frames: frames,
-                                              channels: selected, check: check)
+                                              channels: selected, reference: reference, check: check)
         guard output.frames > 0 else { throw ArchiveFailure.incompleteSession }
         if sensor != nil && warnings != output.warnings { throw ArchiveFailure.inconsistentData }
         metadata["session_id"] = output.id
