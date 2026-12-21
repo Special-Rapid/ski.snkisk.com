@@ -51,6 +51,16 @@ Gyroscope and magnetometer summaries carry their stream name and unit. Accelerat
 
 Each input can fail or time out independently. Known capacity below 96 MiB stops all optional inputs. A session stop closes admission under the main lock and then each optional lock in declaration order. One final clock reading covers the accepted inputs. Completion waits asynchronously for all selected writers, including failed ones. The main result still describes the four processed channels. Inspect each extra status separately. Confirm sustained rates, gaps, power use and heating on devices before relying on simultaneous collection.
 
+### Relative altitude and pressure input
+
+The [capture layer](SkiMotion/Recording/AltitudeCapture.swift) accepts an optional, independently authorized [CMAltimeter](https://developer.apple.com/documentation/coremotion/cmaltimeter) input. The current phone interface leaves it off. An unavailable or unauthorized input records its own outcome without starting updates. The app must handle the initial permission request before starting a recording. It does not request GPS or absolute altitude.
+
+Each enabled session sets `record_altimeter` in private metadata. Each row of `altimeter.csv` stores one timestamped event. In `values_native`, [relative altitude in meters](https://developer.apple.com/documentation/coremotion/cmaltitudedata/relativealtitude) comes first and [pressure in kPa](https://developer.apple.com/documentation/coremotion/cmaltitudedata/pressure) second. The CSV keeps the native measurement time, receipt time and flags. The first event is the reference. Each recording starts a new reference and never restarts altitude updates mid-session. Check `altimeter.json` for the reference time relative to the session, the initial value, units, counts, maximum intervals, timing warnings and terminal status. Atmospheric conditions can affect the readings.
+
+The input uses its own delivery queue and admits up to 64 outstanding events. Disk writes run on a separate serial queue. There is no requested altitude rate. A measurement interval above ten seconds is flagged. Fifteen seconds without a callback ends this input, including the wait for the first event. Both thresholds are provisional. A failed input or less than 96 MiB available stops this channel independently. A main recording stop waits for accepted writes before publishing its result. The existing ZIPs exclude both files. Deleting the private recording includes them even when only one file remains.
+
+[Capture tests](Tests/AltitudeChecks.swift) use synthetic events. Verify initial authorization, timing, a known floor change, power and concurrent motion capture on a physical iPhone.
+
 ### Space for recording
 
 The app checks [available capacity for important usage](https://developer.apple.com/documentation/foundation/checking-volume-storage-capacity) on the volume holding the private records. A reading below 128 MiB prevents a start before a session is created. During capture, a reading below 64 MiB stops admission and drains accepted frames. These are initial reserves, not a prediction of how long a session will fit. Unknown capacity does not block recording. A sudden drop can still prevent the last write or the end marker.

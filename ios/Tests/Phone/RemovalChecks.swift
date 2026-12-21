@@ -133,12 +133,17 @@ extension PhoneTests {
         // One stream may have no CSV. An interrupted stream might have only a CSV.
         let partial = try sample(in: store, sensors: [.gyroscope, .magnetometer])
         try Data("{}".utf8).write(to: partial.id.appendingPathComponent("gyroscope.json"))
+        try Data("{}".utf8).write(to: partial.id.appendingPathComponent("altimeter.json"))
         let summaryOnly = try await notes.previewRemoval(partial, in: store)
+        precondition(summaryOnly.includesAltitude && summaryOnly.contents.contains("相対高度と気圧"))
         precondition(summaryOnly.sensors == [.gyroscope] && summaryOnly.contents.contains("追加の角速度"))
         try Data("partial".utf8).write(to: partial.id.appendingPathComponent("magnetometer.csv"))
+        try manager.removeItem(at: partial.id.appendingPathComponent("altimeter.json"))
+        try Data("partial".utf8).write(to: partial.id.appendingPathComponent("altimeter.csv"))
         let stale = await notes.remove(summaryOnly, in: store)
         precondition(stale == .unchanged)
         let both = try await notes.previewRemoval(partial, in: store)
+        precondition(both.includesAltitude && both.contents.contains("相対高度と気圧"))
         precondition(both.sensors == [.gyroscope, .magnetometer] && both.contents.contains("追加の磁場"))
         try render(RemovalDetails(plan: both, removing: false, cancel: {}, confirm: {}),
                    "removal-sensors", width: 320, dark: true, size: .accessibility3)

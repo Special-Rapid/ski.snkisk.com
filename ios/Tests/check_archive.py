@@ -93,9 +93,11 @@ if __name__ == "__main__":
         recording = ios / "SkiMotion/Recording"
         for harness, sources, check in [
             ("RecordingTests.swift", ["SessionWriter.swift"], verify),
-            ("CaptureTests.swift", ["SessionWriter.swift", "MotionCapture.swift", "SensorCapture.swift"], verify_capture),
+            ("CaptureTests.swift", ["SessionWriter.swift", "MotionCapture.swift", "SensorCapture.swift", "AltitudeCapture.swift"], verify_capture),
         ]:
-            helpers = [ios / "Tests" / "SensorChecks.swift"] if harness == "CaptureTests.swift" else []
+            helpers = []
+            if harness == "CaptureTests.swift":
+                helpers = [ios / "Tests" / name for name in ("SensorChecks.swift", "AltitudeChecks.swift")]
             subprocess.run([*compiler, "-swift-version", "6", "-warnings-as-errors",
                             *(str(recording / src) for src in sources),
                             *map(str, helpers), str(ios / "Tests" / harness), "-o", str(executable)], check=True)
@@ -103,11 +105,12 @@ if __name__ == "__main__":
                                     stdout=subprocess.PIPE, timeout=60)
             paths = [Path(folder) / line for line in result.stdout.splitlines()]
             if harness == "CaptureTests.swift":
-                session, acceleration, sensors = paths
+                session, acceleration, sensors, altitude = paths
                 if exporter:
-                    from check_export import verify_acceleration_export, verify_sensor_exports
+                    from check_export import verify_acceleration_export, verify_sensor_exports, verify_altitude_exclusion
                     verify_acceleration_export(exporter, acceleration)
                     verify_sensor_exports(exporter, sensors)
+                    verify_altitude_exclusion(exporter, altitude)
             else:
                 session, = paths
             check(session)

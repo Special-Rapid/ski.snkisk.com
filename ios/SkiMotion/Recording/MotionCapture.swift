@@ -46,6 +46,7 @@ struct CaptureProgress: Sendable {
     let elapsed: Double
     let accepting: Bool
     let sensors: [RawSensor: SensorStatus]
+    let altitude: AltitudeStatus?
     var acceleration: SensorStatus? { sensors[.accelerometer] }
 }
 
@@ -57,6 +58,7 @@ struct CaptureResult: Sendable {
     let timingWarnings: Int
     let finalized: Bool
     let sensors: [RawSensor: SensorStatus]
+    let altitude: AltitudeStatus?
     var acceleration: SensorStatus? { sensors[.accelerometer] }
 }
 
@@ -67,6 +69,7 @@ final class MotionCapture: @unchecked Sendable {
     private let source: MotionSource
     private let writer: SessionWriter
     private let feeds: [SensorCapture]
+    private let altitude: AltitudeCapture?
     private var statuses: [RawSensor: SensorStatus] {
         Dictionary(uniqueKeysWithValues: feeds.map { ($0.sensor, $0.status) })
     }
@@ -93,6 +96,7 @@ final class MotionCapture: @unchecked Sendable {
 
     init(parent: URL, requestedHz: Int, source: MotionSource, limit: Int = 512,
          target: DispatchQueue? = nil, deferStart: Bool = false, sensors: Set<RawSensor> = [],
+         altimeter: AltitudeSource? = nil,
          storage: RecordingStorage = .device, placement: Placement? = nil, app: RecordingApp? = nil,
          now: @escaping @Sendable () -> MotionTime = { MotionTime.now() },
          completion: @escaping @Sendable (CaptureResult) -> Void) throws {
@@ -112,7 +116,10 @@ final class MotionCapture: @unchecked Sendable {
         self.completion = completion
         writer = try SessionWriter(parent: parent, uptime: initial.uptime, utc: initial.utc,
                                    requestedHz: requestedHz, attitudeDirection: .unknown,
-                                   placement: placement, app: app, sensors: sensors)
+                                   placement: placement, app: app, sensors: sensors, recordAltitude: altimeter != nil)
+        altitude = altimeter.map { [writer, controls] in
+            AltitudeCapture(source: $0, writer: writer, controls: controls)
+        }
         feeds = RawSensor.allCases.filter(sensors.contains).map { [writer, controls] sensor in
             SensorCapture(sensor: sensor, writer: writer, hz: requestedHz, source: source, controls: controls)
         }
@@ -140,6 +147,7 @@ final class MotionCapture: @unchecked Sendable {
                 guard lock.withLock({ accepting }) else { return }
                 feed.begin(now: now)
             }
+            if let altitude, lock.withLock({ accepting }) { altitude.begin(now: now) }
         }
     }
 
@@ -162,7 +170,7 @@ final class MotionCapture: @unchecked Sendable {
         defer { lock.unlock() }
         return CaptureProgress(accepted: accepted, pending: pending,
                                elapsed: max(0, now().uptime - start), accepting: accepting,
-                               sensors: statuses)
+                               sensors: statuses, altitude: altitude?.status)
     }
 
     func stop() { end(.stopped) }
@@ -184,6 +192,7 @@ final class MotionCapture: @unchecked Sendable {
             return
         }
         for feed in feeds { feed.check(stamp.uptime) }
+        altitude?.check(stamp.uptime)
         guard started, !checkingStorage, stamp.uptime >= nextStorageCheck else { return }
         checkingStorage = true
         // A slow volume query must not delay a stop or the silence watchdog.
@@ -203,6 +212,7 @@ final class MotionCapture: @unchecked Sendable {
         guard let available, available >= 0 else { return }
         if available < SensorCapture.reserveBytes {
             for feed in feeds { feed.end(.lowStorage) }
+            altitude?.end(.lowStorage)
         }
         if available < RecordingStorage.recordingBytes { finishLocked(expiry(stamp.uptime) ?? .lowStorage, stamp) }
     }
@@ -253,7 +263,14 @@ final class MotionCapture: @unchecked Sendable {
 
     private func finishLocked(_ reason: SessionEnd, _ trigger: MotionTime) {
         accepting = false
-        let stamp = SensorCapture.finishRecording(feeds, trigger: trigger, now: now)
+        let stamp: MotionTime
+        if let altitude {
+            stamp = altitude.finishRecording {
+                SensorCapture.finishRecording(feeds, trigger: trigger, now: now, refresh: true)
+            }
+        } else {
+            stamp = SensorCapture.finishRecording(feeds, trigger: trigger, now: now)
+        }
         timer.cancel()
         // Stop sensor delivery promptly even if the disk queue is blocked.
         controls.async { [self] in
@@ -277,10 +294,14 @@ final class MotionCapture: @unchecked Sendable {
             drained.enter()
             feed.drained { _ in drained.leave() }
         }
+        if let altitude {
+            drained.enter()
+            altitude.drained { drained.leave() }
+        }
         drained.notify(queue: controls) { [self] in
             completion(CaptureResult(directory: directory, reason: finalized ? reason : .error,
                                      frames: frames, elapsed: elapsed, timingWarnings: warnings,
-                                     finalized: finalized, sensors: statuses))
+                                     finalized: finalized, sensors: statuses, altitude: altitude?.status))
         }
     }
 
@@ -288,6 +309,7 @@ final class MotionCapture: @unchecked Sendable {
         timer.cancel()
         if accepting {
             for feed in feeds { feed.end(.finished) }
+            altitude?.end(.finished)
             controls.async { [source] in source.stop() }
         }
     }

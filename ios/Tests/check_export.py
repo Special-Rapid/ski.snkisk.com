@@ -352,3 +352,21 @@ def verify_sensor_exports(exporter, recording):
             read_export(run(exporter, session, out), session, 2)
             raw_path.write_text(raw)
     print("Verified separate Swift gyroscope and magnetometer exports, replay, waveforms and transfer counts.")
+
+
+def verify_altitude_exclusion(exporter, session):
+    assert (session / "altimeter.csv").stat().st_size > 0
+    assert json.loads((session / "altimeter.json").read_text())["timing"]["frames"] == 2
+    with TemporaryDirectory() as folder:
+        output = Path(folder)
+        normal = run(exporter, session, output)
+        read_export(normal, session, 7)
+        exports = [normal, run(exporter, session, output, acceleration=True)]
+        exports += [run(exporter, session, output, sensor=s) for s in ("gyroscope", "magnetometer")]
+        for path in exports:
+            with ZipFile(path) as archive:
+                for name in archive.namelist():
+                    assert "altimeter" not in name
+                    body = archive.read(name)
+                    assert b"altimeter" not in body and b"101.356" not in body
+    print("Verified that the four existing ZIPs exclude relative altitude and pressure.")

@@ -18,6 +18,7 @@
 		5F98B3F47F6F8C7F517C463A /* SkiMotionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4919C71B452712A6A9D5924 /* SkiMotionApp.swift */; };
 		63A04BF1E2CC9405493E08D6 /* MotionCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81A68B1268579D9634AEBC4 /* MotionCapture.swift */; };
 		A03C371799FE5BBD0D4AC035 /* SensorCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03C371799FE5BBD0D4AC036 /* SensorCapture.swift */; };
+		B03C371799FE5BBD0D4AD035 /* AltitudeCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = B03C371799FE5BBD0D4AD036 /* AltitudeCapture.swift */; };
 		63FCCB3A42F73A2881941A12 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8415D1B355CCC885F3353DB8 /* Foundation.framework */; };
 		6CCD39EBE3597ED9456762DD /* SkiMotionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3BB07F7A2C581CEDD6A243E /* SkiMotionUITests.swift */; };
 		6D55946CB389EB151F14CE3A /* SavedSessionRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E63C43EC174F8A33CB041F /* SavedSessionRow.swift */; };
@@ -57,6 +58,7 @@
 		97926AC306CF7035BA6E5D4A /* SkiMotion.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SkiMotion.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D81A68B1268579D9634AEBC4 /* MotionCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MotionCapture.swift; sourceTree = "<group>"; };
 		A03C371799FE5BBD0D4AC036 /* SensorCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SensorCapture.swift; sourceTree = "<group>"; };
+		B03C371799FE5BBD0D4AD036 /* AltitudeCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AltitudeCapture.swift; sourceTree = "<group>"; };
 		52D02FB911E3B3D35C4A35F9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D83B673DFE932DC240D16B4C /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
 		E4919C71B452712A6A9D5924 /* SkiMotionApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SkiMotionApp.swift; sourceTree = "<group>"; };
@@ -102,6 +104,7 @@
 				E6F321BB9F905218100C7BB1 /* CoreMotionSource.swift */,
 				D81A68B1268579D9634AEBC4 /* MotionCapture.swift */,
 				A03C371799FE5BBD0D4AC036 /* SensorCapture.swift */,
+				B03C371799FE5BBD0D4AD036 /* AltitudeCapture.swift */,
 				E69FEE81C5397410B6C5D04D /* SessionWriter.swift */,
 			);
 			name = Recording;
@@ -288,6 +291,7 @@
 				230885FDBB07413B9524DBC1 /* CoreMotionSource.swift in Sources */,
 				63A04BF1E2CC9405493E08D6 /* MotionCapture.swift in Sources */,
 				A03C371799FE5BBD0D4AC035 /* SensorCapture.swift in Sources */,
+				B03C371799FE5BBD0D4AD035 /* AltitudeCapture.swift in Sources */,
 				DFB5CEF727CF7423C4101E5D /* SessionWriter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

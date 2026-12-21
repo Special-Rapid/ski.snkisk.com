@@ -118,7 +118,10 @@ struct FrameTiming: Codable, Sendable {
     private(set) var maxDelayNs: Int64?
     private(set) var maxEarlyNs: Int64?
 
-    private static let gapNs: Int64 = 250_000_000
+    enum Cadence: Int64 {
+        case motion = 250_000_000
+        case altimeter = 10_000_000_000
+    }
 
     var measuredHz: Double? {
         guard let spanNs, spanNs > 0, frames > 1, beforeStart == 0,
@@ -127,7 +130,7 @@ struct FrameTiming: Codable, Sendable {
     }
 
     mutating func append(measured: Int64, received: Int64, start: Int64, first: Int64?,
-                         previous: (measured: Int64, received: Int64)?) -> String {
+                         previous: (measured: Int64, received: Int64)?, cadence: Cadence = .motion) -> String {
         var issues = [String]()
         if measured < start {
             beforeStart += 1
@@ -159,7 +162,7 @@ struct FrameTiming: Codable, Sendable {
                 receiptReversals += 1
                 issues.append("receipt_reversed")
             }
-            if interval > Self.gapNs {
+            if interval > cadence.rawValue {
                 gaps += 1
                 issues.append("gap")
             }
@@ -193,7 +196,8 @@ struct FrameTiming: Codable, Sendable {
         return "v1-" + String(~crc, radix: 16)
     }
 
-    func matches(frames expected: Int, warnings flagged: Int, elapsedNs: Int64) -> Bool {
+    func matches(frames expected: Int, warnings flagged: Int, elapsedNs: Int64,
+                 cadence: Cadence = .motion) -> Bool {
         guard (0...(Int.max / 4)).contains(expected) else { return false }
         let pairs = max(0, expected - 1)
         // A pre-start receipt always has a pre-start measurement or an early receipt.
@@ -213,16 +217,16 @@ struct FrameTiming: Codable, Sendable {
               beforeStart > 0 || (maxDelayNs ?? 0) <= elapsedNs,
               receiptBeforeStart > 0 || (maxEarlyNs ?? 0) <= elapsedNs,
               (maxIntervalNs != nil) == (pairs > reversals + duplicates), (maxIntervalNs ?? 1) > 0,
-              ((maxIntervalNs ?? 0) > Self.gapNs) == (gaps > 0),
+              ((maxIntervalNs ?? 0) > cadence.rawValue) == (gaps > 0),
               (spanNs != nil) == (pairs > 0 && duplicates == 0 && reversals == 0) else { return false }
         if let spanNs, let maxIntervalNs {
             guard beforeStart > 0 || spanNs <= elapsedNs,
-                  fits(span: spanNs, largest: maxIntervalNs, intervals: pairs) else { return false }
+                  fits(span: spanNs, largest: maxIntervalNs, intervals: pairs, cadence: cadence) else { return false }
         }
-        return fitsReceiptOrder(pairs: pairs)
+        return fitsReceiptOrder(pairs: pairs, cadence: cadence)
     }
 
-    private func fitsReceiptOrder(pairs: Int) -> Bool {
+    private func fitsReceiptOrder(pairs: Int, cadence: Cadence) -> Bool {
         // For receipts to reverse, the measurement interval must be strictly
         // smaller than the possible change in signed delivery delay.
         let (range, overflow) = (maxDelayNs ?? 0).addingReportingOverflow(maxEarlyNs ?? 0)
@@ -233,7 +237,7 @@ struct FrameTiming: Codable, Sendable {
         let required = receiptReversals - reversals - duplicates
         guard required > 0, let largest = maxIntervalNs else { return true }
         guard spread > 1, largest < spread || required < rising,
-              spread > Self.gapNs + 1 || required <= rising - gaps else { return false }
+              spread > cadence.rawValue + 1 || required <= rising - gaps else { return false }
         guard let spanNs else { return true }
         // A run of reversed receipts loses at least one ns per step.
         if required == pairs { return spanNs <= spread - Int64(pairs) }
@@ -242,18 +246,18 @@ struct FrameTiming: Codable, Sendable {
         return (spanNs - unrestricted - 1) / (spread - 1) < Int64(required)
     }
 
-    private func fits(span: Int64, largest: Int64, intervals: Int) -> Bool {
+    private func fits(span: Int64, largest: Int64, intervals: Int, cadence: Cadence) -> Bool {
         guard span >= largest else { return false }
         // Account for one actual maximum. Every other interval contributes at least
-        // 1 ns, plus 250 ms when it is a gap. Divide before multiplying large counts.
+        // 1 ns, plus the threshold when it is a gap. Divide before multiplying large counts.
         let remaining = span - largest
         let others = Int64(intervals - 1)
         let long = Int64(max(0, gaps - 1))
-        guard remaining >= others, (remaining - others) / Self.gapNs >= long else { return false }
+        guard remaining >= others, (remaining - others) / cadence.rawValue >= long else { return false }
 
         // Short intervals cannot exceed the threshold. A mathematical upper
         // bound above Int64.max covers every representable remaining duration.
-        let (shortLimit, overflow) = (others - long).multipliedReportingOverflow(by: min(largest, Self.gapNs))
+        let (shortLimit, overflow) = (others - long).multipliedReportingOverflow(by: min(largest, cadence.rawValue))
         if overflow || remaining <= shortLimit { return true }
         return (remaining - shortLimit - 1) / largest < long
     }
@@ -316,7 +320,7 @@ final class SessionWriter {
 
     init(parent: URL, uptime: Double, utc: Date, requestedHz: Int,
          attitudeDirection: AttitudeDirection, placement: Placement? = nil, app: RecordingApp? = nil,
-         sensors: Set<RawSensor> = []) throws {
+         sensors: Set<RawSensor> = [], recordAltitude: Bool = false) throws {
         guard [25, 50, 100].contains(requestedHz) else { throw RecordingError.invalidRate }
         guard utc.timeIntervalSince1970.isFinite else { throw RecordingError.invalidTimestamp }
         start = try Self.nanoseconds(uptime)
@@ -334,6 +338,7 @@ final class SessionWriter {
                 "attitude_frame": "xArbitraryZVertical", "attitude_direction": attitudeDirection.rawValue
             ]
             for sensor in sensors { metadata[sensor.selectionKey] = true }
+            if recordAltitude { metadata["record_altimeter"] = true }
             metadata["placement"] = placement?.fields
             metadata["app_version"] = app?.version
             metadata["app_build"] = app?.build
