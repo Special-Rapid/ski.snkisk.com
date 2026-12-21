@@ -213,6 +213,20 @@ python3 -B analysis/replay.py gyroscope.zip
 python3 -B analysis/waveform.py magnetic.zip --output private-magnetic-plot
 ```
 
+### Paired iPhone altitude and pressure
+
+The [Swift exporter](../ios/README.md#relative-altitude-and-pressure-export) uses schema 6 for one `altimeter.csv` and the three JSON files. Each row holds **one** measurement and receipt time with two values in order. Both values stay together when ordering by receipt. The reference belongs to the first event, even when the visible window starts later.
+
+```sh
+python3 -B analysis/verify_backup.py altimeter.zip
+python3 -B analysis/replay.py altimeter.zip --order received --samples
+python3 -B analysis/waveform.py altimeter.zip --output private-height-plot
+```
+
+- In the ZIP, `units` is `["m", "kPa"]`. Replay converts kPa to hPa by multiplying by 10 and returns `unit` as `["m", "hPa"]`. The graph shows `relative-altitude` and `pressure` on separate scales and reports the reference elapsed time in ns. The two panels count the same events. There is no combined distance metric for comparing these units.
+- Metadata uses `reference` set to `first_event`, `reference_elapsed_ns` equal to the first measurement time as a decimal string, and no `requested_hz`. Relative altitude can start at a nonzero value. Weather, airflow and motion can affect readings. Use this as a relative observation only. Keep the ZIP and plots private because pressure may reveal the surrounding environment.
+- As in schema 5, verify the four files, fresh ID format, clean end, finished input, sequences, counts, timing flags and duration. Schema 6 allows no exclusions and requires positive pressure. The provisional gap threshold is **over ten seconds**. A gap breaks both traces. A transfer check can report timing warnings even when replay rejects a reversed or duplicated time. Actual timing and floor changes still require a phone test.
+
 ### Coordinate contract
 
 Schema 1 uses the original CSV columns. Relative iPhone exports omit device uptime and absolute times. Native values stay in the source ZIP. Axes follow the physical device, with positive Z out of the screen. No body alignment, slope transformation or compass alignment is assumed.
@@ -345,7 +359,7 @@ python3 -B analysis/waveform.py /path/to/session.zip --output /path/to/new-view
 python3 -B analysis/waveform.py /path/to/session.zip --output /path/to/first-turn --start 2.5 --seconds 8 --stream gravity --columns 1200
 ```
 
-Open `waveform.svg` locally. Device axes use an independent symmetric scale on each row. The dashed horizontal line is zero. [Pressure](#android-pressure) uses a fitted scale with solid grid lines. Each new segment after a measurement gap over 250 ms or a missing sequence begins at a vertical dotted marker. Single measurements appear as dots. The horizontal axis is elapsed measurement time. The graph does not interpolate across gaps. Each continuous piece in a display column keeps its first, lowest, highest and last measurement per axis in time order. Use the source samples for signal analysis.
+Open `waveform.svg` locally. Device axes use an independent symmetric scale on each row. The dashed horizontal line is zero. [Pressure](#android-pressure) and [relative altitude](#paired-iphone-altitude-and-pressure) use fitted scales with solid grid lines. Gaps over 250 ms (ten seconds for the iPhone altimeter) and missing sequences begin new segments marked by vertical dotted lines. Single measurements appear as dots. The horizontal axis is elapsed measurement time. The graph does not interpolate across gaps. Each continuous piece in a display column keeps its first, lowest, highest and last measurement per axis in time order. Use the source samples for signal analysis.
 
 The default channels are active gravity, linear acceleration, Android gyroscope and iPhone processed rotation rate. Repeat `--stream` to explicitly select channels supported by [replay](#replay-and-comparison). To display relative orientation, select an Android rotation stream or explicitly directed iOS attitude. Native iPhone attitude stays unavailable until verified. A window includes both endpoints and is clipped at the declared recording end. For a legacy archive without a duration, pass `--seconds`. The full selected streams are read and checked even outside the window.
 

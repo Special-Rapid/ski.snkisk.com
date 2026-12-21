@@ -130,6 +130,12 @@ Call `SessionArchive.writeSensor` with exactly one of `.gyroscope` or `.magnetom
 
 The four ZIP entries include one CSV, metadata, the active capability and a terminal count. Pre-start samples are excluded from the CSV and counted in the end marker. The writer checks timing flags against the original measurements before projecting. The standard ZIP still contains the four processed channels. The accelerometer uses its existing schema 3. Keep magnetic readings and derived files on trusted storage.
 
+### Relative altitude and pressure export
+
+`SessionArchive.writeSensor(.altimeter, session:in:)` requires an explicit `record_altimeter` selection, a clean session end and a finished altimeter summary for the same session. It exports one native pair per event. The private summary, first row, units and timing counts must agree. Negative measurement or receipt times stop export so that the first event cannot be discarded. There is no sampling-rate field.
+
+The new schema 6 ZIP contains only `altimeter.csv`, `metadata.json`, `end.json` and `sensor-capabilities.json`. It uses a fresh ID and relative times. The other four share options continue to exclude this channel. Keep the original and the ZIP private. See the [offline transfer, replay and waveform checks](../analysis/README.md#paired-iphone-altitude-and-pressure). The library is tested with simulated events. The phone controls and device tests are separate steps.
+
 ## Verify
 
 CI selects Xcode 26.3 on the macOS runner and checks both SDK versions against the [iOS 26 submission requirement](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a/). The deployment target stays at iOS 16.0. It builds an unsigned Release app for a generic iPhone and runs UI tests on an available iOS 26 simulator. [Bundle checks](Tests/Phone/check_app.sh) verify the platform, SDK, app identifier, minimum OS, version, build number, motion purpose string, icon, notices and privacy declarations. The device check also verifies that the two simulator fixture flags are absent. No signing credentials or store upload are involved.

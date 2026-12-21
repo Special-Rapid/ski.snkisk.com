@@ -11,7 +11,7 @@ from typing import NamedTuple
 from zipfile import BadZipFile, ZipFile
 import zlib
 
-from iphone_channel import independent_rows
+from iphone_channel import gap_limit, independent_rows
 import session_quality as quality
 from check_attitude import FLAGS
 from private_args import PrivateParser
@@ -121,7 +121,7 @@ class SharedRow(NamedTuple):
 
 def shared_rows(archive, metadata, name, duration, checkpoint):
     """Check the projected row format even when timestamps prevent replay."""
-    rows = (independent_rows(archive, name, checkpoint=checkpoint) if metadata["schema"] == 5 else
+    rows = (independent_rows(archive, name, checkpoint=checkpoint) if metadata["schema"] in (5, 6) else
             quality.read_csv(archive, name + ".csv", RELATIVE_COLUMNS))
     for row in rows:
         require(row.keys() == RELATIVE_COLUMNS and row["stream_id"] == name
@@ -129,7 +129,7 @@ def shared_rows(archive, metadata, name, duration, checkpoint):
         measured, received = number(row["session_elapsed_ns"]), number(row["received_elapsed_ns"])
         require(0 <= measured <= duration and 0 <= received <= duration)
         values = tuple(map(float, row["values_native"].split()))
-        require(len(values) == (4 if name == "attitude" else 3))
+        require(len(values) == {"attitude": 4, "altimeter": 2}.get(name, 3))
         require(all(abs(v) <= 1e12 for v in values))
         if name == "attitude":
             require(abs(math.hypot(*values) - 1) <= 0.001)
@@ -138,7 +138,7 @@ def shared_rows(archive, metadata, name, duration, checkpoint):
 
 def iphone(archive, progress):
     metadata, end, duration, active, frames = checked_session(archive, allow_interrupted_ios=True)
-    require(metadata["schema"] in (2, 3, 5))
+    require(metadata["schema"] in (2, 3, 5, 6))
     limit(frames * len(active) <= MAX_ROWS)
     sources = [shared_rows(archive, metadata, name, duration, lambda: progress.motion(0))
                for name in sorted(active)]
@@ -152,6 +152,7 @@ def iphone(archive, progress):
     if reported:
         warnings.add("timing")
     previous = None
+    gap = gap_limit("altimeter" if metadata["schema"] == 6 else None)
     for frame in checked_frames(sources, frames):
         sample = frame[0]
         require(all(s.status == sample.status for s in frame))
@@ -163,7 +164,7 @@ def iphone(archive, progress):
             delta = sample.measured_ns - previous.measured_ns
             if delta <= 0:
                 warnings.add("duplicate" if delta == 0 else "reversed")
-            if delta > quality.GAP:
+            if delta > gap:
                 warnings.add("gap")
             if sample.received_ns < previous.received_ns:
                 warnings.add("receipt_reversed")
