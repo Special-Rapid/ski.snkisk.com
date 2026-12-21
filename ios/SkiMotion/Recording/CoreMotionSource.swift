@@ -101,7 +101,7 @@ final class CoreMotionSource: MotionSource, SensorSource, @unchecked Sendable {
 }
 
 /// The permission request belongs to a separate preflight, outside active capture.
-final class CoreAltitudeSource: AltitudeSource, @unchecked Sendable {
+final class CoreAltitudeSource: AltitudePermissionSource, @unchecked Sendable {
     private let altimeter = CMAltimeter()
     private let callbacks: OperationQueue = {
         let queue = OperationQueue()
@@ -119,6 +119,11 @@ final class CoreAltitudeSource: AltitudeSource, @unchecked Sendable {
         case .restricted: return .restricted
         @unknown default: return .unavailable
         }
+    }
+
+    func requestAltitudeAccess(_ reply: @escaping @Sendable () -> Void) {
+        guard altitudeAccess == .undecided else { return reply() }
+        altimeter.startRelativeAltitudeUpdates(to: callbacks) { _, _ in reply() }
     }
 
     func startAltitude(_ receive: @escaping @Sendable (AltitudeReading?) -> Void) {

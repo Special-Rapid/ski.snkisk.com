@@ -28,7 +28,10 @@ struct SkiMotionApp: App {
             .preferredColorScheme(SimulatorFixture.large ? .dark : nil)
             #endif
             .onAppear { model.setActive(phase == .active) }
-            .onChange(of: phase) { model.setActive($0 == .active) }
+            .onChange(of: phase) {
+                if $0 == .background { model.cancelAccess() }
+                model.setActive($0 == .active)
+            }
         }
     }
 
@@ -39,17 +42,37 @@ struct SkiMotionApp: App {
         if CommandLine.arguments.contains("-ski-synthetic-fixture") {
             let isolated = temporary.appendingPathComponent("ski-fixture-" + UUID().uuidString, isDirectory: true)
             let store = SessionStore(records: isolated, temporary: temporary)
-            return PhoneModel(store: store, simulated: true, setIdleTimerDisabled: display) { SimulatorFixture() }
+            return PhoneModel(store: store, simulated: true, altitudeInput: SimulatorAltitude(),
+                              setIdleTimerDisabled: display) { SimulatorFixture() }
         }
         #endif
         let directory = URL.applicationSupportDirectory.appendingPathComponent("SkiMotion", isDirectory: true)
         let motion = CoreMotionSource()
         return PhoneModel(store: SessionStore(records: directory, temporary: temporary),
-                          setIdleTimerDisabled: display) { motion }
+                          altitudeInput: CoreAltitudeSource(), setIdleTimerDisabled: display) { motion }
     }
 }
 
 #if DEBUG && targetEnvironment(simulator)
+/// No hardware authorization requests or sensor reads in the simulator fixture.
+private final class SimulatorAltitude: AltitudePermissionSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var access: AltitudeAccess = .undecided
+    var altitudeAccess: AltitudeAccess { lock.withLock { access } }
+
+    func requestAltitudeAccess(_ reply: @escaping @Sendable () -> Void) {
+        lock.withLock { access = .authorized }
+        reply()
+    }
+
+    func startAltitude(_ receive: @escaping @Sendable (AltitudeReading?) -> Void) {
+        let stamp = MotionTime.now()
+        receive(AltitudeReading(measured: stamp.uptime, receipt: stamp, relativeMeters: 0, kilopascals: 101.325))
+    }
+
+    func stopAltitude() {}
+}
+
 /// UI automation only. Never linked into a physical-device build.
 private final class SimulatorFixture: MotionSource, SensorSource, @unchecked Sendable {
     static let large = CommandLine.arguments.contains("-ski-synthetic-fixture")

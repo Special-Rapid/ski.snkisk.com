@@ -34,6 +34,15 @@ extension SensorStatus {
     var failed: Bool { self != .waiting && self != .receiving && self != .finished }
 }
 
+extension AltitudeStatus {
+    var label: String {
+        if self == .notAuthorized { return "許可がないため取得できません" }
+        return SensorStatus(rawValue: rawValue)?.label ?? "状態を確認できません"
+    }
+
+    var failed: Bool { self != .waiting && self != .receiving && self != .finished }
+}
+
 func clockText(_ seconds: Double) -> String {
     let total = Int(max(0, seconds))
     return String(format: "%02d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
@@ -221,6 +230,7 @@ struct RecorderPanel: View {
                     Text(result.finalized ? "\(result.frames) フレームを保存" : "履歴で状態を確認してください")
                         .font(.subheadline.bold())
                     sensorStates(result.sensors, live: false)
+                    if let extra = result.altitude { altitudeState(extra, live: false) }
                     if result.timingWarnings > 0 {
                         Text("時刻に注意が必要なフレームが \(result.timingWarnings) 件あります。")
                             .font(.subheadline).foregroundStyle(colors.warning)
@@ -258,7 +268,8 @@ struct RecorderPanel: View {
                     Text("開始からの1秒あたりの平均です。").font(.subheadline)
                     if model.phase == .recording, let states = model.progress?.sensors {
                         sensorStates(states, live: true)
-                        if states.values.contains(where: \.failed) {
+                        if let extra = model.progress?.altitude { altitudeState(extra, live: true) }
+                        if states.values.contains(where: \.failed) || model.progress?.altitude?.failed == true {
                             Text("通常の記録は続いています。").font(.subheadline)
                         }
                     }
@@ -299,7 +310,7 @@ struct RecorderPanel: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("capture")
-        .disabled(!model.available || model.phase == .finishing)
+        .disabled(!model.available || model.phase == .finishing || model.checkingAccess)
         .id("capture")
     }
 
@@ -312,6 +323,49 @@ struct RecorderPanel: View {
                     .accessibilityIdentifier(sensor.summaryName + (live ? "Live" : "Result"))
             }
         }
+    }
+
+    @ViewBuilder private var altitudeOption: some View {
+        if model.checkingAccess {
+            HStack {
+                ProgressView()
+                Text("モーションの許可を確認中")
+            }.font(.subheadline).padding(.top, 6)
+            Button("確認を取り消す", action: model.cancelAccess)
+                .frame(minHeight: 44).buttonStyle(.plain).foregroundStyle(colors.teal)
+                .accessibilityIdentifier("cancelAltimeterAccess")
+        } else {
+            switch model.altitudeAccess {
+            case .authorized:
+                option("相対高度と気圧", id: "altimeterOption", selected: model.selectedAltitude) {
+                    model.chooseAltitude(!model.selectedAltitude)
+                }
+            case .undecided:
+                Text("相対高度と気圧").font(.headline).padding(.top, 8)
+                Text(model.accessTimedOut
+                     ? "許可を確認できませんでした。ほかの測定はそのまま使えます。"
+                     : "モーションの許可が必要です。確認中の測定値は保存しません。")
+                    .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                Button("モーションの許可を確認", action: model.requestAccess)
+                    .font(.headline).frame(minHeight: 44)
+                    .buttonStyle(.plain).foregroundStyle(colors.teal)
+                    .accessibilityIdentifier("altimeterAccess")
+            case .denied:
+                Text("相対高度と気圧はオフです。使うには設定でモーションとフィットネスを許可してください。")
+                    .font(.subheadline).padding(.vertical, 4)
+            case .restricted:
+                Text("端末の制限で相対高度と気圧は追加できません。").font(.subheadline).padding(.vertical, 4)
+            case .unavailable:
+                Text("この端末では相対高度と気圧は追加できません。").font(.subheadline).padding(.vertical, 4)
+            }
+        }
+    }
+
+    private func altitudeState(_ state: AltitudeStatus, live: Bool) -> some View {
+        Text("相対高度と気圧　\(state.label)")
+            .font(.subheadline).foregroundStyle(state.failed ? colors.warning : colors.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(live ? "altimeterLive" : "altimeterResult")
     }
 
     private var sensorOptions: some View {
@@ -332,11 +386,16 @@ struct RecorderPanel: View {
                     Text(label + "は追加できません。").font(.subheadline).padding(.vertical, 4)
                 }
             }
-            if !model.selectedSensors.isEmpty {
+            altitudeOption
+            if !model.selectedSensors.isEmpty || model.selectedAltitude {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("電池と容量を多く使います。5秒間の確認では追加分は測りません。")
                     if model.selectedSensors.contains(.gyroscope) {
                         Text("通常の角速度とは別に、ジャイロの値も保存します。")
+                    }
+                    if model.selectedAltitude {
+                        Text("最初の測定を基準に高さの変化を記録します。気圧から周囲の環境が推測されることがあります。")
+                            .foregroundStyle(colors.warning).accessibilityIdentifier("altimeterNotice")
                     }
                     if model.selectedSensors.contains(.magnetometer) {
                         Text("磁場から周囲の環境が推測されることがあります。")
@@ -393,6 +452,7 @@ struct RecorderPanel: View {
                             .font(.headline).frame(minHeight: 44)
                     }
                     .buttonStyle(.plain).foregroundStyle(colors.teal)
+                    .disabled(model.checkingAccess)
                     .accessibilityIdentifier("openTrial")
                 }
             }
@@ -431,7 +491,7 @@ struct RecorderPanel: View {
                 .font(.headline).frame(minHeight: 44)
         }
         .buttonStyle(.plain).foregroundStyle(colors.teal)
-        .disabled(!idle)
+        .disabled(!idle || model.checkingAccess)
         .accessibilityIdentifier("history")
     }
 

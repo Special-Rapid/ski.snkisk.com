@@ -10,18 +10,25 @@ extension RawSensor {
         }
     }
 
+    var title: String { archiveSensor.title }
+}
+
+typealias ShareSensor = SessionArchive.Sensor
+
+extension ShareSensor {
     var title: String {
         switch self {
         case .accelerometer: "加速度"
         case .gyroscope: "角速度"
         case .magnetometer: "磁場"
+        case .altimeter: "相対高度と気圧"
         }
     }
 }
 
 struct ShareRequest: Sendable {
     let session: SavedSession
-    let sensor: RawSensor?
+    let sensor: ShareSensor?
 
     var title: String { sensor.map { $0.title + "だけのZIPを作成しますか？" } ?? "記録のZIPを作成しますか？" }
 
@@ -31,8 +38,13 @@ struct ShareRequest: Sendable {
         case .accelerometer: "重力を含む3軸の加速度だけ"
         case .gyroscope: "ジャイロで別に測った3軸の角速度だけ"
         case .magnetometer: "3軸の磁場だけ"
+        case .altimeter: "初回を基準にした相対高度と気圧だけ"
         }
-        let caution = sensor == .magnetometer ? "磁場から周囲の環境が推測されることがあります。" : ""
+        let caution = switch sensor {
+        case .magnetometer: "磁場から周囲の環境が推測されることがあります。"
+        case .altimeter: "気圧から周囲の環境が推測されることがあります。"
+        default: ""
+        }
         return contents + "を経過時間とともに共有します。ほかの測定値、日時、メモは含みません。" + caution + "共有先を確認してください。"
     }
 }
@@ -51,11 +63,21 @@ struct SavedSession: Identifiable, Sendable {
     let clockShifts: Int?
     let requestedSensors: [RawSensor]
     let summaries: [RawSensor: SensorSummary]
+    let requestedAltitude: Bool
+    let altitude: AltitudeSummary?
     var canShare: Bool { reason != nil && frames > 0 }
 
-    func canShare(_ sensor: RawSensor?) -> Bool {
+    func canShare(_ sensor: ShareSensor?) -> Bool {
         guard let sensor else { return canShare }
-        guard canShare, reason?.normal == true, let summary = summaries[sensor] else { return false }
+        guard canShare, reason?.normal == true else { return false }
+        if sensor == .altimeter {
+            guard let altitude, seconds <= 10_800, altitude.status == .finished else { return false }
+            return (1...2_000_000).contains(altitude.timing.frames)
+                && altitude.timing.beforeStart == 0 && altitude.timing.receiptBeforeStart == 0
+                && (altitude.referenceElapsedNs ?? -1) >= 0
+        }
+        guard let raw = RawSensor.allCases.first(where: { $0.archiveSensor == sensor }),
+              let summary = summaries[raw] else { return false }
         return summary.status == .finished && (1...2_000_000).contains(summary.timing.frames)
             && (sensor == .accelerometer || seconds <= 10_800)
     }
@@ -92,6 +114,7 @@ struct SavedSession: Identifiable, Sendable {
         let header = data.flatMap { try? JSONDecoder().decode(Header.self, from: $0) }
         let fields = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let choices = data.flatMap { try? JSONDecoder().decode(SessionArchive.SensorChoice.self, from: $0) }
+        requestedAltitude = choices?.includes(.altimeter) == true
         requestedSensors = RawSensor.allCases.filter { choices?.includes($0.archiveSensor) == true }
         placement = Placement(fields: fields?["placement"] as? [String: String])
         recordingApp = RecordingApp(version: fields?["app_version"] as? String, build: fields?["app_build"] as? String)
@@ -117,6 +140,7 @@ struct SavedSession: Identifiable, Sendable {
             timing = nil
             clockShifts = nil
             summaries = [:]
+            altitude = nil
             return
         }
         let detail = marker.flatMap { try? JSONDecoder().decode(LocalStop.self, from: $0) }
@@ -138,6 +162,13 @@ struct SavedSession: Identifiable, Sendable {
             valid[sensor] = summary
         }
         summaries = valid
+        if requestedAltitude, let bytes = try? read("altimeter.json"),
+           let item = try? JSONDecoder().decode(AltitudeSummary.self, from: bytes),
+           item.accepted(session: header.session_id, elapsed: elapsed) {
+            altitude = item
+        } else {
+            altitude = nil
+        }
         seconds = Double(elapsed) / 1e9
         frames = end.frames
         warnings = end.timing_warnings
@@ -155,6 +186,24 @@ struct SavedSession: Identifiable, Sendable {
             timing = nil
             clockShifts = nil
         }
+    }
+}
+
+private extension AltitudeSummary {
+    func accepted(session: String, elapsed: Int64) -> Bool {
+        guard schema == 1, sessionID == session, sensor == "altimeter",
+              reference == "first_event", units == ["m", "kPa"],
+              status != .waiting, status != .receiving,
+              timing.matches(frames: timing.frames, warnings: timing.warnings,
+                             elapsedNs: elapsed, cadence: .altimeter) else { return false }
+        if timing.frames == 0 {
+            return status != .finished && referenceElapsedNs == nil && firstRelativeMeters == nil
+        }
+        guard [.finished, .sensorError, .overloaded, .silent, .lowStorage].contains(status),
+              let start = referenceElapsedNs, start <= elapsed,
+              (start >= 0 || timing.beforeStart > 0),
+              let meters = firstRelativeMeters, meters.isFinite, abs(meters) <= 1e12 else { return false }
+        return true
     }
 }
 
@@ -192,7 +241,7 @@ struct SessionStore: Sendable {
         }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
-    func export(_ session: SavedSession, sensor: RawSensor? = nil) throws -> SharedLog {
+    func export(_ session: SavedSession, sensor: ShareSensor? = nil) throws -> SharedLog {
         try Task.checkCancellation()
         guard let use = SessionUse(self), session.canShare(sensor),
               session.id.deletingLastPathComponent().standardizedFileURL.path == records.standardizedFileURL.path
@@ -202,7 +251,7 @@ struct SessionStore: Sendable {
         do {
             let url: URL
             if let sensor {
-                url = try SessionArchive.writeSensor(sensor.archiveSensor, session: session.id, in: folder)
+                url = try SessionArchive.writeSensor(sensor, session: session.id, in: folder)
             } else {
                 url = try SessionArchive.write(session: session.id, in: folder)
             }

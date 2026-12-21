@@ -17,6 +17,11 @@ protocol AltitudeSource: AnyObject, Sendable {
     func stopAltitude()
 }
 
+/// Start a permission-only query. The caller must stop it before starting capture.
+protocol AltitudePermissionSource: AltitudeSource {
+    func requestAltitudeAccess(_ reply: @escaping @Sendable () -> Void)
+}
+
 enum AltitudeStatus: String, Codable, Sendable {
     case waiting, receiving, finished, notStarted, unsupported, notAuthorized
     case silent, sensorError, overloaded, lowStorage, writeFailed

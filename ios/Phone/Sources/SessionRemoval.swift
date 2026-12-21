@@ -171,7 +171,8 @@ struct SessionRemoval {
         let fresh = SavedSession(directory: session.id)
         guard fresh.date == session.date, fresh.reason == session.reason, fresh.frames == session.frames,
               fresh.seconds == session.seconds, fresh.rate == session.rate,
-              fresh.requestedSensors == session.requestedSensors else { throw Failure.changed }
+              fresh.requestedSensors == session.requestedSensors,
+              fresh.requestedAltitude == session.requestedAltitude else { throw Failure.changed }
         var total: UInt64 = 0
         for item in items {
             let (next, overflow) = total.addingReportingOverflow(item.size)

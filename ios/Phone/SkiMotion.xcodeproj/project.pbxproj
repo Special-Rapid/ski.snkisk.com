@@ -470,7 +470,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Ski Motion";
-				INFOPLIST_KEY_NSMotionUsageDescription = "動きを振り返るため、端末の傾き・加速度・角速度を測ります。選択時は磁場も測り、記録は端末に保存します。";
+				INFOPLIST_KEY_NSMotionUsageDescription = "動きを振り返るため、端末の傾き・加速度・角速度を測ります。選択時は磁場、相対高度と気圧も測ります。記録は端末に保存します。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -498,7 +498,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Ski Motion";
-				INFOPLIST_KEY_NSMotionUsageDescription = "動きを振り返るため、端末の傾き・加速度・角速度を測ります。選択時は磁場も測り、記録は端末に保存します。";
+				INFOPLIST_KEY_NSMotionUsageDescription = "動きを振り返るため、端末の傾き・加速度・角速度を測ります。選択時は磁場、相対高度と気圧も測ります。記録は端末に保存します。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
