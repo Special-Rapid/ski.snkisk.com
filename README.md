@@ -55,6 +55,8 @@ During recording, check battery level, thermal state, Low Power Mode and availab
 
 When safely stopped, tap 目印を付ける to mark an elapsed time. You can review up to 128 markers per recording in 履歴. Markers stay on the phone and are omitted from every ZIP.
 
+After a normal or time-limit stop, open 区間を編集 in 履歴 to label a time range using markers or elapsed seconds. Choose an activity and confidence level and optionally enter a memo. Deleted intervals remain in the change history until you remove the recording. Shared ZIPs omit these reports and memos.
+
 Open 履歴 and choose 記録品質を見る to inspect the measured rate, long intervals and receipt delays. After a normal or time-limit stop, メモを追加 saves a local title and memo. Only the title appears in the list. Uninstalling removes these notes. ZIPを共有 exports motion and elapsed times without the notes. Share only with trusted recipients.
 
 Under 今回だけ追加する測定, choose any available [accelerometer](analysis/README.md#separate-iphone-accelerometer-export), [gyroscope or magnetic field](analysis/README.md#independent-iphone-gyroscope-or-magnetic-field) readings for this recording. They start off each time and use extra battery and storage. The five-second check covers only the four processed channels. Magnetic readings can reveal information about the surroundings.

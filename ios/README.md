@@ -112,6 +112,14 @@ The app samples the same monotonic clock as the recording at the tap. The contro
 
 Markers stay on the phone. All exports, including recovery, omit them. Removing the recording also removes the marker list.
 
+## Self-reported intervals
+
+In 履歴 choose 区間を編集 after a normal or time-limit stop. Enter elapsed seconds with up to nine fractional digits, or pick a marker for either endpoint. The default range is the whole recording. Bounds are exact integer nanoseconds from the start, inclusive at the start and exclusive at the end. Overlaps are allowed. Labels use the same activity and confidence options as Android. Each entry is a self-report about a time range. It cannot establish the timing or direction of a turn.
+
+The private [interval log](Phone/Sources/ReportedInterval.swift) in `intervals.json` holds the recording ID, duration, method and ordered revisions. Each revision contains the change time, operation and original creation number. Additions and edits include the full interval and optional memo of up to 256 UTF-16 code units. Deleting an interval keeps its past content in 変更履歴. Removing the recording deletes the log as well. The app limits the log to 512 revisions and 1 MiB. At the revision limit it becomes read-only.
+
+The same actor serializes edits and removal. It checks the saved recording, marker list, log identity and complete revision chain before each atomic replacement and verifies the result by rereading it. A stale editor must be reopened. The log is independent of title, notes and motion files. Normal, extra-sensor and recovery ZIPs all omit the interval log.
+
 ## Local titles and notes
 
 Open メモを追加 or メモを編集 in history after a normal or time-limit stop. Enter a single-line title (up to 60 UTF-16 code units), a memo (up to 1,500) or both. Only the title appears in the list. Saving trims surrounding whitespace. Closing with changes offers to discard them. Clearing both fields requires confirmation and leaves the recording intact. A failed save leaves the editor open.

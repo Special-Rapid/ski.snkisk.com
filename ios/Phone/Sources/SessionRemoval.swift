@@ -52,6 +52,7 @@ struct RemovalPlan: Identifiable, Sendable {
     let sensors: [RawSensor]
     let includesAltitude: Bool
     let includesMarkers: Bool
+    let includesIntervals: Bool
     let includesNote: Bool
     fileprivate let items: [SessionRemoval.Item]
 
@@ -66,6 +67,7 @@ struct RemovalPlan: Identifiable, Sendable {
         labels += sensors.map { "追加の" + $0.title }
         if includesAltitude { labels.append("相対高度と気圧") }
         if includesMarkers { labels.append("時刻の目印") }
+        if includesIntervals { labels.append("区間とその変更履歴") }
         if includesNote { labels.append("タイトルとメモ") }
         return labels.joined(separator: "、")
     }
@@ -96,7 +98,7 @@ struct SessionRemoval {
     private static let members = Set([
         "metadata.json", "sensor-capabilities.json", "time-anchors.csv", "end.json",
         "gravity.csv", "attitude.csv", "rotation-rate.csv", "linear-acceleration.csv",
-        "altimeter.csv", "altimeter.json", SessionMarkers.filename
+        "altimeter.csv", "altimeter.json", SessionMarkers.filename, IntervalLog.filename
     ]).union(RawSensor.allCases.flatMap { [$0.rawValue + ".csv", $0.summaryName + ".json"] })
 
     let store: SessionStore
@@ -191,6 +193,7 @@ struct SessionRemoval {
                            sensors: sensors,
                            includesAltitude: names.contains("altimeter.csv") || names.contains("altimeter.json"),
                            includesMarkers: names.contains(SessionMarkers.filename),
+                           includesIntervals: names.contains(IntervalLog.filename),
                            includesNote: names.contains(id + ".json") && note?.text != NoteText(), items: items)
     }
 

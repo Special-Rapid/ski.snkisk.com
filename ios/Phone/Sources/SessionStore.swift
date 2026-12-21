@@ -57,6 +57,7 @@ struct SavedSession: Identifiable, Sendable {
     let recordingApp: RecordingApp
     let reason: SessionEnd?
     let seconds: Double
+    let durationNs: Int64
     let frames: Int
     let warnings: Int
     let timing: FrameTiming?
@@ -145,6 +146,7 @@ struct SavedSession: Identifiable, Sendable {
               (0...end.frames).contains(end.timing_warnings) else {
             reason = nil
             seconds = 0
+            durationNs = 0
             frames = 0
             warnings = 0
             timing = nil
@@ -182,6 +184,7 @@ struct SavedSession: Identifiable, Sendable {
             altitude = nil
         }
         markers = SessionMarkers.load(in: directory, id: header.session_id, duration: elapsed)
+        durationNs = elapsed
         seconds = Double(elapsed) / 1e9
         frames = end.frames
         warnings = end.timing_warnings
