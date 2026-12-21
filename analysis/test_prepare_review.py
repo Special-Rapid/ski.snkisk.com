@@ -87,6 +87,16 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(self.ready.exists())
         self.assertEqual(original, source.getvalue())
 
+    def test_medium_turns_are_context_and_do_not_create_truth(self):
+        notes = labels()
+        for row in (notes["history"][3], notes["current"][1]):
+            row["kind"] = "medium_turns"
+        report = review.prepare(session(notes), self.draft)
+        self.assertEqual(report["hints"], 3)
+        self.assertIn("0.09,0.12,medium_turns,high,0,1,0", (self.draft / "hints.csv").read_text())
+        for name in ["intervals.csv", "marks.csv"]:
+            self.assertEqual(len((self.draft / name).read_text().splitlines()), 1)
+
     def test_summary_and_full_history_are_checked(self):
         for change_data in [
             lambda d: d.update(session_id="different"), lambda d: d.update(duration_ns="2000"),

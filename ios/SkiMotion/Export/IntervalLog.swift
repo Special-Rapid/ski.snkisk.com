@@ -1,7 +1,7 @@
 import Foundation
 
 public enum IntervalKind: String, CaseIterable, Codable, Sendable {
-    case stopped, walking, preparation, skiing, longTurns = "long_turns", shortTurns = "short_turns"
+    case stopped, walking, preparation, skiing, longTurns = "long_turns", mediumTurns = "medium_turns", shortTurns = "short_turns"
     case lift, transit, handling, unknown
 }
 

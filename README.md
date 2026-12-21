@@ -37,7 +37,7 @@ In history, tap メモを追加 on a completed recording to add a title and note
 
 While recording and stationary in a safe place, tap 目印を付ける to mark the elapsed time. Check the saved count. The marker list stays on this device.
 
-In history, tap 区間を編集 on a completed session to label spans such as walking or standing still. Enter seconds from the start, leaving the end empty to include the exact recording end. You can fill either endpoint from a marker. The standard ZIP includes the edit history, including deleted labels.
+In history, tap 区間を編集 on a completed session to label spans such as walking, standing still or making long, medium or short turns. Enter seconds from the start, leaving the end empty to include the exact recording end. You can fill either endpoint from a marker. The standard ZIP includes the edit history, including deleted labels.
 
 For a smaller [motion-only ZIP](analysis/README.md#android-motion-only-zip), open 記録品質を見る and tap 動きだけをZIPで保存. Review the sensors and counts before choosing a trusted destination. This copy keeps elapsed times and omits the recording date, original ID, GPS, device details, annotations and notes. Movement patterns may still be recognizable. Keep the standard ZIP for screen-off and battery checks.
 
@@ -55,7 +55,7 @@ During recording, check battery level, thermal state, Low Power Mode and availab
 
 When safely stopped, tap 目印を付ける to mark an elapsed time. You can review up to 128 markers per recording in 履歴. Markers stay on the phone and are omitted from every ZIP.
 
-After a normal or time-limit stop, open 区間を編集 in 履歴 to label a time range using markers or elapsed seconds. Choose an activity and confidence level and optionally enter a memo. Deleted intervals remain in the change history until you remove the recording. The usual ZIPs omit these reports and memos.
+After a normal or time-limit stop, open 区間を編集 in 履歴 to label a time range using markers or elapsed seconds. Choose an activity, including long, medium or short turns, and a confidence level. You can add a memo. Deleted intervals remain in the change history until you remove the recording. The usual ZIPs omit these reports and memos.
 
 To share all current intervals with the full motion recording, choose 動きと区間の共有内容を確認. Review the activity, start, end and confidence for each interval. 区間付きZIPを作成 prepares the ZIP and opens the system share sheet. Memos and edit history stay private. Cancel the preview to leave without creating a file.
 
