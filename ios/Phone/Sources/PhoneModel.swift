@@ -12,6 +12,7 @@ final class PhoneModel: ObservableObject {
     let simulated: Bool
     private let makeSource: SourceBuilder
     private let storage: RecordingStorage
+    private let monitor: DeviceMonitor?
     private let recordingApp: RecordingApp
     private var request: UUID?
     private var capture: MotionCapture?
@@ -43,6 +44,7 @@ final class PhoneModel: ObservableObject {
                 setIdleTimerDisabled(hold)
             }
             if phase == .idle || phase == .finishing {
+                monitor?.stop()
                 keepDisplayOn = false
                 selectedSensors = []
                 selectedAltitude = false
@@ -57,7 +59,7 @@ final class PhoneModel: ObservableObject {
 
     init(store: SessionStore, simulated: Bool = false, storage: RecordingStorage = .device,
          recordingApp: RecordingApp = .current, altitudeInput: (any AltitudePermissionSource)? = nil,
-         permissionTimeoutNs: UInt64 = 15_000_000_000,
+         permissionTimeoutNs: UInt64 = 15_000_000_000, monitor: DeviceMonitor? = nil,
          setIdleTimerDisabled: @escaping @MainActor (Bool) -> Void = { _ in },
          makeSource: @escaping SourceBuilder) {
         self.permissionTimeoutNs = permissionTimeoutNs
@@ -65,6 +67,7 @@ final class PhoneModel: ObservableObject {
         self.setIdleTimerDisabled = setIdleTimerDisabled
         self.recordingApp = recordingApp
         self.storage = storage
+        self.monitor = monitor
         self.store = store
         self.makeSource = makeSource
         self.simulated = simulated
@@ -213,11 +216,16 @@ final class PhoneModel: ObservableObject {
                     self.finish(prepared, reason: pendingEnd)
                 } else {
                     self.phase = .recording
+                    self.monitor?.start()
                     prepared.begin()
                 }
                 while self.request == id {
-                    self.progress = prepared.progress
-                    if !prepared.progress.accepting { self.phase = .finishing }
+                    if self.phase == .recording, let reading = self.monitor?.poll() {
+                        prepared.observe(reading)
+                    }
+                    let snapshot = prepared.progress
+                    self.progress = snapshot
+                    if !snapshot.accepting { self.phase = .finishing }
                     try? await Task.sleep(nanoseconds: 250_000_000)
                 }
             } catch {
@@ -234,6 +242,9 @@ final class PhoneModel: ObservableObject {
 
     private func end(_ reason: SessionEnd) {
         guard phase == .preparing || phase == .recording else { return }
+        if let capture, let reading = monitor?.poll(final: true) {
+            capture.observe(reading, final: true)
+        }
         pendingEnd = reason
         phase = .finishing
         if let capture { finish(capture, reason: reason) }

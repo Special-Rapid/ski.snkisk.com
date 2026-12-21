@@ -42,14 +42,17 @@ struct SkiMotionApp: App {
         if CommandLine.arguments.contains("-ski-synthetic-fixture") {
             let isolated = temporary.appendingPathComponent("ski-fixture-" + UUID().uuidString, isDirectory: true)
             let store = SessionStore(records: isolated, temporary: temporary)
+            let monitor = DeviceMonitor(enabled: { false }, setEnabled: { _ in }) {
+                DeviceReading(percent: 80, battery: .unplugged, heat: .nominal, lowPower: false)
+            }
             return PhoneModel(store: store, simulated: true, altitudeInput: SimulatorAltitude(),
-                              setIdleTimerDisabled: display) { SimulatorFixture() }
+                              monitor: monitor, setIdleTimerDisabled: display) { SimulatorFixture() }
         }
         #endif
         let directory = URL.applicationSupportDirectory.appendingPathComponent("SkiMotion", isDirectory: true)
         let motion = CoreMotionSource()
         return PhoneModel(store: SessionStore(records: directory, temporary: temporary),
-                          altitudeInput: CoreAltitudeSource(), setIdleTimerDisabled: display) { motion }
+                          altitudeInput: CoreAltitudeSource(), monitor: .phone(), setIdleTimerDisabled: display) { motion }
     }
 }
 

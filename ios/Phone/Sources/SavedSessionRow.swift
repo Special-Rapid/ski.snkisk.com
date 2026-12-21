@@ -12,6 +12,7 @@ struct SavedSessionRow: View {
     var inspect: (() -> Void)? = nil
     var inspecting = false
     @State private var showingQuality = false
+    @State private var showingDevice = false
     @Environment(\.colorScheme) private var scheme
     private var colors: PhonePalette { PhonePalette(scheme) }
 
@@ -116,6 +117,17 @@ struct SavedSessionRow: View {
                     }
                 } else if session.frames > 0 {
                     Text("時刻の詳細は確認できません。").font(.subheadline)
+                }
+                if let device = session.device {
+                    Button {
+                        showingDevice.toggle()
+                    } label: {
+                        Label(showingDevice ? "端末の状態を閉じる" : "端末の状態を見る",
+                              systemImage: showingDevice ? "chevron.up" : "chevron.down")
+                            .font(.headline).frame(minHeight: 44)
+                    }.buttonStyle(.plain).foregroundStyle(colors.teal)
+                        .accessibilityIdentifier("device")
+                    if showingDevice { DevicePanel(summary: device, live: false) }
                 }
                 ForEach(session.requestedSensors, id: \.self) { sensor in
                     sensorDetails(sensor)

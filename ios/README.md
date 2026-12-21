@@ -67,7 +67,15 @@ The app checks [available capacity for important usage](https://developer.apple.
 
 A separate worker checks about every five seconds with at most one request pending. It never holds the admission lock while querying. Recording can stop even when the query is slow. Whichever stop closes admission first wins. A failed write still takes precedence over a storage interruption.
 
-The [disk space declaration](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitypereasons) uses E174.1. No capacity value is recorded. The local end marker retains `reason=interrupted` and adds `stop_detail=low_storage` so the recorder and history can explain the stop. The ZIP has the same contents as an ordinary interruption apart from its new export ID. Space for export is a separate requirement.
+The [disk space declaration](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype) uses E174.1 for write checks and 85F4.1 to display available space on the device. The local end marker retains `reason=interrupted` and adds `stop_detail=low_storage` so the recorder and history can explain the stop. The ZIP has the same contents as an ordinary interruption apart from its new export ID. Space for export is a separate requirement.
+
+### Phone conditions during a recording
+
+The [phone monitor](Phone/Sources/DevicePanel.swift) enables battery monitoring only for a foreground recording. It keeps any previous setting, polls at most once a second during capture and requests a final reading on a manual stop or interruption. The [summary](SkiMotion/Recording/DeviceStatus.swift) retains the first reading, changes and a reading after about a minute without change. It aggregates the readings in constant space, using the same monotonic origin as motion. Capacity uses the existing volume checks. A change between polls can be missed. Automatic stops use the latest available observation and never wait for the phone UI.
+
+Open 端末の状態を見る in history to inspect the observation window, the largest gap including both ends, first, last and minimum battery percentage, power connection, Low Power Mode, peak thermal state and lowest available MiB. A gap above 65 seconds or more than five seconds after the last observation adds a notice. These are visibility thresholds. The figures describe the entire device. Charging, missing readings and intervals without observations limit comparisons.
+
+The optional `device` object in the private `end.json` stays on the phone. No ZIP contains it. Older records and invalid summaries retain their existing motion and sharing behavior. Removing a recording removes its summary with it.
 
 ## Five-second sensor check
 

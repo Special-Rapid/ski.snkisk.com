@@ -21,7 +21,7 @@ import sys
 with open(sys.argv[1], "rb") as manifest:
     entries = plistlib.load(manifest)["NSPrivacyAccessedAPITypes"]
 declared = {e["NSPrivacyAccessedAPIType"]: e["NSPrivacyAccessedAPITypeReasons"] for e in entries}
-for category, reason in [("SystemBootTime", "35F9.1"), ("DiskSpace", "E174.1")]:
+for category, reason in [("SystemBootTime", "35F9.1"), ("DiskSpace", "E174.1"), ("DiskSpace", "85F4.1")]:
     if reason not in declared["NSPrivacyAccessedAPICategory" + category]:
         raise SystemExit("Missing privacy reason for " + category)
 PY

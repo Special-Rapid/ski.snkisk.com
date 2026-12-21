@@ -177,6 +177,62 @@ final class Fixture: Sendable {
 
 @main
 struct CaptureTests {
+    private static func verifyDevice(_ parent: URL) throws {
+        let steady = DeviceReading(percent: 77, battery: .unplugged, heat: .nominal, lowPower: false)
+        let hot = DeviceReading(percent: 71, battery: .charging, heat: .serious, lowPower: true)
+        let missing = DeviceReading(percent: nil, battery: .unknown, heat: .unknown, lowPower: false)
+        var capacity = DeviceSpace()
+        for value: Int64? in [nil, -1, 3145728, 5242880, 4500000, nil] { capacity.update(value) }
+        precondition(capacity.valid && capacity.missed && capacity.minimumMib == 3 && capacity.latestMib == nil)
+        let test = try Fixture(parent, storage: RecordingStorage { _ in nil }, deferred: true)
+        test.run.observe(steady)
+        precondition(test.run.progress.device == nil)
+        test.run.begin()
+        test.waitForStart(extra: false)
+        test.run.observe(steady)
+        for second in 1...62 {
+            test.send(Double(second))
+            test.run.observe(second == 61 ? hot : steady)
+        }
+        precondition(test.run.progress.device?.observations == 4)
+        test.advance(62.1)
+        test.run.observe(missing)
+        test.advance(62.2)
+        test.run.observe(steady)
+        test.advance(62.3)
+        test.run.observe(steady, final: true)
+        test.run.stop()
+        test.advance(63)
+        test.run.observe(hot)
+        let directory = try test.expect(.stopped, 62)
+        struct End: Decodable { let device: DeviceSummary }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let status = try decoder.decode(End.self, from: Data(contentsOf: directory.appendingPathComponent("end.json"))).device
+        let id = String(directory.lastPathComponent.dropFirst("ski-session-".count))
+        precondition(status.valid(session: id, elapsed: 62_300_000_000) && status == test.run.progress.device)
+        precondition(status.first == steady && status.last == steady && status.observations == 7)
+        precondition(status.maxGapNs == 60_000_000_000 && status.minimumPercent == 71 && status.usedLowPower)
+        precondition(status.pluggedIn && status.peak == .serious && status.missing && status.space.missed)
+        precondition(!status.valid(session: id, elapsed: 62_300_000_001) && !status.valid(session: "", elapsed: status.elapsedNs))
+        precondition(status.finished(elapsed: 1) == nil)
+        // Simulate two hours of polling with a missed minute and an automatic stop.
+        var long = DeviceSummary(session: id, reading: steady, offset: 0, space: capacity)
+        for second in 1..<7200 where !(120..<180).contains(second) {
+            long.observe(steady, offset: Int64(second) * 1_000_000_000, final: false)
+        }
+        let timed = long.finished(elapsed: 7_200_000_000_000)!
+        precondition(timed.valid(session: id, elapsed: 7_200_000_000_000))
+        precondition(timed.maxGapNs == 120_000_000_000 && timed.lastNs == 7_140_000_000_000 && timed.observations == 119)
+        let timeout = try Fixture(parent)
+        timeout.run.observe(missing)
+        timeout.advance(2.5)
+        timeout.run.checkDeadline()
+        let stopped = try timeout.expect(.error, 0)
+        let end = try decoder.decode(End.self, from: Data(contentsOf: stopped.appendingPathComponent("end.json")))
+        precondition(end.device.maxGapNs == 2_500_000_000 && end.device.observations == 1)
+    }
+
     private static func verifyStorage(_ parent: URL) throws {
         let start = RecordingStorage.startBytes
         let floor = RecordingStorage.recordingBytes
@@ -194,7 +250,8 @@ struct CaptureTests {
         let after = try manager.contentsOfDirectory(atPath: parent.path)
         precondition(Set(after) == Set(before) && unavailable.rate.access { $0 } == 0)
         for value: Int64? in [nil, -1, floor, floor + 1] {
-            precondition(!RecordingStorage { _ in value }.below(floor, at: parent))
+            let available = try RecordingStorage { _ in value }.checkedCapacity(floor, at: parent)
+            precondition(available == value.flatMap { $0 < 0 ? nil : $0 })
         }
         let unknown = try Fixture(parent, storage: RecordingStorage { _ in nil })
         unknown.send(0.05)
@@ -215,6 +272,7 @@ struct CaptureTests {
                 return floor - 1
             }
             let fixture = try Fixture(parent, storage: storage)
+            fixture.run.observe(DeviceReading(percent: 49, battery: .unplugged, heat: .fair, lowPower: false))
             fixture.target.suspend()
             for second in 1...4 {
                 fixture.send(Double(second))
@@ -245,6 +303,8 @@ struct CaptureTests {
             default: try fixture.expect(.lowStorage, 6)
             }
             if waiting { resume.signal() }
+            let minimum = fixture.run.progress.device?.space.minimumMib
+            precondition(minimum == (waiting ? 128 : 63))
         }
     }
 
@@ -477,6 +537,7 @@ struct CaptureTests {
         let altitude = try verifyAltitude(parent)
         try verifyDeliveryClocks(parent)
         try verifyStorage(parent)
+        try verifyDevice(parent)
         let clean = try Fixture(parent)
         clean.target.suspend()
         clean.send(0.042)

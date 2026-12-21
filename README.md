@@ -51,6 +51,8 @@ Indoors, select 25, 50 (default) or 100 Hz and optionally describe the phone's p
 
 Tap 記録を開始 and keep the app visible. The optional 今回の記録中は画面をつけておく setting keeps the display awake during this recording and increases battery use. It starts off each time. Locking the screen or switching apps interrupts capture. Tap 記録を終了 to stop before the two-hour limit.
 
+During recording, check battery level, thermal state, Low Power Mode and available space. Open 端末の状態を見る in history to see the observation window and any charging or missing readings. These figures describe the entire phone and stay out of all ZIPs.
+
 Open 履歴 and choose 記録品質を見る to inspect the measured rate, long intervals and receipt delays. After a normal or time-limit stop, メモを追加 saves a local title and memo. Only the title appears in the list. Uninstalling removes these notes. ZIPを共有 exports motion and elapsed times without the notes. Share only with trusted recipients.
 
 Under 今回だけ追加する測定, choose any available [accelerometer](analysis/README.md#separate-iphone-accelerometer-export), [gyroscope or magnetic field](analysis/README.md#independent-iphone-gyroscope-or-magnetic-field) readings for this recording. They start off each time and use extra battery and storage. The five-second check covers only the four processed channels. Magnetic readings can reveal information about the surroundings.
