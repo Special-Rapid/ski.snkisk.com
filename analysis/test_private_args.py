@@ -14,6 +14,7 @@ TOOLS = {
     "compare_motion": ["a.zip", "b.zip", "--stream", "gravity", "--aligned-axes", "--android-at", "1",
                        "--iphone-at", "1", "--before", "1", "--after", "1", "--tolerance-ms", "5"],
     "check_attitude": ["a.zip"],
+    "check_quarter_turn": ["a.zip", "--direction", "clockwise"],
     "prepare_review": ["a.zip", "--output", "out"],
     "replay": ["a.zip"],
     "turn_candidates": ["a.zip", "--stream", "gyroscope", "--output", "out"],
@@ -56,7 +57,7 @@ class PrivateArgumentsTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             for name, option in [("replay", "--order"), ("turn_candidates", "--timing"),
                                  ("waveform", "--columns"), ("session_quality", "--min-screen-off-seconds"),
-                                 ("evaluate_turns", "--tolerance-ms")]:
+                                 ("evaluate_turns", "--tolerance-ms"), ("check_quarter_turn", "--direction")]:
                 with self.subTest(name=name):
                     self.rejected(tmp, name, [*TOOLS[name], option, "private-value"])
 

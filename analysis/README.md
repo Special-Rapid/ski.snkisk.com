@@ -215,6 +215,24 @@ The **synthetic iOS contract** uses source `iOS Core Motion`, clock `systemUptim
 
 The conversion fixtures use the [Android motion sensor conventions](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion), [Apple acceleration example](https://developer.apple.com/tutorials/sample-apps/bubblelevel) and [Apple attitude reference frames](https://developer.apple.com/documentation/coremotion/cmattitudereferenceframe).
 
+### Check a known quarter turn
+
+Run this short indoor test before comparing two devices. Place the phone securely on a flat surface with the screen facing up. Mark two perpendicular directions. Start recording, wait two seconds, then slowly turn the phone through 90° in one direction in about two seconds. Keep the same tilt. Hold still for another two seconds and stop. Repeat in the opposite direction in a separate recording. Describe direction **as seen from above**.
+
+Use a completed Android standard ZIP or motion-only ZIP with gravity and gyroscope. On iPhone use the normal four-channel ZIP. Run the transfer check first. The command reads only the selected measurements, timing and related metadata.
+
+```sh
+python3 -B analysis/check_quarter_turn.py first.zip --direction clockwise
+python3 -B analysis/check_quarter_turn.py second.zip --direction counterclockwise
+```
+
+- `vertical-quarter-v1` projects the [Android gyroscope](https://developer.android.com/reference/android/hardware/SensorEvent) or [iPhone processed rotation rate](https://developer.apple.com/documentation/coremotion/cmdevicemotion/rotationrate) onto the up vector from the [coordinate contract](#coordinate-contract). Android uses the latest gravity measurement at or before each rate, at most 50 ms old. iPhone uses the same frame. A leading unpaired stationary rate can be skipped. The calculation uses measured time and trapezoidal integration. Counterclockwise is positive. The iPhone attitude convention is not needed.
+- Exit 0 (`consistent`) means the recording fits this one test. Check the signed angle, absolute error, motion opposite the requested direction, integrated magnitude perpendicular to the vertical, maximum change in tilt from the first gravity vector and peak rotation speed in the first and last half second. The provisional limits are 15° of error, 8° of reverse motion, 15° of off-axis motion, 10° of tilt change and 0.12 rad/s at the ends. At least 60° must come from motion in the requested direction between those two half seconds. Both ends of each counted interval must exceed 0.12 rad/s along that axis. This rules out slow drift and isolated spikes. Limits use unrounded values.
+- Exit 1 means repeat the test. `review` gives the reasons and measurements. `insufficient` withholds angles for incomplete coverage, pauses, timing or accuracy warnings, unreliable gravity, excessive rates or missing pairs. Use at least three seconds of paired readings with no more than half a second uncovered at either end. Intervals over 100 ms, delivery delays above 250 ms and early delivery need attention.
+- Exit 2 means no result could be verified. Use a new, uninterrupted recording. The limits are 30 seconds of recording, 24,000 selected samples, 32 MiB compressed, 64 MiB expanded and 30 seconds of processing. The command leaves the ZIP unchanged and prints only aggregates. Keep them private.
+
+The result tests consistency with the direction you supplied. It cannot calibrate the device, verify the physical action, identify the skier's orientation or establish turn-detection accuracy.
+
 ### Compare a short Android and iPhone recording
 
 Secure both phones in the same orientation on a rigid support indoors. Identify one common physical event independently in both recordings and read each measurement time in seconds from that session's start. Do not use wall time, delivery time or two unrelated button taps as a common event.
