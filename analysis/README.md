@@ -40,9 +40,24 @@ Read each result independently.
 - The iPhone path checks the seven-file schema 2 export, including the four channels' shared sequence, measured time, receipt time and flags. It does not require a verified direction for the attitude quaternion. Repeated or reversed timestamps appear as quality warnings when all four channels agree. Replay still rejects these timing errors. Counts are for the shared projection. Pre-start omissions appear separately. If the iPhone shared a partial recording after an interruption, overload or error, its projected frames are still checked. It remains marked as interrupted and ineligible for normal replay.
 - `copy` distinguishes a byte-for-byte match, a difference, a second name for the same file, no request and an unverified comparison. For two distinct files the filesystem field compares operating system device IDs. Neither this field nor a match establishes physical independence, authenticity or recovery of everything on the phone. Compare the same ZIP, since a new export can encode the same recording differently.
 
-Exit 0 means the archive and motion counts passed and the optional copy, if requested, is a distinct matching file. Check `quality_warnings` even on exit 0. Measurements can contain gaps or timing warnings after a perfect transfer. Exit 1 means an interruption, count or file inventory concern, same file or different copy. Exit 2 means verification could not finish or an input was invalid or unsupported. Ctrl+C cancels the check without a success report. Retain the originals if any check is inconclusive.
+Exit 0 means the archive and motion counts passed and the optional copy, if requested, is a distinct matching file. Check `quality_warnings` even on exit 0. Measurements can contain gaps or timing warnings after a perfect transfer. Exit 1 means a recovered prefix, interruption, count or file inventory concern, same file or different copy. Exit 2 means verification could not finish or an input was invalid or unsupported. Ctrl+C cancels the check without a success report. Retain the originals if any check is inconclusive.
 
 Limits are 2 GiB per recording ZIP, 4 GiB expanded, 64 stored or DEFLATE members with a 64 KiB directory, 16 million motion rows and a 900-second processing budget checked between batches. Use a single-volume mobile export without ZIP64. The existing quality and replay input limits also apply.
+
+## Check a recovered iPhone prefix
+
+Use `python3 -B analysis/verify_backup.py SkiMotion-Recovery-example.zip --copy /path/to/copy.zip` with a [recovery ZIP](../ios/README.md#recover-a-recording-without-an-end-marker). The transfer check validates the exact six members, their data and the common four-channel timeline. The status `recovered_prefix` always returns exit 1, even for a matching copy. Check the `copy` field separately. Exit 2 means the file could not be verified. A successful transfer cannot establish how much data was lost.
+
+Schema 7 carries `metadata.json`, `recovery.json` and four relative CSVs. The `last_observed_ns` field is the maximum of measured and received times among the retained frames. `timing_warnings` counts retained frames with a timing flag. `excluded_before_start` counts the leading frames with a negative time. The ZIP has no end marker. Ordinary replay and turn evaluation require other formats.
+
+| Boundary | Where projection stopped |
+| --- | --- |
+| `available_end` | All four files reached a row boundary together. The original duration is unknown. |
+| `unequal_lengths` | At least one file ran out of rows before another. |
+| `partial_row` | A file ended inside a row. |
+| `inconsistent_row` | A row failed validation or the channels disagreed. |
+
+Keep the private original and a separate copy. The motion values remain sensitive.
 
 ## Inspect an interrupted Android recording
 

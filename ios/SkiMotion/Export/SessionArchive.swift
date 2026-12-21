@@ -98,6 +98,100 @@ public enum SessionArchive {
         try project(session: session, in: parent, sensor: sensor, cancelled: cancelled)
     }
 
+    public enum RecoveryBoundary: String, Sendable {
+        case availableEnd = "available_end"
+        case unequalLengths = "unequal_lengths"
+        case partialRow = "partial_row"
+        case inconsistentRow = "inconsistent_row"
+    }
+
+    public struct Recovery: Sendable {
+        public let url: URL
+        public let frames: Int
+        public let excluded: Int
+        public let lastNs: Int64
+        public let warnings: Int
+        public let boundary: RecoveryBoundary
+    }
+
+    private static func header(_ original: URL) throws -> (Metadata, Int64) {
+        let fields = try load(Metadata.self, "metadata", from: original)
+        let capabilities = try load([String: String].self, "sensor-capabilities", from: original)
+        guard fields.schema == 1, fields.clock == "systemUptime",
+              fields.source == "iOS Core Motion", UUID(uuidString: fields.session_id) != nil,
+              original.lastPathComponent == "ski-session-" + fields.session_id,
+              let start = Int64(fields.start_ns), start >= 0,
+              [25, 50, 100].contains(fields.requested_hz),
+              fields.attitude_frame == "xArbitraryZVertical",
+              ["device_to_reference", "reference_to_device", "unknown"].contains(fields.attitude_direction),
+              channels.allSatisfy({ capabilities[$0] == "active" }) else {
+            throw ArchiveFailure.inconsistentData
+        }
+        return (fields, start)
+    }
+
+    /// Only absence is eligible. An unreadable or malformed marker must not
+    /// turn an ordinary session into a recovery candidate.
+    public static func canAttemptRecovery(_ session: URL) -> Bool {
+        do {
+            let entries = try FileManager.default.contentsOfDirectory(atPath: session.path)
+            guard !entries.contains(where: { $0.lowercased() == "end.json" }) else { return false }
+            let files = channels.map { $0 + ".csv" } + ["metadata.json", "sensor-capabilities.json"]
+            for name in files {
+                let path = session.appendingPathComponent(name).path
+                let attributes = try FileManager.default.attributesOfItem(atPath: path)
+                guard attributes[.type] as? FileAttributeType == .typeRegular else { return false }
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Caller must exclude recording, deletion and other changes for the duration.
+    /// A recovery never creates an end marker, even for four equally long files.
+    public static func recover(session: URL, in parent: URL,
+                               cancelled: () -> Bool = { Task.isCancelled }) throws -> Recovery {
+        let fm = FileManager.default
+        let root = parent.resolvingSymlinksInPath().standardizedFileURL
+        let original = session.resolvingSymlinksInPath().standardizedFileURL
+        guard root.path != original.path, !root.path.hasPrefix(original.path + "/") else {
+            throw ArchiveFailure.invalidDestination
+        }
+        func check() throws {
+            if cancelled() { throw CancellationError() }
+        }
+        try check()
+        guard canAttemptRecovery(original) else { throw ArchiveFailure.incompleteSession }
+        let (fields, start) = try header(original)
+        let token = UUID().uuidString
+        let work = root.appendingPathComponent(".recover-" + token, isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: work) }
+        let staged = work.appendingPathComponent("prefix.zip")
+        let destination = root.appendingPathComponent("SkiMotion-Recovery-" + token + ".zip")
+        let prefix = try RelativeRows.recover(session: original, work: work, id: fields.session_id,
+                                              start: start, check: check)
+        try writeJSON("metadata", in: work, fields: [
+            "schema": 7, "session_id": prefix.id, "source": fields.source,
+            "clock": "sessionElapsed", "start_ns": "0", "requested_hz": fields.requested_hz,
+            "attitude_frame": fields.attitude_frame, "attitude_direction": fields.attitude_direction
+        ])
+        try writeJSON("recovery", in: work, fields: [
+            "reason": "missing_end", "boundary": prefix.boundary.rawValue,
+            "frames": prefix.frames, "samples": prefix.frames * channels.count,
+            "last_observed_ns": String(prefix.lastNs), "excluded_before_start": prefix.excluded,
+            "timing_warnings": prefix.warnings
+        ])
+        let members = channels.map { $0 + ".csv" } + ["metadata.json", "recovery.json"]
+        try pack(members: members, in: work, to: staged, check: check)
+        try check()
+        guard canAttemptRecovery(original) else { throw ArchiveFailure.inconsistentData }
+        try fm.moveItem(at: staged, to: destination)
+        return Recovery(url: destination, frames: prefix.frames, excluded: prefix.excluded,
+                        lastNs: prefix.lastNs, warnings: prefix.warnings, boundary: prefix.boundary)
+    }
+
     private static func project(session: URL, in parent: URL, sensor: Sensor?,
                                 cancelled: () -> Bool) throws -> URL {
         let fm = FileManager.default
@@ -110,18 +204,9 @@ public enum SessionArchive {
             if cancelled() { throw CancellationError() }
         }
         try check()
-        let fields = try load(Metadata.self, "metadata", from: original)
+        let (fields, start) = try header(original)
         let end = try load(End.self, "end", from: original)
-        let capabilities = try load([String: String].self, "sensor-capabilities", from: original)
-        guard fields.schema == 1, fields.clock == "systemUptime",
-              fields.source == "iOS Core Motion", UUID(uuidString: fields.session_id) != nil,
-              original.lastPathComponent == "ski-session-" + fields.session_id,
-              let start = Int64(fields.start_ns), start >= 0,
-              [25, 50, 100].contains(fields.requested_hz),
-              fields.attitude_frame == "xArbitraryZVertical",
-              ["device_to_reference", "reference_to_device", "unknown"].contains(fields.attitude_direction),
-              channels.allSatisfy({ capabilities[$0] == "active" }),
-              ["stopped", "time_limit", "interrupted", "overloaded", "error"].contains(end.reason),
+        guard ["stopped", "time_limit", "interrupted", "overloaded", "error"].contains(end.reason),
               let duration = Int64(end.elapsed_ns), duration > 0,
               end.frames > 0, end.frames <= Int.max / channels.count,
               end.samples == end.frames * channels.count,

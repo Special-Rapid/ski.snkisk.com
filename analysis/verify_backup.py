@@ -11,6 +11,7 @@ from typing import NamedTuple
 from zipfile import BadZipFile, ZipFile
 import zlib
 
+import iphone_recovery
 from iphone_channel import gap_limit, independent_rows
 import session_quality as quality
 from check_attitude import FLAGS
@@ -215,6 +216,8 @@ def recording(source, progress, report, *, include_android_quality=False):
         report["platform"] = "android" if platform == ANDROID else "ios"
         progress.motion(0)
         if platform == IOS:
+            if meta["schema"] == 7:
+                return iphone_recovery.inspect(archive, names, meta, progress)
             return iphone(archive, progress)
         if meta["schema"] == 4:
             return android_motion(archive, progress)

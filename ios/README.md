@@ -144,6 +144,14 @@ The four ZIP entries include one CSV, metadata, the active capability and a term
 
 The new schema 6 ZIP contains only `altimeter.csv`, `metadata.json`, `end.json` and `sensor-capabilities.json`. It uses a fresh ID and relative times. The other four share options continue to exclude this channel. Keep the original and the ZIP private. See the [offline transfer, replay and waveform checks](../analysis/README.md#paired-iphone-altitude-and-pressure). Choose 相対高度と気圧だけを共有 in history and confirm the contents before choosing a destination. This option is separate from the four processed channels and the other optional sensors. [Phone checks](Tests/Phone/AltitudeOptionChecks.swift) simulate authorization, denial, timeout, interruptions, invalid summaries, cancellation and removal. Verify the real permission prompt, readings and share sheet on a device.
 
+### Recover a recording without an end marker
+
+Call `SessionArchive.recover(session:in:)` off the main thread only while the source is closed and exclusively held. This opt-in library operation is independent of normal sharing. An existing end marker, including an invalid one, prevents recovery. Four matching headers, valid private metadata and active channels are required.
+
+The projection checks each four-channel frame before writing any of its rows. It compares IDs, sequence, timestamps, timing flags, numeric values and quaternion norm. It discards leading measurements or receipts before the session. At the first broken or unequal frame, it stops without sorting, interpolating or reading past that break. A file read or write error, cancellation, an empty result or exceeding the two-million-frame input limit leaves no recovery ZIP. Only the first three hours of elapsed time are eligible.
+
+The [schema 7 transfer check](../analysis/README.md#check-a-recovered-iphone-prefix) always treats this data as incomplete. Every ZIP has a fresh ID and contains only the four processed motion channels, relative timing, recording rate, attitude conventions and recovery information. UTC, original ID, notes, placement, phone conditions and additional sensors stay on the phone. A missing end marker never becomes a guessed stop time. No recovery can restore data that was never flushed.
+
 ## Verify
 
 CI selects Xcode 26.3 on the macOS runner and checks both SDK versions against the [iOS 26 submission requirement](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a/). The deployment target stays at iOS 16.0. It builds an unsigned Release app for a generic iPhone and runs UI tests on an available iOS 26 simulator. [Bundle checks](Tests/Phone/check_app.sh) verify the platform, SDK, app identifier, minimum OS, version, build number, motion purpose string, icon, notices and privacy declarations. The device check also verifies that the two simulator fixture flags are absent. No signing credentials or store upload are involved.
