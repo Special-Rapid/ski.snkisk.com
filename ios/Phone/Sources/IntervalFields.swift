@@ -9,6 +9,7 @@ extension IntervalKind {
         case .preparation: return "準備"
         case .skiing: return "滑走"
         case .longTurns: return "大回り"
+        case .mediumTurns: return "中回り"
         case .shortTurns: return "小回り"
         case .lift: return "リフト"
         case .transit: return "移動"

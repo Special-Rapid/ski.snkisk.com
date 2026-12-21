@@ -215,8 +215,9 @@ class IntervalActivity : Activity() {
             restored?.getString("end") ?: initialEnd.orEmpty())
         end.hint = "末尾まで（約 ${duration()} 秒）"
         fields.offerMarkers(R.string.mark_end, end)
-        val kind = picker("行動・滑り方", kinds,
-            restored?.getInt("kind") ?: (original?.kind ?: IntervalKind.UNKNOWN).ordinal)
+        val selectedKind = restored?.let { IntervalKind.fromDraft(it.getString("kindName"), it.getInt("kind", -1)) }
+            ?: original?.kind ?: IntervalKind.UNKNOWN
+        val kind = picker("行動・滑り方", kinds, selectedKind.ordinal)
         val certainty = picker("確信度", confidence,
             restored?.getInt("confidence") ?: (original?.confidence ?: Confidence.UNKNOWN).ordinal)
         val error = fields.label("", 15f, red).apply {
@@ -229,7 +230,7 @@ class IntervalActivity : Activity() {
                 putInt("id", id ?: 0)
                 putString("start", start.text.toString())
                 putString("end", end.text.toString())
-                putInt("kind", kind.selectedItemPosition)
+                putString("kindName", IntervalKind.entries[kind.selectedItemPosition].name)
                 putInt("confidence", certainty.selectedItemPosition)
             }
         }
