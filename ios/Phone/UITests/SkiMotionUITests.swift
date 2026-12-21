@@ -77,6 +77,18 @@ final class SkiMotionUITests: XCTestCase {
         close.tap()
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: close)
         XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 10), .completed)
+        let review = app.buttons["reviewReports"]
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        review.tap()
+        XCTAssertTrue(app.staticTexts["reportExclusions"].waitForExistence(timeout: 10))
+        let cancel = app.buttons["cancelReports"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        let preview = XCTAttachment(screenshot: app.screenshot())
+        preview.name = "区間付き共有の確認"
+        preview.lifetime = .keepAlways
+        add(preview)
+        cancel.tap()
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
     }
 
     @MainActor

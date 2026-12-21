@@ -55,7 +55,9 @@ During recording, check battery level, thermal state, Low Power Mode and availab
 
 When safely stopped, tap 目印を付ける to mark an elapsed time. You can review up to 128 markers per recording in 履歴. Markers stay on the phone and are omitted from every ZIP.
 
-After a normal or time-limit stop, open 区間を編集 in 履歴 to label a time range using markers or elapsed seconds. Choose an activity and confidence level and optionally enter a memo. Deleted intervals remain in the change history until you remove the recording. Shared ZIPs omit these reports and memos.
+After a normal or time-limit stop, open 区間を編集 in 履歴 to label a time range using markers or elapsed seconds. Choose an activity and confidence level and optionally enter a memo. Deleted intervals remain in the change history until you remove the recording. The usual ZIPs omit these reports and memos.
+
+To share all current intervals with the full motion recording, choose 動きと区間の共有内容を確認. Review the activity, start, end and confidence for each interval. 区間付きZIPを作成 prepares the ZIP and opens the system share sheet. Memos and edit history stay private. Cancel the preview to leave without creating a file.
 
 Open 履歴 and choose 記録品質を見る to inspect the measured rate, long intervals and receipt delays. After a normal or time-limit stop, メモを追加 saves a local title and memo. Only the title appears in the list. Uninstalling removes these notes. ZIPを共有 exports motion and elapsed times without the notes. Share only with trusted recipients.
 
