@@ -2,7 +2,7 @@
 
 The Swift layer connects [Core Motion device updates](https://developer.apple.com/documentation/coremotion/cmmotionmanager/startdevicemotionupdates%28using%3Ato%3Awithhandler%3A%29) to a Foundation writer. The export package writes a separate elapsed-time ZIP. The [SwiftUI app](Phone/SkiMotion.xcodeproj) supplies the [motion usage description](https://developer.apple.com/documentation/bundleresources/information-property-list/nsmotionusagedescription) and bundles the privacy manifest and ZIPFoundation notice.
 
-Open the project with Xcode 16 or later, choose the shared SkiMotion scheme and run on an iPhone with iOS 16 or later. Configure a suitable signing team locally for a real device. The simulator normally has no motion source. The app disables recording in that case and still shows history. Only a Debug simulator build can use the isolated, visibly labelled synthetic input for UI tests.
+Open the project with Xcode 26.3, choose the shared SkiMotion scheme and run on an iPhone with iOS 16 or later. Configure a suitable signing team locally for a real device. The simulator normally has no motion source. The app disables recording in that case and still shows history. Only a Debug simulator build can use the isolated, visibly labelled synthetic input for UI tests.
 
 - The app stays in the foreground. Leaving the active scene interrupts a recording, including during preparation. A new recording always requires an explicit start. The app leaves system auto-lock settings unchanged. For a hands-free indoor test with the progress display visible, optionally check 今回の記録中は画面をつけておく before starting. This uses the [app idle timer](https://developer.apple.com/documentation/uikit/uiapplication/isidletimerdisabled) only for the active recording. The choice defaults to off and resets on leaving the app, failure or stop. Keeping the screen lit uses more power. Manual lock and leaving the app still interrupt recording.
 - The phone model prepares a backup-excluded Application Support/SkiMotion folder, creates the writer off the main actor and defers sensor start until the same request is still active. While recording, the displayed average counts admitted frames per elapsed second, including startup. Pending frames can still be waiting for disk.
@@ -121,6 +121,8 @@ Call `SessionArchive.writeSensor` with exactly one of `.gyroscope` or `.magnetom
 The four ZIP entries include one CSV, metadata, the active capability and a terminal count. Pre-start samples are excluded from the CSV and counted in the end marker. The writer checks timing flags against the original measurements before projecting. The standard ZIP still contains the four processed channels. The accelerometer uses its existing schema 3. Keep magnetic readings and derived files on trusted storage.
 
 ## Verify
+
+CI selects Xcode 26.3 on the macOS runner and checks both SDK versions against the [iOS 26 submission requirement](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a/). The deployment target stays at iOS 16.0. It builds an unsigned Release app for a generic iPhone and runs UI tests on an available iOS 26 simulator. [Bundle checks](Tests/Phone/check_app.sh) verify the platform, SDK, app identifier, minimum OS, version, build number, motion purpose string, icon, notices and privacy declarations. The device check also verifies that the two simulator fixture flags are absent. No signing credentials or store upload are involved.
 
 With a Swift 6 compiler and Python 3.9 or later, run from the repository root.
 

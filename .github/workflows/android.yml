@@ -9,11 +9,22 @@ jobs:
   ios:
     name: iOS SDK
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check the Xcode and iOS SDK versions
+        run: |
+          xcodebuild -version
+          test "$(xcodebuild -version | awk '/^Xcode / { print $2 }')" = 26.3
+          for platform in iphoneos iphonesimulator; do
+            sdk=$(xcrun --sdk "$platform" --show-sdk-version)
+            echo "$platform $sdk"
+            test "${sdk%%.*}" -ge 26
+          done
       - name: Compile the recording layer against Core Motion without signing
         run: |
           plutil -lint ios/SkiMotion/PrivacyInfo.xcprivacy
@@ -27,6 +38,13 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/ArchiveBuild" CODE_SIGNING_ALLOWED=NO build
       - name: Exercise the phone model with synthetic motion
         run: bash ios/Tests/Phone/check_host.sh
+      - name: Verify an unsigned Release app for iPhone
+        run: |
+          build="$RUNNER_TEMP/PhoneRelease"
+          xcodebuild -project ios/Phone/SkiMotion.xcodeproj -scheme SkiMotion \
+            -destination 'generic/platform=iOS' -derivedDataPath "$build" \
+            -configuration Release CODE_SIGNING_ALLOWED=NO build
+          bash ios/Tests/Phone/check_app.sh "$build/Build/Products/Release-iphoneos/SkiMotion.app" iphoneos
       - name: Test the iPhone UI and verify the built app on a runner simulator
         run: bash ios/Tests/Phone/check_simulator.sh
   verify:

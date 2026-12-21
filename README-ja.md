@@ -49,7 +49,7 @@ GPSの初期設定はオフです。速度と移動方向を記録する場合�
 
 ## iPhone
 
-Xcode 16以降で[SkiMotion.xcodeproj](ios/Phone/SkiMotion.xcodeproj)を開き、実行対象のSkiMotionとiOS 16以降のiPhoneを選択します。実機での記録にはアプリの署名とCore Motion対応端末が必要です。センサーのないシミュレーターでも履歴画面は開けます。
+CIと同じXcode 26.3で[SkiMotion.xcodeproj](ios/Phone/SkiMotion.xcodeproj)を開き、実行対象のSkiMotionとiOS 16以降のiPhoneを選択します。実機での記録にはアプリの署名とCore Motion対応端末が必要です。センサーのないシミュレーターでも履歴画面は開けます。
 
 室内で25・50・100 Hzから記録頻度を選びます。初期値は50 Hzです。「端末の収納方法」から任意で位置や向きを選べます。「センサーを確認」で「5秒間試す」を押し、端末を平らな場所に置いて5秒間待つと、履歴を残さずに受信状態を確認できます。
 
