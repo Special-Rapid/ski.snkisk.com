@@ -117,9 +117,30 @@ def motion(source, names, duration, platform, deadline, warnings):
     return pairs, tilt
 
 
-def summarize(pairs, tilt, sign):
+def half_rotation(steps, total):
+    """Interpolate within a single active run using the same linear rates as trapezoidal integration."""
+    if not steps or any(a[1] != b[0] for a, b in zip(steps, steps[1:])):
+        return None
+    target = total / 2
+    accumulated = 0.0
+    for start, stop, u, v, delta in steps:
+        if accumulated + delta >= target:
+            # At a fraction p of the interval's angle, the squared rate is
+            # (1-p)*u² + p*v². Use the average rate up to that point.
+            p = min(1.0, max(0.0, (target - accumulated) / delta))
+            rate = math.sqrt((1 - p) * u * u + p * v * v)
+            fraction = p * (u + v) / (u + rate)
+            ns = start + round(fraction * (stop - start))
+            return {"elapsed_s": f"{ns // SECOND}.{ns % SECOND:09d}",
+                    "left_ns": start, "right_ns": stop, "interval_ns": stop - start}
+        accumulated += delta
+    return None
+
+
+def summarize(pairs, tilt, sign, suggest_anchor=False):
     start, stop = pairs[0][0], pairs[-1][0]
     edge_speed = max(speed for t, _, speed, _ in pairs if t <= start + STILL or t >= stop - STILL)
+    steps = []
     angle = back = side = active = 0.0
     for left, right in zip(pairs, pairs[1:]):
         dt = (right[0] - left[0]) / SECOND
@@ -129,8 +150,11 @@ def summarize(pairs, tilt, sign):
         if (start + STILL < left[0] and right[0] < stop - STILL and
                 min(sign * left[1], sign * right[1]) > MAX_STILL_RATE):
             active += sign * delta
+            if suggest_anchor:
+                steps.append((left[0], right[0], sign * left[1], sign * right[1], sign * delta))
         back += (max(0, -sign * left[1]) + max(0, -sign * right[1])) * dt / 2
         side += (left[3] + right[3]) * dt / 2
+    active_radians = active
     angle, back, side, active = map(math.degrees, (angle, back, side, active))
     error = abs(angle - sign * 90)
     flags = {
@@ -141,7 +165,7 @@ def summarize(pairs, tilt, sign):
         "opposite_motion": back > MAX_RETURN_DEG,
         "angle_error": error > MAX_ERROR_DEG,
     }
-    return {
+    result = {
         "status": "review" if any(flags.values()) else "consistent",
         "reasons": sorted(key for key, flag in flags.items() if flag),
         "vertical_deg": round(angle, 2), "absolute_error_deg": round(error, 2),
@@ -149,9 +173,14 @@ def summarize(pairs, tilt, sign):
         "opposite_deg": round(back, 2), "off_axis_deg": round(side, 2),
         "max_tilt_change_deg": round(tilt, 2), "peak_edge_rad_s": round(edge_speed, 4),
     }
+    if suggest_anchor and result["status"] == "consistent":
+        candidate = half_rotation(steps, active_radians)
+        if candidate is not None:
+            result["anchor_candidate"] = candidate
+    return result
 
 
-def inspect(source, direction):
+def inspect(source, direction, *, suggest_anchor=False):
     require(direction in DIRECTIONS)
     deadline = time.monotonic() + 30
     check_directory(source, deadline, max_bytes=32 * 1024**2)
@@ -163,19 +192,21 @@ def inspect(source, direction):
               "paired_rates": len(pairs)}
     if warnings:
         return dict(result, status="insufficient", reasons=sorted(warnings))
-    return {**result, **summarize(pairs, tilt, DIRECTIONS[direction])}
+    return {**result, **summarize(pairs, tilt, DIRECTIONS[direction], suggest_anchor)}
 
 
 def main(argv=None):
     parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--direction", required=True, choices=DIRECTIONS)
+    parser.add_argument("--suggest-anchor", action="store_true",
+                        help="Show a possible elapsed time for comparing one continuous turn manually.")
     args = parser.parse_args(argv)
     try:
         require(args.archive.is_file())
         with args.archive.open("rb") as source:
             before = identity(snapshot(args.archive, source))
-            result = inspect(source, args.direction)
+            result = inspect(source, args.direction, suggest_anchor=args.suggest_anchor)
             require(before == identity(snapshot(args.archive, source)))
         print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
         return 0 if result["status"] == "consistent" else 1
