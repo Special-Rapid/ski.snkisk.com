@@ -63,7 +63,8 @@ In history, open 容量と削除 to check one recording’s size before compress
 
 1. **Android screen off.** Start with the default sensors at 50 Hz, GPS off and notifications allowed. Check that events arrive, turn off the screen for at least 30 continuous minutes, then stop using 記録を終了 in the notification. Check history and save the standard ZIP. Separately, try a pause, change frequency, resume and check the intervals.
 2. **iPhone foreground.** Make a short recording and export it. On another attempt, switch apps. Confirm the interruption in history. Returning to the app should leave recording stopped.
-3. **Both phones.** Secure them in the same orientation indoors. Record a short movement with one identifiable common event. Use its measured time in each recording for a [short comparison](analysis/README.md#compare-a-short-android-and-iphone-recording). This does not establish axis alignment or correct clock drift.
+3. **Check direction.** With one phone at a time, hold still and rotate it slowly through a known 90° on a flat surface. Start and end with two seconds at rest. Use a new recording for the opposite direction. After the transfer check, [compare the measured and expected directions](analysis/README.md#check-a-known-quarter-turn).
+4. **Both phones.** Secure them in the same orientation indoors. Record a short movement with one identifiable common event. Use its measured time in each recording for a [short comparison](analysis/README.md#compare-a-short-android-and-iphone-recording). This does not establish axis alignment or correct clock drift.
 
 ## Preserve and check a recording
 

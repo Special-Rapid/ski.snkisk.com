@@ -1,0 +1,188 @@
+"""Check one stationary-to-stationary quarter turn about the vertical, viewed from above."""
+import json
+import math
+from pathlib import Path
+import sys
+import time
+from zipfile import ZipFile
+
+from private_args import PrivateParser
+from replay import ANDROID, IOS, checked_session, replay
+from session_quality import SECOND, read_csv, read_json, recording_plan, require, timeline
+from turn_candidates import GravityProjection, GYRO_STREAMS
+from verify_backup import READ_ERRORS, identity, snapshot
+from waveform import check_directory, limit
+
+
+DIRECTIONS = {"clockwise": -1, "counterclockwise": 1}
+MAX_ROWS = 24_000
+MAX_GAP = SECOND // 10
+MAX_DELAY = SECOND // 4
+STILL = SECOND // 2
+MAX_STILL_RATE = 0.12
+MIN_ACTIVE_DEG = 60
+MAX_TILT_DEG = 10
+MAX_ERROR_DEG = 15
+MAX_RETURN_DEG = 8
+MAX_SIDE_DEG = 15
+
+
+def check_record(archive, deadline):
+    limit(sum(item.file_size for item in archive.infolist()) <= 64 * 1024**2)
+    meta, end, duration, active, frames = checked_session(archive)
+    platform = meta["source"]
+    require((platform == ANDROID and meta["schema"] in (1, 4)) or
+            (platform == IOS and meta["schema"] == 2))
+    require(duration is not None and 0 < duration <= 30 * SECOND)
+    names = ("gravity", GYRO_STREAMS[platform])
+    require(set(names) <= active)
+    warnings = set()
+    if platform == ANDROID:
+        issues = set()
+        require("events.csv" in archive.namelist())
+        _, pauses = timeline(archive, end, issues)
+        require(recording_plan(pauses, duration, meta["requested_hz"], active, end, issues,
+                               projected=meta["schema"] == 4))
+        if pauses.starts:
+            warnings.add("paused")
+        if meta["schema"] == 1:
+            quality = read_json(archive, "recording-quality.json")
+            counts = {name: quality[name]["count"] for name in active}
+            require(all(type(n) is int and n >= 0 for n in counts.values()))
+            require(type(end["samples"]) is int and sum(counts.values()) == end["samples"])
+        else:
+            counts = end["stream_counts"]
+    else:
+        counts = {name: frames for name in names}
+        if end.get("timing_warnings") or end.get("excluded_before_start"):
+            warnings.add("reported_timing")
+    limit(sum(counts[name] for name in names) <= MAX_ROWS)
+    for name in names:
+        rows = 0
+        columns = {"status", "accuracy"} if platform == ANDROID else {"status"}
+        for rows, row in enumerate(read_csv(archive, name + ".csv", columns), 1):
+            require(rows <= counts[name])
+            if rows % 512 == 0:
+                limit(time.monotonic() <= deadline)
+            if row["status"] != "ok":
+                warnings.add("reported_timing")
+            if platform == ANDROID and row["accuracy"] not in {"1", "2", "3"}:
+                warnings.add("sensor_accuracy")
+        require(rows == counts[name] and rows > 0)
+    return platform, names, duration, warnings
+
+
+def motion(source, names, duration, platform, deadline, warnings):
+    projection = GravityProjection(platform)
+    previous = {}
+    start_up = None
+    tilt = 0.0
+    pairs = []
+    for i, sample in enumerate(replay(source, names), 1):
+        limit(i <= MAX_ROWS)
+        if i % 512 == 0:
+            limit(time.monotonic() <= deadline)
+        t = sample.measured_ns
+        interval = None if sample.stream not in previous else t - previous[sample.stream]
+        if sample.missing or (interval is not None and interval > MAX_GAP):
+            warnings.add("missing_or_sparse")
+        if not 0 <= sample.received_ns - t <= MAX_DELAY:
+            warnings.add("receipt_time")
+        previous[sample.stream] = t
+        if sample.stream == "gravity":
+            projection.update(sample)
+            if projection.up is None:
+                warnings.add("gravity_magnitude")
+            else:
+                if start_up is None:
+                    start_up = projection.up
+                dot = sum(a * b for a, b in zip(start_up, projection.up))
+                tilt = max(tilt, math.degrees(math.acos(max(-1, min(1, dot)))))
+            continue
+        # Either Android stream can start first. Only trim unmatched leading samples.
+        if projection.gravity is None:
+            if math.hypot(*sample.values) > MAX_STILL_RATE:
+                warnings.add("movement_before_gravity")
+            continue
+        step = projection.integrate(sample, interval / SECOND if interval is not None else None)
+        if projection.previous is None or (step is None and pairs):
+            warnings.add("unpaired_or_excessive_rate")
+            continue
+        vertical, speed = projection.previous
+        lateral = math.sqrt(max(0, speed * speed - vertical * vertical))
+        pairs.append((t, vertical, speed, lateral))
+    if (len(pairs) < 2 or pairs[0][0] > STILL or duration - pairs[-1][0] > STILL or
+            pairs[-1][0] - pairs[0][0] < 3 * SECOND):
+        warnings.add("short_coverage")
+    return pairs, tilt
+
+
+def summarize(pairs, tilt, sign):
+    start, stop = pairs[0][0], pairs[-1][0]
+    edge_speed = max(speed for t, _, speed, _ in pairs if t <= start + STILL or t >= stop - STILL)
+    angle = back = side = active = 0.0
+    for left, right in zip(pairs, pairs[1:]):
+        dt = (right[0] - left[0]) / SECOND
+        delta = (left[1] + right[1]) * dt / 2
+        angle += delta
+        # Count only intervals bounded by two moving samples inside the turn.
+        if (start + STILL < left[0] and right[0] < stop - STILL and
+                min(sign * left[1], sign * right[1]) > MAX_STILL_RATE):
+            active += sign * delta
+        back += (max(0, -sign * left[1]) + max(0, -sign * right[1])) * dt / 2
+        side += (left[3] + right[3]) * dt / 2
+    angle, back, side, active = map(math.degrees, (angle, back, side, active))
+    error = abs(angle - sign * 90)
+    flags = {
+        "not_still": edge_speed > MAX_STILL_RATE,
+        "weak_turn": active < MIN_ACTIVE_DEG,
+        "changing_tilt": tilt > MAX_TILT_DEG,
+        "off_axis": side > MAX_SIDE_DEG,
+        "opposite_motion": back > MAX_RETURN_DEG,
+        "angle_error": error > MAX_ERROR_DEG,
+    }
+    return {
+        "status": "review" if any(flags.values()) else "consistent",
+        "reasons": sorted(key for key, flag in flags.items() if flag),
+        "vertical_deg": round(angle, 2), "absolute_error_deg": round(error, 2),
+        "active_deg": round(active, 2),
+        "opposite_deg": round(back, 2), "off_axis_deg": round(side, 2),
+        "max_tilt_change_deg": round(tilt, 2), "peak_edge_rad_s": round(edge_speed, 4),
+    }
+
+
+def inspect(source, direction):
+    require(direction in DIRECTIONS)
+    deadline = time.monotonic() + 30
+    check_directory(source, deadline, max_bytes=32 * 1024**2)
+    with ZipFile(source) as archive:
+        platform, names, duration, warnings = check_record(archive, deadline)
+    pairs, tilt = motion(source, names, duration, platform, deadline, warnings)
+    limit(time.monotonic() <= deadline)
+    result = {"method": "vertical-quarter-v1", "rate": names[1], "expected": direction,
+              "paired_rates": len(pairs)}
+    if warnings:
+        return dict(result, status="insufficient", reasons=sorted(warnings))
+    return {**result, **summarize(pairs, tilt, DIRECTIONS[direction])}
+
+
+def main(argv=None):
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--direction", required=True, choices=DIRECTIONS)
+    args = parser.parse_args(argv)
+    try:
+        require(args.archive.is_file())
+        with args.archive.open("rb") as source:
+            before = identity(snapshot(args.archive, source))
+            result = inspect(source, args.direction)
+            require(before == identity(snapshot(args.archive, source)))
+        print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+        return 0 if result["status"] == "consistent" else 1
+    except READ_ERRORS:
+        print("Cannot check this recording. Use a short, completed motion ZIP.", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
