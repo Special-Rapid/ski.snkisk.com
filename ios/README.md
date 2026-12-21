@@ -146,6 +146,10 @@ The new schema 6 ZIP contains only `altimeter.csv`, `metadata.json`, `end.json` 
 
 ### Recover a recording without an end marker
 
+For a recording with no end marker, history offers 回収できる範囲を確認. It prepares a temporary ZIP on this phone. The preview shows the number of aligned frames, the last observed offset, why recovery stopped and any excluded or flagged frames. Review the limitations before choosing 回収用ZIPを共有 to open the system share sheet. 共有せずに閉じる discards the temporary projection. Keep the original because the missing interval cannot be measured.
+
+The history model requests exclusive use of the recording store before inspecting the source. This excludes new recordings, removal, note editing and other exports until cancellation, failure or share dismissal. A cancelled job cannot present a stale result. Leaving the foreground cancels preparation and clears the preview. A share already handed to the system keeps its file until dismissal.
+
 Call `SessionArchive.recover(session:in:)` off the main thread only while the source is closed and exclusively held. This opt-in library operation is independent of normal sharing. An existing end marker, including an invalid one, prevents recovery. Four matching headers, valid private metadata and active channels are required.
 
 The projection checks each four-channel frame before writing any of its rows. It compares IDs, sequence, timestamps, timing flags, numeric values and quaternion norm. It discards leading measurements or receipts before the session. At the first broken or unequal frame, it stops without sorting, interpolating or reading past that break. A file read or write error, cancellation, an empty result or exceeding the two-million-frame input limit leaves no recovery ZIP. Only the first three hours of elapsed time are eligible.
@@ -154,7 +158,7 @@ The [schema 7 transfer check](../analysis/README.md#check-a-recovered-iphone-pre
 
 ## Verify
 
-CI selects Xcode 26.3 on the macOS runner and checks both SDK versions against the [iOS 26 submission requirement](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a/). The deployment target stays at iOS 16.0. It builds an unsigned Release app for a generic iPhone and runs UI tests on an available iOS 26 simulator. [Bundle checks](Tests/Phone/check_app.sh) verify the platform, SDK, app identifier, minimum OS, version, build number, motion purpose string, icon, notices and privacy declarations. The device check also verifies that the two simulator fixture flags are absent. No signing credentials or store upload are involved.
+CI selects Xcode 26.3 on the macOS runner and checks both SDK versions against the [iOS 26 submission requirement](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a/). The deployment target stays at iOS 16.0. It builds an unsigned Release app for a generic iPhone and runs UI tests on an available iOS 26 simulator. [Bundle checks](Tests/Phone/check_app.sh) verify the platform, SDK, app identifier, minimum OS, version, build number, motion purpose string, icon, notices and privacy declarations. The device check also verifies that the simulator fixture flags for motion, large text and recovery are absent. No signing credentials or store upload are involved.
 
 With a Swift 6 compiler and Python 3.9 or later, run from the repository root.
 

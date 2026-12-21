@@ -61,6 +61,8 @@ On supported phones, choose [relative altitude and pressure](analysis/README.md#
 
 History shows counts, measured frequency and warnings for each selected sensor. 通常の4種類を共有 exports the four processed channels. If the recording ends normally or at its time limit, each successfully saved extra stream has its own share button and confirmation. Each ZIP has a separate ID.
 
+If a recording lacks its end marker, choose 回収できる範囲を確認 when available. Review the last observed time and frame count before choosing 回収用ZIPを共有. The [recovered portion](analysis/README.md#check-a-recovered-iphone-prefix) is incomplete. Keep the original. 共有せずに閉じる discards the temporary ZIP.
+
 In history, open 容量と削除 to check one recording’s size before compression. Save what you need first. Confirming permanently removes the recording, all its additional sensor data and its local title and notes. Copies already saved elsewhere remain available.
 
 ## Indoor checks on physical phones

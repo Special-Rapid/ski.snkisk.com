@@ -42,6 +42,7 @@ struct SkiMotionApp: App {
         if CommandLine.arguments.contains("-ski-synthetic-fixture") {
             let isolated = temporary.appendingPathComponent("ski-fixture-" + UUID().uuidString, isDirectory: true)
             let store = SessionStore(records: isolated, temporary: temporary)
+            if CommandLine.arguments.contains("-ski-recovery-fixture") { try? seedRecoveryFixture(store) }
             let monitor = DeviceMonitor(enabled: { false }, setEnabled: { _ in }) {
                 DeviceReading(percent: 80, battery: .unplugged, heat: .nominal, lowPower: false)
             }
@@ -57,6 +58,21 @@ struct SkiMotionApp: App {
 }
 
 #if DEBUG && targetEnvironment(simulator)
+private func seedRecoveryFixture(_ store: SessionStore) throws {
+    try store.prepare()
+    let utc = Date(timeIntervalSince1970: 1_700_000_000)
+    let writer = try SessionWriter(parent: store.records, uptime: 10, utc: utc,
+                                   requestedHz: 50, attitudeDirection: .unknown)
+    // Leave the first checkpoint without an end marker, in the isolated UI store only.
+    for index in 1...128 {
+        let s = Double(index) / 50
+        try writer.record(MotionFrame(uptime: 10 + s, receivedUptime: 10 + s + 0.001,
+                                      receivedUTC: utc.addingTimeInterval(s + 0.001),
+                                      attitude: [0, 0, 0, 1], rotationRate: [1, 2, 3],
+                                      gravity: [0, 0, -1], userAcceleration: [0, 0, 0]))
+    }
+}
+
 /// No hardware authorization requests or sensor reads in the simulator fixture.
 private final class SimulatorAltitude: AltitudePermissionSource, @unchecked Sendable {
     private let lock = NSLock()

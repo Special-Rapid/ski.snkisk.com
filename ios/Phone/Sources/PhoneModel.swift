@@ -271,6 +271,7 @@ final class HistoryModel: ObservableObject {
     private var loading: UUID?
     @Published private(set) var preparing: ShareRequest?
     @Published private(set) var share: SharedLog?
+    @Published private(set) var recovered: SharedLog?
     @Published private(set) var error: String?
     private let store: SessionStore
     private var request: UUID?
@@ -284,7 +285,8 @@ final class HistoryModel: ObservableObject {
     private let didRemove: @MainActor (URL) -> Void
 
     var busy: Bool {
-        preparing != nil || share != nil || editing != nil || inspecting != nil || removal != nil || removing
+        preparing != nil || share != nil || recovered != nil || editing != nil
+            || inspecting != nil || removal != nil || removing
     }
 
     init(store: SessionStore, didRemove: @escaping @MainActor (URL) -> Void = { _ in }) {
@@ -368,13 +370,29 @@ final class HistoryModel: ObservableObject {
 
     func export(_ session: SavedSession, sensor: ShareSensor? = nil) {
         guard !busy, session.canShare(sensor) else { return }
+        prepare(session, sensor: sensor, recovering: false)
+    }
+
+    func recover(_ session: SavedSession) {
+        guard !busy, session.canRecover,
+              sessions?.contains(where: { $0.id == session.id && $0.canRecover }) == true else { return }
+        prepare(session, sensor: nil, recovering: true)
+    }
+
+    func shareRecovery(_ id: URL) {
+        guard let file = recovered, file.id == id, file.recovery != nil else { return }
+        recovered = nil
+        share = file
+    }
+
+    private func prepare(_ session: SavedSession, sensor: ShareSensor?, recovering: Bool) {
         notice = nil
         let id = UUID()
         request = id
         error = nil
         preparing = ShareRequest(session: session, sensor: sensor)
         let worker = Task.detached(priority: .userInitiated) { [store] in
-            try store.export(session, sensor: sensor)
+            try store.export(session, sensor: sensor, recovering: recovering)
         }
         job = worker
         Task { [weak self] in
@@ -387,14 +405,24 @@ final class HistoryModel: ObservableObject {
             self.job = nil
             self.request = nil
             switch result {
-            case .success(let file): self.share = file
+            case .success(let file):
+                if recovering { self.recovered = file }
+                else { self.share = file }
+            case .failure(RecoveryIssue.busy):
+                self.error = "ほかの操作が終わってから、もう一度お試しください。"
+            case .failure(RecoveryIssue.unavailable):
+                self.error = "4種類の動きがそろった範囲を確認できません。元の記録は端末に残っています。"
             case .failure:
-                self.error = "ZIPを作成できませんでした。元の記録は端末に残っています。"
+                self.error = recovering
+                    ? "回収用ZIPを作成できませんでした。元の記録は残っています。空き容量を確認してください。"
+                    : "ZIPを作成できませんでした。元の記録は端末に残っています。"
             }
         }
     }
 
     func cancel() {
+        recovered?.discard()
+        recovered = nil
         request = nil
         job?.cancel()
         job = nil

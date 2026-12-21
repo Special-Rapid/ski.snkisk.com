@@ -31,7 +31,10 @@ struct HistoryView: View {
                                             editNote: { if model.beginEditing() { editing = session } },
                                             preparingSensor: model.preparing?.sensor,
                                             inspect: { Task { await model.inspect(session) } },
-                                            inspecting: model.inspecting == session.id)
+                                            inspecting: model.inspecting == session.id,
+                                            recover: { if phase == .active { model.recover(session) } },
+                                            recovery: model.recovered?.session == session.id ? model.recovered?.recovery : nil,
+                                            shareRecovery: { if phase == .active { model.shareRecovery($0) } })
                             Divider()
                         }
                     } else {

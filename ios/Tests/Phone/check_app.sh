@@ -36,7 +36,7 @@ from pathlib import Path
 import sys
 
 binary = Path(sys.argv[1]).read_bytes()
-if any(flag in binary for flag in (b"-ski-synthetic-fixture", b"-ski-large-fixture")):
+if any(flag in binary for flag in (b"-ski-synthetic-fixture", b"-ski-large-fixture", b"-ski-recovery-fixture")):
     raise SystemExit("Found a simulator fixture flag in the device executable")
 PY
 fi
