@@ -45,7 +45,7 @@ To free space, first check that you have saved the data you need. Open 記録品
 
 ## iPhone
 
-Open [SkiMotion.xcodeproj](ios/Phone/SkiMotion.xcodeproj) with Xcode 16 or later. Select the SkiMotion scheme and an iPhone running iOS 16 or later. A physical device needs signing and Core Motion support. The simulator can display history without sensors.
+Open [SkiMotion.xcodeproj](ios/Phone/SkiMotion.xcodeproj) with Xcode 26.3 (the CI version). Select the SkiMotion scheme and an iPhone running iOS 16 or later. A physical device needs signing and Core Motion support. The simulator can display history without sensors.
 
 Indoors, select 25, 50 (default) or 100 Hz and optionally describe the phone's placement and orientation under 端末の収納方法. Open センサーを確認 and choose 5秒間試す to check reception without saving a recording. Keep the phone on a level surface for five seconds.
 
