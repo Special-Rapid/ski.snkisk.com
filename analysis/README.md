@@ -286,6 +286,17 @@ python3 -B analysis/check_quarter_turn.py second.zip --direction counterclockwis
 
 The result tests consistency with the direction you supplied. It cannot calibrate the device, verify the physical action, identify the skier's orientation or establish turn-detection accuracy.
 
+For a shared indoor motion, you can request a candidate time in each recording.
+
+```sh
+python3 -B analysis/check_quarter_turn.py android.zip --direction clockwise --suggest-anchor
+python3 -B analysis/check_quarter_turn.py iphone.zip --direction clockwise --suggest-anchor
+```
+
+Only a `consistent` result with one consecutive run of qualifying intervals includes `anchor_candidate`. Its `elapsed_s` is the estimated time in seconds when half the active angle has accumulated. The estimate assumes the vertical rate varies linearly between measurements. `left_ns` and `right_ns` bracket it in elapsed nanoseconds. `interval_ns` is the sample spacing. The decimal places allow lossless input to the comparison command. Actual timing accuracy depends on sampling, threshold crossings and sensor filtering. No candidate is available for a split rotation. The angle check and exit code are unchanged.
+
+Inspect both waveforms and confirm the same physical rotation before passing those seconds as `--android-at` and `--iphone-at`. Choose a window that fits both files. Compare the rate differences as well as the number of matched samples. For example, two ideal 50 Hz recordings starting 300 ms apart can match every timestamp even with the wrong anchors. Their rate changes then appear 15 samples apart. A single anchor cannot measure drift. In a longer trial, repeat an identifiable motion near the end and inspect the timing difference independently without resetting the first offset.
+
 ### Compare a short Android and iPhone recording
 
 Secure both phones in the same orientation on a rigid support indoors. Identify one common physical event independently in both recordings and read each measurement time in seconds from that session's start. Do not use wall time, delivery time or two unrelated button taps as a common event.

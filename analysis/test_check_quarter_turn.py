@@ -10,6 +10,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import check_quarter_turn as turn
+import compare_motion as pair
 from replay import G
 from test_android_motion import motion_zip
 from test_replay import MS, PRIVATE, make
@@ -168,6 +169,70 @@ class QuarterTurnTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 turn.inspect(source, CCW)
 
+    def test_optional_elapsed_midpoint_has_explicit_bounds(self):
+        for angle, direction in [(90, CCW), (-90, CW)]:
+            for source in (android(vectors(angle=angle)), iphone(vectors(angle=angle))):
+                plain = turn.inspect(source, direction)
+                self.assertNotIn("anchor_candidate", plain)
+                source.seek(0)
+                with_hint = turn.inspect(source, direction, suggest_anchor=True)
+                hint = with_hint.pop("anchor_candidate")
+                self.assertEqual(plain, with_hint)
+                self.assertEqual(hint, {"elapsed_s": "1.990000000", "left_ns": 1980 * MS,
+                                        "right_ns": 2000 * MS, "interval_ns": 20 * MS})
+
+    def test_half_angle_integrates_changing_rate_within_the_bracket(self):
+        for u, v, expected in [(1, 3, (math.sqrt(5) - 1) / 2), (3, 1, (3 - math.sqrt(5)) / 2)]:
+            hint = turn.half_rotation([(0, 40 * MS, u, v, 0.08)], 0.08)
+            self.assertEqual(pair.seconds(hint["elapsed_s"]), round(expected * 40 * MS))
+
+    def test_anchor_times_for_unequal_periods_and_jitter(self):
+        for step in (10, 40):
+            # Symmetric motion including the endpoints, independent of the sampling period.
+            data = {"gravity": [], "gyroscope": []}
+            for i, t in enumerate(range(0, END + 1, step)):
+                jitter = (i % 3 - 1) if 0 < t < END else 0
+                when = t + jitter
+                rate = math.pi / 4 if 1000 <= t <= 3000 else 0
+                data["gravity"].append((when, when, (0, 0, G)))
+                data["gyroscope"].append((when, when, (0, 0, rate)))
+            hint = turn.inspect(android(data), CCW, suggest_anchor=True)["anchor_candidate"]
+            center = pair.seconds(hint["elapsed_s"])
+            self.assertLessEqual(abs(center - 2000 * MS), MS)
+            self.assertLessEqual(hint["left_ns"], center)
+            self.assertLessEqual(center, hint["right_ns"])
+            self.assertLessEqual(hint["interval_ns"], (step + 2) * MS)
+
+    def test_split_missing_or_rejected_motion_has_no_candidate(self):
+        split = vectors()
+        split["gyroscope"] = [(t, t, (0, 0, math.pi / 4 if 800 <= t < 1800 or 2200 <= t < 3200 else 0))
+                              for t in TIMES]
+        gap = vectors()
+        del gap["gyroscope"][90:100]
+        for source, status in [(iphone(split), "consistent"), (android(gap), "insufficient"),
+                               (android(vectors(angle=-90)), "review")]:
+            result = turn.inspect(source, CCW, suggest_anchor=True)
+            self.assertEqual(result["status"], status)
+            self.assertNotIn("anchor_candidate", result)
+
+    def test_equal_match_counts_can_hide_a_wrong_manual_offset(self):
+        delayed = vectors()
+        delayed["gyroscope"] = [(t, t, (0, 0, math.pi / 4 if 1300 <= t < 3300 else 0)) for t in TIMES]
+
+        def anchor(source):
+            hint = turn.inspect(source, CCW, suggest_anchor=True)["anchor_candidate"]
+            return pair.seconds(hint["elapsed_s"])
+
+        left, right = anchor(android()), anchor(iphone(delayed))
+        self.assertEqual(right - left, 300 * MS)
+        for selected in (left, right):
+            window = pair.Window(left, selected, 1500 * MS, 1500 * MS, 5 * MS)
+            result = pair.compare(android(), iphone(delayed), "gyroscope", window)
+            self.assertEqual(result["matched"], 150)
+            self.assertEqual(result["max_absolute_offset_ns"], 0)
+            error = result["android_minus_iphone"]["z"]["rmse"]
+            self.assertEqual(error == 0, selected == right)
+
     def test_pause_and_accuracy(self):
         def pause(files):
             files["events.csv"] += "1000000000,pause\n1300000000,resume\n"
@@ -193,6 +258,12 @@ class QuarterTurnTests(unittest.TestCase):
                 self.assertNotIn(str(path), output.getvalue())
                 self.assertNotIn(PRIVATE, output.getvalue())
                 self.assertEqual(path.read_bytes(), original)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                self.assertEqual(turn.main([str(path), "--direction", CCW, "--suggest-anchor"]), 0)
+            self.assertEqual(json.loads(output.getvalue())["anchor_candidate"]["elapsed_s"], "1.990000000")
+            self.assertNotIn(PRIVATE, output.getvalue())
+            self.assertEqual(path.read_bytes(), original)
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
                     patch.object(turn, "identity", side_effect=[(1,), (2,)]):
