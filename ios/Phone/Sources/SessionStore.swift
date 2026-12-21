@@ -63,6 +63,7 @@ struct SavedSession: Identifiable, Sendable {
     let clockShifts: Int?
     let device: DeviceSummary?
     let canRecover: Bool
+    let markers: [Int64]?
     let requestedSensors: [RawSensor]
     let summaries: [RawSensor: SensorSummary]
     let requestedAltitude: Bool
@@ -149,6 +150,7 @@ struct SavedSession: Identifiable, Sendable {
             timing = nil
             clockShifts = nil
             device = nil
+            markers = header.map { SessionMarkers.load(in: directory, id: $0.session_id, duration: SessionMarkers.limitNs) } ?? []
             summaries = [:]
             altitude = nil
             return
@@ -179,6 +181,7 @@ struct SavedSession: Identifiable, Sendable {
         } else {
             altitude = nil
         }
+        markers = SessionMarkers.load(in: directory, id: header.session_id, duration: elapsed)
         seconds = Double(elapsed) / 1e9
         frames = end.frames
         warnings = end.timing_warnings

@@ -60,6 +60,7 @@ extension CaptureTests {
             test.run.checkDeadline()
         }
         precondition(test.run.progress.altitude == .receiving)
+        precondition(test.run.mark())
         test.nextStopRead.access { fn in
             fn = { [clock = test.clock] in
                 source.send(7.1, meters: -2.75, pressure: 101.356)

@@ -10,6 +10,7 @@
 		05221479452C98C802B700C6 /* RecorderPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39D65C8708EE11E90035436B /* RecorderPanel.swift */; };
 		0F80561895CEE648C879B1BD /* PhoneModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10EAD9AD20E9647CFD592ACC /* PhoneModel.swift */; };
 		AAD8E7A938258DBFAD67B989 /* DevicePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C93C765688E1EA3EB1B33F /* DevicePanel.swift */; };
+		0739CBB6A830504D4A223C92 /* MarkerPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */; };
 		1015B8AB4C6B9B127D9B9DCB /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8415D1B355CCC885F3353DB8 /* Foundation.framework */; };
 		1CFF0034EDAA6DB7EDEF03F0 /* SkiMotionArchive in Frameworks */ = {isa = PBXBuildFile; productRef = 446E8FDFD4B1F40AC535A311 /* SkiMotionArchive */; };
 		230885FDBB07413B9524DBC1 /* CoreMotionSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6F321BB9F905218100C7BB1 /* CoreMotionSource.swift */; };
@@ -31,6 +32,7 @@
 		7B8024091D69452C80AF9013 /* NoteEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8024091D69452C80AF9014 /* NoteEditor.swift */; };
 		DFB5CEF727CF7423C4101E5D /* SessionWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E69FEE81C5397410B6C5D04D /* SessionWriter.swift */; };
 		1FBB296E8CEC4573211AE573 /* DeviceStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01B8CA2A7346B587ACBD0263 /* DeviceStatus.swift */; };
+		AD2BAFE870700451EF076350 /* SessionMarkers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 643FAFC8A55E41132F953703 /* SessionMarkers.swift */; };
 		EA3EAD8AF42915AFBF503D1A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 73DFBE25C0852C1087D1F6BD /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
@@ -47,6 +49,7 @@
 /* Begin PBXFileReference section */
 		10EAD9AD20E9647CFD592ACC /* PhoneModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhoneModel.swift; sourceTree = "<group>"; };
 		28C93C765688E1EA3EB1B33F /* DevicePanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevicePanel.swift; sourceTree = "<group>"; };
+		5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MarkerPanel.swift; sourceTree = "<group>"; };
 		1D9DE089072AFA8A59E83B31 /* SkiMotionUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SkiMotionUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		39D65C8708EE11E90035436B /* RecorderPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecorderPanel.swift; sourceTree = "<group>"; };
 		60E63C43EC174F8A33CB041F /* SavedSessionRow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SavedSessionRow.swift; sourceTree = "<group>"; };
@@ -67,6 +70,7 @@
 		E4919C71B452712A6A9D5924 /* SkiMotionApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SkiMotionApp.swift; sourceTree = "<group>"; };
 		E69FEE81C5397410B6C5D04D /* SessionWriter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionWriter.swift; sourceTree = "<group>"; };
 		01B8CA2A7346B587ACBD0263 /* DeviceStatus.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceStatus.swift; sourceTree = "<group>"; };
+		643FAFC8A55E41132F953703 /* SessionMarkers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SessionMarkers.swift; sourceTree = "<group>"; };
 		E6F321BB9F905218100C7BB1 /* CoreMotionSource.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CoreMotionSource.swift; sourceTree = "<group>"; };
 		F3BB07F7A2C581CEDD6A243E /* SkiMotionUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SkiMotionUITests.swift; sourceTree = "<group>"; };
 		F651F42BC1725ED1117D0E96 /* HistoryView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
@@ -111,6 +115,7 @@
 				B03C371799FE5BBD0D4AD036 /* AltitudeCapture.swift */,
 				E69FEE81C5397410B6C5D04D /* SessionWriter.swift */,
 				01B8CA2A7346B587ACBD0263 /* DeviceStatus.swift */,
+				643FAFC8A55E41132F953703 /* SessionMarkers.swift */,
 			);
 			name = Recording;
 			path = ../SkiMotion/Recording;
@@ -122,6 +127,7 @@
 				F651F42BC1725ED1117D0E96 /* HistoryView.swift */,
 				10EAD9AD20E9647CFD592ACC /* PhoneModel.swift */,
 				28C93C765688E1EA3EB1B33F /* DevicePanel.swift */,
+				5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */,
 				39D65C8708EE11E90035436B /* RecorderPanel.swift */,
 				60E63C43EC174F8A33CB041F /* SavedSessionRow.swift */,
 				95AAA38983C50C6D3713F53A /* SessionStore.swift */,
@@ -286,6 +292,7 @@
 				528515A64352E2474560361D /* HistoryView.swift in Sources */,
 				0F80561895CEE648C879B1BD /* PhoneModel.swift in Sources */,
 				AAD8E7A938258DBFAD67B989 /* DevicePanel.swift in Sources */,
+				0739CBB6A830504D4A223C92 /* MarkerPanel.swift in Sources */,
 				05221479452C98C802B700C6 /* RecorderPanel.swift in Sources */,
 				6D55946CB389EB151F14CE3A /* SavedSessionRow.swift in Sources */,
 				6EC5A74B3C5A7CE46C4EC7FE /* SessionStore.swift in Sources */,
@@ -301,6 +308,7 @@
 				B03C371799FE5BBD0D4AD035 /* AltitudeCapture.swift in Sources */,
 				DFB5CEF727CF7423C4101E5D /* SessionWriter.swift in Sources */,
 				1FBB296E8CEC4573211AE573 /* DeviceStatus.swift in Sources */,
+				AD2BAFE870700451EF076350 /* SessionMarkers.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

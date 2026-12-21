@@ -177,6 +177,85 @@ final class Fixture: Sendable {
 
 @main
 struct CaptureTests {
+    private static func verifyMarkers(_ parent: URL) throws {
+        let folder = parent.appendingPathComponent("marker-fixtures", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        let test = try Fixture(folder, deferred: true)
+        precondition(!test.run.mark())
+        test.run.begin()
+        test.waitForStart(extra: false)
+        precondition(!test.run.mark())
+        test.send(0.1)
+        test.target.suspend()
+        test.advance(0.125)
+        precondition(test.run.mark() && !test.run.mark())
+        test.send(0.25)
+        precondition(test.run.progress.markers.pending)
+        test.run.stop()
+        precondition(!test.run.mark())
+        test.target.resume()
+        let path = try test.expect(.stopped, 2)
+        let id = String(path.lastPathComponent.dropFirst("ski-session-".count))
+        let file = path.appendingPathComponent(SessionMarkers.filename)
+        let initial = try Data(contentsOf: file)
+        precondition(test.run.progress.markers == MarkerProgress(count: 1, latestNs: 125_000_000))
+        precondition(SessionMarkers.load(in: path, id: id, duration: 125_000_000) == [125_000_000])
+        precondition(SessionMarkers.load(in: path, id: id, duration: 124_999_999) == nil)
+        for values in [[], ["01"], ["-1"], ["1", "1"], ["2", "1"], ["1.5"], ["7200000000000"],
+                       (0...128).map { String($0) }] {
+            try JSONSerialization.data(withJSONObject: ["schema": 1, "session_id": id, "elapsed_ns": values])
+                .write(to: file)
+            precondition(SessionMarkers.load(in: path, id: id, duration: SessionMarkers.limitNs) == nil)
+        }
+        try initial.write(to: file)
+
+        let retry = try Fixture(folder)
+        retry.send(0.1)
+        precondition(retry.run.mark())
+        let dirs = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        let other = dirs.first { $0.lastPathComponent != path.lastPathComponent }!
+        let otherFile = other.appendingPathComponent(SessionMarkers.filename)
+        // Wait for the private marker queue even when it has not reached its target yet.
+        func flush() {
+            for _ in 0..<5000 {
+                if !retry.run.progress.markers.pending { break }
+                Thread.sleep(forTimeInterval: 0.001)
+            }
+            precondition(!retry.run.progress.markers.pending)
+        }
+        flush()
+        precondition(retry.run.progress.markers.count == 1 && !retry.run.mark())
+        retry.advance(0.399_999_999)
+        precondition(!retry.run.progress.canMark && !retry.run.mark())
+        let saved = try Data(contentsOf: otherFile)
+        try initial.write(to: otherFile)
+        retry.send(0.4)
+        precondition(retry.run.progress.canMark && retry.run.mark())
+        flush()
+        let untouched = try Data(contentsOf: otherFile)
+        precondition(retry.run.progress.markers.failed && untouched == initial)
+        try saved.write(to: otherFile)
+        for index in 2...128 {
+            retry.send(Double(index) * 0.3)
+            precondition(retry.run.mark())
+            flush()
+        }
+        retry.send(38.7)
+        precondition(!retry.run.mark() && retry.run.progress.markers.count == 128)
+        retry.run.stop()
+        let full = try retry.expect(.stopped, 130)
+        let fullId = String(full.lastPathComponent.dropFirst("ski-session-".count))
+        precondition(SessionMarkers.load(in: full, id: fullId, duration: 38_700_000_000)?.last == 38_400_000_000)
+
+        let quiet = try Fixture(folder)
+        quiet.send(0.25)
+        quiet.advance(2.25)
+        precondition(!quiet.run.mark())
+        quiet.run.stop()
+        try quiet.expect(.error, 1)
+    }
+
     private static func verifyDevice(_ parent: URL) throws {
         let steady = DeviceReading(percent: 77, battery: .unplugged, heat: .nominal, lowPower: false)
         let hot = DeviceReading(percent: 71, battery: .charging, heat: .serious, lowPower: true)
@@ -538,6 +617,7 @@ struct CaptureTests {
         try verifyDeliveryClocks(parent)
         try verifyStorage(parent)
         try verifyDevice(parent)
+        try verifyMarkers(parent)
         let clean = try Fixture(parent)
         clean.target.suspend()
         clean.send(0.042)
@@ -601,8 +681,14 @@ struct CaptureTests {
         try invalid.expect(.error, 1, finalized: false)
 
         let deadline = try Fixture(parent, limit: 5000)
-        for i in 1...4800 { deadline.send(Double(i) * 1.5) }
+        for i in 1...4799 { deadline.send(Double(i) * 1.5) }
+        deadline.advance(7199.999)
+        precondition(deadline.run.mark())
+        deadline.advance(7200)
+        precondition(!deadline.run.mark())
+        deadline.run.checkDeadline()
         try deadline.expect(.timeLimit, 4799)
+        precondition(deadline.run.progress.markers.latestNs == 7_199_999_000_000)
         print(playable.lastPathComponent)
         print(extra.lastPathComponent + "/" + acceleration.lastPathComponent)
         print(sensors.lastPathComponent)
