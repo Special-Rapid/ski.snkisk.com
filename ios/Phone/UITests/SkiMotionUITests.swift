@@ -14,6 +14,18 @@ final class SkiMotionUITests: XCTestCase {
         return app
     }
 
+    // Tap once. A delayed accessibility update must not trigger a second tap.
+    @MainActor
+    private func selectOption(_ option: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(option.waitForExistence(timeout: 8), option.debugDescription, file: file, line: line)
+        XCTAssertTrue(option.wait(for: \.isEnabled, toEqual: true, timeout: 8),
+                      option.debugDescription, file: file, line: line)
+        XCTAssertFalse(option.isSelected, option.debugDescription, file: file, line: line)
+        option.tap()
+        XCTAssertTrue(option.wait(for: \.isSelected, toEqual: true, timeout: 8),
+                      option.debugDescription, file: file, line: line)
+    }
+
     @MainActor
     private func expectStatus(_ title: String, in app: XCUIApplication, receiving: [String] = []) {
         // Query the final label and identifier together, including across view replacement at stop.
@@ -110,8 +122,7 @@ final class SkiMotionUITests: XCTestCase {
     func testRecordStopAndInspectHistory() {
         let app = launch(synthetic: true)
         XCTAssertTrue(app.staticTexts["自動テスト用の合成データ"].exists)
-        app.buttons["rate-100"].tap()
-        XCTAssertTrue(app.buttons["rate-100"].isSelected)
+        selectOption(app.buttons["rate-100"])
         checkTrialBeforeRecording(in: app)
         let placement = app.buttons["placement"]
         placement.tap()
@@ -183,9 +194,7 @@ final class SkiMotionUITests: XCTestCase {
     func testAccelerationIsASeparateChoiceAndShare() {
         let app = launch(synthetic: true)
         let option = app.buttons["accelerationOption"]
-        XCTAssertFalse(option.isSelected)
-        option.tap()
-        XCTAssertTrue(option.isSelected)
+        selectOption(option)
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app, receiving: ["acceleration"])
         app.buttons["capture"].tap()
@@ -212,10 +221,7 @@ final class SkiMotionUITests: XCTestCase {
         XCTAssertTrue(permission.waitForExistence(timeout: 8))
         permission.tap()
         let option = app.buttons["altimeterOption"]
-        XCTAssertTrue(option.waitForExistence(timeout: 8))
-        XCTAssertFalse(option.isSelected)
-        option.tap()
-        XCTAssertTrue(option.isSelected)
+        selectOption(option)
         XCTAssertTrue(app.staticTexts["altimeterNotice"].exists)
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app, receiving: ["altimeter"])
@@ -242,16 +248,20 @@ final class SkiMotionUITests: XCTestCase {
         let sensors = [("acceleration", "加速度"), ("gyroscope", "角速度"), ("magnetometer", "磁場")]
         for (key, _) in sensors {
             let option = app.buttons[key + "Option"]
-            XCTAssertFalse(option.isSelected)
-            option.tap()
-            XCTAssertTrue(option.isSelected)
+            selectOption(option)
         }
         XCTAssertTrue(app.staticTexts["magneticNotice"].exists)
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app, receiving: sensors.map { $0.0 })
         let stop = app.buttons["capture"]
-        XCTAssertTrue(stop.isHittable, app.debugDescription)
+        XCTAssertTrue(stop.wait(for: \.label, toEqual: "記録を終了", timeout: 8), app.debugDescription)
+        XCTAssertTrue(stop.isEnabled && stop.isHittable, app.debugDescription)
         stop.tap()
+        // Separate a missed stop from the asynchronous wait for the saved session.
+        let live = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ AND label == %@", "status", "記録中")
+        ).firstMatch
+        XCTAssertTrue(live.waitForNonExistence(timeout: 8), app.debugDescription)
         expectStatus("記録を保存しました", in: app)
         for (key, _) in sensors {
             expectSensor(key + "Result", text: "保存しました", in: app)
@@ -323,11 +333,9 @@ final class SkiMotionUITests: XCTestCase {
     @MainActor
     func testLeavingTheAppInterruptsRecording() {
         let app = launch(synthetic: true)
-        app.buttons["rate-25"].tap()
+        selectOption(app.buttons["rate-25"])
         let option = app.buttons["displayOption"]
-        XCTAssertFalse(option.isSelected)
-        option.tap()
-        XCTAssertTrue(option.isSelected)
+        selectOption(option)
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "displayHeld")
