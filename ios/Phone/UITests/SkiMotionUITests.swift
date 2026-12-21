@@ -196,6 +196,37 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
+    func testAltimeterPermissionIsSeparateFromSelectionAndShare() {
+        let app = launch(synthetic: true)
+        let permission = app.buttons["altimeterAccess"]
+        XCTAssertTrue(permission.waitForExistence(timeout: 8))
+        permission.tap()
+        let option = app.buttons["altimeterOption"]
+        XCTAssertTrue(option.waitForExistence(timeout: 8))
+        XCTAssertFalse(option.isSelected)
+        option.tap()
+        XCTAssertTrue(option.isSelected)
+        XCTAssertTrue(app.staticTexts["altimeterNotice"].exists)
+        app.buttons["capture"].tap()
+        expectStatus("記録中", in: app, receiving: ["altimeter"])
+        app.buttons["capture"].tap()
+        expectStatus("記録を保存しました", in: app)
+        expectSensor("altimeterResult", text: "保存しました", in: app)
+        XCTAssertTrue(option.waitForExistence(timeout: 6))
+        XCTAssertFalse(option.isSelected)
+        openSensorHistory(in: app)
+        let export = app.buttons["exportAltimeter"]
+        XCTAssertTrue(export.waitForExistence(timeout: 8), app.debugDescription)
+        export.tap()
+        XCTAssertTrue(app.alerts["相対高度と気圧だけのZIPを作成しますか？"].waitForExistence(timeout: 6))
+        let message = NSPredicate(format: "label CONTAINS %@", "気圧から周囲の環境")
+        XCTAssertTrue(app.alerts.staticTexts.matching(message).firstMatch.exists)
+        app.alerts.buttons["キャンセル"].tap()
+        XCTAssertTrue(app.buttons["export"].isEnabled)
+        closeHistory(in: app)
+    }
+
+    @MainActor
     func testMultipleSensorsWithLargeText() {
         let app = launch(synthetic: true, large: true)
         let sensors = [("acceleration", "加速度"), ("gyroscope", "角速度"), ("magnetometer", "磁場")]

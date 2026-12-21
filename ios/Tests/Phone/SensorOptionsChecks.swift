@@ -52,11 +52,11 @@ extension PhoneTests {
             precondition(row.requestedSensors == all && row.canShare && row.summaries.count == all.count)
             for (index, sensor) in all.enumerated() {
                 if failing && sensor == .gyroscope {
-                    precondition(row.summaries[sensor]?.status == .sensorError && !row.canShare(sensor))
-                    history.export(row, sensor: sensor)
+                    precondition(row.summaries[sensor]?.status == .sensorError && !row.canShare(sensor.archiveSensor))
+                    history.export(row, sensor: sensor.archiveSensor)
                     precondition(history.preparing == nil)
                 } else {
-                    precondition(row.canShare(sensor) && row.summaries[sensor]?.timing.frames == 3 + index)
+                    precondition(row.canShare(sensor.archiveSensor) && row.summaries[sensor]?.timing.frames == 3 + index)
                     precondition((row.summaries[sensor]?.timing.measuredHz ?? 0) > 0)
                 }
             }
@@ -91,9 +91,9 @@ extension PhoneTests {
         precondition(history.preparing?.sensor == .magnetometer)
         history.cancel()
         for sensor in [RawSensor.gyroscope, .magnetometer, .accelerometer] {
-            history.export(row, sensor: sensor)
+            history.export(row, sensor: sensor.archiveSensor)
             let pending = history.preparing!
-            precondition(pending.session.id == row.id && pending.sensor == sensor)
+            precondition(pending.session.id == row.id && pending.sensor == sensor.archiveSensor)
             precondition(pending.title.contains(sensor.title) && pending.message.contains(sensor.title))
             precondition(pending.message.contains("周囲の環境") == (sensor == .magnetometer))
             try await waitFor { history.share != nil || history.error != nil }

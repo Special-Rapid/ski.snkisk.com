@@ -55,6 +55,8 @@ Open 履歴 and choose 記録品質を見る to inspect the measured rate, long 
 
 Under 今回だけ追加する測定, choose any available [accelerometer](analysis/README.md#separate-iphone-accelerometer-export), [gyroscope or magnetic field](analysis/README.md#independent-iphone-gyroscope-or-magnetic-field) readings for this recording. They start off each time and use extra battery and storage. The five-second check covers only the four processed channels. Magnetic readings can reveal information about the surroundings.
 
+On supported phones, choose [relative altitude and pressure](analysis/README.md#paired-iphone-altitude-and-pressure) separately. If prompted, tap モーションの許可を確認, then select 相対高度と気圧 for this recording. The first reading provides the reference. Pressure may reveal information about the surroundings.
+
 History shows counts, measured frequency and warnings for each selected sensor. 通常の4種類を共有 exports the four processed channels. If the recording ends normally or at its time limit, each successfully saved extra stream has its own share button and confirmation. Each ZIP has a separate ID.
 
 In history, open 容量と削除 to check one recording’s size before compression. Save what you need first. Confirming permanently removes the recording, all its additional sensor data and its local title and notes. Copies already saved elsewhere remain available.

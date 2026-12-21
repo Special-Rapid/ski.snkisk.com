@@ -59,6 +59,8 @@ CIと同じXcode 26.3で[SkiMotion.xcodeproj](ios/Phone/SkiMotion.xcodeproj)を�
 
 「今回だけ追加する測定」で[重力を含む加速度](analysis/README.md#separate-iphone-accelerometer-export)、[ジャイロの角速度、磁場](analysis/README.md#independent-iphone-gyroscope-or-magnetic-field)を選べます。毎回オフから始まり、追加すると電池と容量を多く使います。5秒間の確認は通常の4種類だけが対象です。磁場から周囲の環境が推測されることがあります。
 
+対応端末では[相対高度と気圧](analysis/README.md#paired-iphone-altitude-and-pressure)も選べます。「モーションの許可を確認」が表示された場合は、許可した後で「相対高度と気圧」を選択してください。最初の測定が高さの基準になります。気圧から周囲の環境が推測されることがあります。
+
 履歴には追加した種類ごとに件数、実測頻度、警告が出ます。「通常の4種類を共有」のZIPに追加分は入りません。正常終了か時間上限で終わると、保存できた追加分を1種類ずつ確認して共有できます。ZIPのIDは毎回変わります。
 
 履歴の「容量と削除」で1件ごとの圧縮前の容量を確認できます。必要なデータを先に退避してください。削除を確定すると、その記録と追加したすべての測定データ、タイトル、メモは端末から消え、元に戻せません。書き出したZIPは保存先に残ります。

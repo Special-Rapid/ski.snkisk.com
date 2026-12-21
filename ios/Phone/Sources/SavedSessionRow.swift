@@ -4,16 +4,39 @@ struct SavedSessionRow: View {
     let session: SavedSession
     let busy: Bool
     let preparing: Bool
-    let request: (RawSensor?) -> Void
+    let request: (ShareSensor?) -> Void
     let cancel: () -> Void
     var note: SessionNote? = nil
     var editNote: (() -> Void)? = nil
-    var preparingSensor: RawSensor?
+    var preparingSensor: ShareSensor?
     var inspect: (() -> Void)? = nil
     var inspecting = false
     @State private var showingQuality = false
     @Environment(\.colorScheme) private var scheme
     private var colors: PhonePalette { PhonePalette(scheme) }
+
+    @ViewBuilder private var altitudeDetails: some View {
+        if let extra = session.altitude {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("相対高度と気圧　\(extra.status.label)").fontWeight(.semibold)
+                    .foregroundStyle(extra.status.failed ? colors.warning : colors.ink)
+                if extra.timing.frames > 0 {
+                    let hz = extra.timing.measuredHz.map { String(format: "%.2f Hz", $0) } ?? "算出不可"
+                    Text("\(extra.timing.frames) 件　実測 \(hz)").monospacedDigit()
+                    Text("最初の測定を基準にした高さと気圧です。")
+                    if extra.timing.warnings > 0 {
+                        Text("時刻に注意が必要な測定が \(extra.timing.warnings) 件あります。")
+                            .foregroundStyle(colors.warning)
+                    }
+                }
+                if !session.canShare(.altimeter) {
+                    Text("相対高度と気圧の記録は共有できません。")
+                }
+            }.font(.subheadline)
+        } else {
+            Text("相対高度と気圧の保存を確認できません。").font(.subheadline).foregroundStyle(colors.warning)
+        }
+    }
 
     @ViewBuilder private func sensorDetails(_ sensor: RawSensor) -> some View {
         if let extra = session.summaries[sensor] {
@@ -30,7 +53,7 @@ struct SavedSessionRow: View {
                 }
                 if session.reason?.normal != true {
                     Text("通常の記録が完了しなかったため、追加分は共有できません。")
-                } else if !session.canShare(sensor) {
+                } else if !session.canShare(sensor.archiveSensor) {
                     Text("追加の\(sensor.title)は共有できません。")
                 }
             }
@@ -99,6 +122,11 @@ struct SavedSessionRow: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier(sensor.summaryName + "Details")
                 }
+                if session.requestedAltitude {
+                    altitudeDetails
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("altimeterDetails")
+                }
                 if !session.canShare { Text("共有できるデータがありません。") }
             } else {
                 Text("保存の完了を確認できないため共有できません。").foregroundStyle(colors.warning)
@@ -122,20 +150,28 @@ struct SavedSessionRow: View {
                 Button("作成を取り消す", action: cancel).frame(minHeight: 44)
             } else if session.canShare {
                 Button { request(nil) } label: {
-                    Label(session.requestedSensors.isEmpty ? "ZIPを共有" : "通常の4種類を共有", systemImage: "square.and.arrow.up")
+                    Label(session.requestedSensors.isEmpty && !session.requestedAltitude ? "ZIPを共有" : "通常の4種類を共有", systemImage: "square.and.arrow.up")
                         .font(.headline)
                         .frame(minHeight: 44)
                 }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
                     .accessibilityIdentifier("export")
                 ForEach(session.requestedSensors, id: \.self) { sensor in
-                    if session.canShare(sensor) {
-                        Button { request(sensor) } label: {
+                    if session.canShare(sensor.archiveSensor) {
+                        Button { request(sensor.archiveSensor) } label: {
                             Label("追加の\(sensor.title)だけを共有", systemImage: "waveform.path.ecg")
                                 .font(.headline).frame(minHeight: 44)
                                 .multilineTextAlignment(.leading)
                         }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
                             .accessibilityIdentifier("export" + sensor.summaryName.capitalized)
                     }
+                }
+                if session.canShare(.altimeter) {
+                    Button { request(.altimeter) } label: {
+                        Label("相対高度と気圧だけを共有", systemImage: "square.and.arrow.up")
+                            .font(.headline).frame(minHeight: 44)
+                            .multilineTextAlignment(.leading)
+                    }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
+                        .accessibilityIdentifier("exportAltimeter")
                 }
             }
             if session.date != nil, let inspect {
