@@ -20,7 +20,11 @@ struct HistoryView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
-                    if let sessions = model.sessions {
+                    if let preview = model.reviewed {
+                        IntervalShareView(plan: preview, confirm: {
+                            if phase == .active { model.shareReports(preview.id) }
+                        }, cancel: model.cancel)
+                    } else if let sessions = model.sessions {
                         if sessions.isEmpty && model.error == nil {
                             Text("記録はまだありません。").accessibilityIdentifier("emptyHistory")
                         }
@@ -31,6 +35,8 @@ struct HistoryView: View {
                                             cancel: model.cancel, note: model.notes[session.id],
                                             editNote: { if model.beginEditing() { editing = session } },
                                             editIntervals: { if model.beginEditing() { intervals = session } },
+                                            requestReports: { if phase == .active { model.reviewReports(session) } },
+                                            checkingReports: model.preparing?.checkingReports == true,
                                             preparingSensor: model.preparing?.sensor,
                                             inspect: { Task { await model.inspect(session) } },
                                             inspecting: model.inspecting == session.id,
@@ -44,6 +50,7 @@ struct HistoryView: View {
                     }
                 }.padding(.horizontal, 22).padding(.vertical, 14)
             }
+            .id(model.reviewed?.id)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let error = model.error {
                     VStack(alignment: .leading) {
@@ -95,7 +102,10 @@ struct HistoryView: View {
             .interactiveDismissDisabled(model.removing)
             .presentationDragIndicator(.visible)
         }
-        .sheet(item: $intervals, onDismiss: model.endEditing) { session in
+        .sheet(item: $intervals, onDismiss: {
+            model.endEditing()
+            Task { await model.reload() }
+        }) { session in
             IntervalPanel(session: session, model: model)
         }
         .sheet(item: $editing, onDismiss: model.endEditing) { session in

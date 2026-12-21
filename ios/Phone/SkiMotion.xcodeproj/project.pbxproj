@@ -12,6 +12,7 @@
 		AAD8E7A938258DBFAD67B989 /* DevicePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C93C765688E1EA3EB1B33F /* DevicePanel.swift */; };
 		0739CBB6A830504D4A223C92 /* MarkerPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */; };
 		5D4B371CBF7C4F2ABFE3750B /* IntervalPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D4B371CBF7C4F2ABFE3750C /* IntervalPanel.swift */; };
+		BA3CABC4AFB44FA394CEA074 /* IntervalShareView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA3CABC4AFB44FA394CEA075 /* IntervalShareView.swift */; };
 		5D4B371CBF7C4F2ABFE37509 /* IntervalFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D4B371CBF7C4F2ABFE3750A /* IntervalFields.swift */; };
 		1015B8AB4C6B9B127D9B9DCB /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8415D1B355CCC885F3353DB8 /* Foundation.framework */; };
 		1CFF0034EDAA6DB7EDEF03F0 /* SkiMotionArchive in Frameworks */ = {isa = PBXBuildFile; productRef = 446E8FDFD4B1F40AC535A311 /* SkiMotionArchive */; };
@@ -54,6 +55,7 @@
 		28C93C765688E1EA3EB1B33F /* DevicePanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevicePanel.swift; sourceTree = "<group>"; };
 		5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MarkerPanel.swift; sourceTree = "<group>"; };
 		5D4B371CBF7C4F2ABFE3750C /* IntervalPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IntervalPanel.swift; sourceTree = "<group>"; };
+		BA3CABC4AFB44FA394CEA075 /* IntervalShareView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IntervalShareView.swift; sourceTree = "<group>"; };
 		5D4B371CBF7C4F2ABFE3750A /* IntervalFields.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IntervalFields.swift; sourceTree = "<group>"; };
 		1D9DE089072AFA8A59E83B31 /* SkiMotionUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SkiMotionUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		39D65C8708EE11E90035436B /* RecorderPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecorderPanel.swift; sourceTree = "<group>"; };
@@ -135,6 +137,7 @@
 				28C93C765688E1EA3EB1B33F /* DevicePanel.swift */,
 				5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */,
 				5D4B371CBF7C4F2ABFE3750C /* IntervalPanel.swift */,
+				BA3CABC4AFB44FA394CEA075 /* IntervalShareView.swift */,
 				5D4B371CBF7C4F2ABFE3750A /* IntervalFields.swift */,
 				39D65C8708EE11E90035436B /* RecorderPanel.swift */,
 				60E63C43EC174F8A33CB041F /* SavedSessionRow.swift */,
@@ -303,6 +306,7 @@
 				AAD8E7A938258DBFAD67B989 /* DevicePanel.swift in Sources */,
 				0739CBB6A830504D4A223C92 /* MarkerPanel.swift in Sources */,
 				5D4B371CBF7C4F2ABFE3750B /* IntervalPanel.swift in Sources */,
+				BA3CABC4AFB44FA394CEA074 /* IntervalShareView.swift in Sources */,
 				5D4B371CBF7C4F2ABFE37509 /* IntervalFields.swift in Sources */,
 				05221479452C98C802B700C6 /* RecorderPanel.swift in Sources */,
 				6D55946CB389EB151F14CE3A /* SavedSessionRow.swift in Sources */,

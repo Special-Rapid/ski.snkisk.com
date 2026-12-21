@@ -135,12 +135,17 @@ extension IntervalLog {
         return log
     }
 
-    /// Include no revision identifier, edits, free text or edit timestamps.
-    func projection(id: String) throws -> [String: Any] {
-        let values = try entries().values.compactMap { $0.value }.sorted {
+    /// Keep the confirmation order identical to the emitted rows.
+    public func currentReports() throws -> [ReportedInterval] {
+        try entries().values.compactMap { $0.value }.sorted {
             ($0.startNs, $0.endNs, $0.kind.rawValue, $0.confidence.rawValue) <
                 ($1.startNs, $1.endNs, $1.kind.rawValue, $1.confidence.rawValue)
         }
+    }
+
+    /// Include no revision identifier, edits, free text or edit timestamps.
+    func projection(id: String) throws -> [String: Any] {
+        let values = try currentReports()
         guard !values.isEmpty else { throw ArchiveFailure.incompleteSession }
         let rows = values.map { ["start_ns": String($0.startNs), "end_ns": String($0.endNs),
                                  "kind": $0.kind.rawValue, "confidence": $0.confidence.rawValue] }

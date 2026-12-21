@@ -1,6 +1,7 @@
 import SkiMotionArchive
 import Foundation
 import SwiftUI
+import ZIPFoundation
 
 extension PhoneTests {
     static func checkIntervals(_ parent: SessionStore) async throws {
@@ -119,6 +120,8 @@ extension PhoneTests {
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: work.path)
         precondition(didChange && leftovers.isEmpty)
         try bytes.write(to: path, options: .atomic)
+        try await checkIntervalShare(store, original: session, log: viaUI, replacement: replacement,
+                                     bytes: bytes, work: work)
         let changedID = Data(String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: writer.id, with: "other").utf8)
         var shorter = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
         shorter["revision"] = 1
@@ -141,5 +144,78 @@ extension PhoneTests {
             preconditionFailure("Removed session recreated")
         } catch {}
         print("Verified exact interval times, history replay, conflicts, overlap, deletion and invalid logs.")
+    }
+
+    private static func checkIntervalShare(_ store: SessionStore, original: SavedSession, log: IntervalLog,
+                                           replacement: Data, bytes: Data, work: URL) async throws {
+        let model = HistoryModel(store: store)
+        let file = original.id.appendingPathComponent(IntervalLog.filename)
+        let fm = FileManager.default
+        func folders() throws -> Set<String> {
+            Set(try fm.contentsOfDirectory(atPath: store.temporary.path).filter { $0.hasPrefix("ski-share-") })
+        }
+        let before = try folders()
+        await model.reload()
+        model.reviewReports(original)
+        precondition(!model.busy && !original.hasIntervalFile)
+        let row = model.sessions!.first!
+        precondition(row.hasIntervalFile && row.canReport && row.id == original.id)
+        func preview() async throws -> IntervalSharePlan {
+            model.reviewReports(row)
+            precondition(model.preparing?.checkingReports == true)
+            try await waitFor { model.preparing == nil }
+            guard let plan = model.reviewed else { preconditionFailure("Missing interval preview") }
+            let current = try log.currentReports()
+            precondition(plan.intervals == current && plan.log == log && current.count == 2)
+            let after = try folders()
+            precondition(before == after && model.share == nil && model.busy)
+            precondition(SessionUse(store) == nil && !model.beginEditing())
+            await model.inspect(row)
+            precondition(model.removal == nil)
+            model.export(row)
+            precondition(model.preparing == nil)
+            return plan
+        }
+
+        model.reviewReports(row)
+        model.cancel()
+        try await waitFor { SessionUse(store) != nil }
+        precondition(!model.busy && model.share == nil)
+        let first = try await preview()
+        let screen = IntervalShareView(plan: first, confirm: {}, cancel: {}).padding()
+        try render(screen.background(Color.white), "report-preview", width: 320)
+        try render(screen.background(Color.black), "report-large", width: 320, dark: true, size: .accessibility3)
+        model.cancel()
+        precondition(!model.busy && SessionUse(store) != nil)
+        precondition((try? store.export(row, plan: first)) == nil)
+        let stale = try await preview()
+        model.shareReports(first.id)
+        precondition(model.reviewed?.id == stale.id && model.share == nil)
+        try replacement.write(to: file, options: .atomic)
+        model.shareReports(stale.id)
+        try await waitFor { model.preparing == nil }
+        precondition(model.error != nil && !model.busy && model.share == nil && SessionUse(store) != nil)
+        try bytes.write(to: file, options: .atomic)
+
+        let choice = try await preview()
+        model.shareReports(choice.id)
+        model.shareReports(choice.id)
+        try await waitFor { model.preparing == nil }
+        guard let shared = model.share else { preconditionFailure("Missing confirmed ZIP") }
+        precondition(SessionUse(store) == nil && shared.session == row.id && model.reviewed == nil)
+        let copy = work.appendingPathComponent("copy.zip")
+        try fm.copyItem(at: shared.id, to: copy)
+        model.closeShare()
+        precondition(!model.busy && !fm.fileExists(atPath: shared.id.path) && SessionUse(store) != nil)
+        let report = try Archive(url: copy, accessMode: .read)
+        precondition(report["reported-intervals.json"] != nil && report.map(\.path).count == 8)
+        let normal = try store.export(row)
+        let standard = try Archive(url: normal.id, accessMode: .read)
+        precondition(standard["reported-intervals.json"] == nil && standard.map(\.path).count == 7)
+        normal.discard()
+        let after = try folders()
+        let unchanged = try Data(contentsOf: file)
+        precondition(unchanged == bytes && before == after && fm.fileExists(atPath: copy.path))
+        print("Verified confirmation, cancellation, stale selections, ordinary sharing and independent copies.")
     }
 }

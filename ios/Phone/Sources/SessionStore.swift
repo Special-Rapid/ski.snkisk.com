@@ -29,6 +29,7 @@ extension ShareSensor {
 struct ShareRequest: Sendable {
     let session: SavedSession
     let sensor: ShareSensor?
+    var checkingReports = false
 
     var title: String { sensor.map { $0.title + "だけのZIPを作成しますか？" } ?? "記録のZIPを作成しますか？" }
 
@@ -45,7 +46,7 @@ struct ShareRequest: Sendable {
         case .altimeter: "気圧から周囲の環境が推測されることがあります。"
         default: ""
         }
-        return contents + "を経過時間とともに共有します。ほかの測定値、日時、メモは含みません。" + caution + "共有先を確認してください。"
+        return contents + "を経過時間とともに共有します。ほかの測定値、区間、日時、メモは含みません。" + caution + "共有先を確認してください。"
     }
 }
 
@@ -65,6 +66,7 @@ struct SavedSession: Identifiable, Sendable {
     let device: DeviceSummary?
     let canRecover: Bool
     let markers: [Int64]?
+    let hasIntervalFile: Bool
     let requestedSensors: [RawSensor]
     let summaries: [RawSensor: SensorSummary]
     let requestedAltitude: Bool
@@ -108,6 +110,7 @@ struct SavedSession: Identifiable, Sendable {
     init(directory: URL) {
         // FileManager can return a different spelling of the temporary-volume prefix.
         id = directory.standardizedFileURL
+        hasIntervalFile = FileManager.default.fileExists(atPath: directory.appendingPathComponent(IntervalLog.filename).path)
         func read(_ name: String) throws -> Data {
             let input = try FileHandle(forReadingFrom: directory.appendingPathComponent(name))
             defer { try? input.close() }
@@ -229,6 +232,25 @@ private extension AltitudeSummary {
     }
 }
 
+struct IntervalSharePlan: Identifiable, Sendable {
+    let id = UUID()
+    let session: SavedSession
+    let log: IntervalLog
+    let intervals: [ReportedInterval]
+    let use: SessionUse
+
+    init(_ session: SavedSession, log: IntervalLog, use: SessionUse) throws {
+        let current = try log.currentReports()
+        guard !current.isEmpty else { throw IntervalShareIssue.empty }
+        self.session = session
+        self.log = log
+        self.use = use
+        intervals = current
+    }
+}
+
+enum IntervalShareIssue: Error { case empty }
+
 struct SharedLog: Identifiable, Sendable {
     let id: URL
     let use: SessionUse
@@ -268,12 +290,21 @@ struct SessionStore: Sendable {
         }.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
-    func export(_ session: SavedSession, sensor: ShareSensor? = nil, recovering: Bool = false) throws -> SharedLog {
+    func export(_ session: SavedSession, sensor: ShareSensor? = nil, recovering: Bool = false,
+                plan: IntervalSharePlan? = nil) throws -> SharedLog {
         try Task.checkCancellation()
         let eligible = recovering ? (sensor == nil && session.canRecover) : session.canShare(sensor)
         guard eligible, session.id.deletingLastPathComponent().standardizedFileURL.path == records.standardizedFileURL.path
         else { throw ArchiveFailure.incompleteSession }
-        guard let use = SessionUse(self, exclusive: recovering) else {
+        if let plan {
+            let actual = SavedSession(directory: session.id)
+            guard plan.use.holdsExclusive(self), !recovering, sensor == nil,
+                  session.canReport, plan.session.id == session.id,
+                  actual.canReport, actual.frames == plan.session.frames, actual.date == plan.session.date,
+                  actual.durationNs == plan.session.durationNs, actual.reason == plan.session.reason
+            else { throw ArchiveFailure.inconsistentData }
+        }
+        guard let use = plan?.use ?? SessionUse(self, exclusive: recovering) else {
             if recovering { throw RecoveryIssue.busy }
             throw ArchiveFailure.incompleteSession
         }
@@ -292,6 +323,8 @@ struct SessionStore: Sendable {
                 catch is ArchiveFailure { throw RecoveryIssue.unavailable }
                 preview = recovered
                 url = recovered.url
+            } else if let plan {
+                url = try SessionArchive.writeReported(session: session.id, in: folder, confirmed: plan.log)
             } else if let sensor {
                 url = try SessionArchive.writeSensor(sensor, session: session.id, in: folder)
             } else {

@@ -22,6 +22,10 @@ final class SessionUse: Sendable {
             }
         }
 
+        func holdsExclusive(_ key: String, id: UUID) -> Bool {
+            lock.withLock { removing.contains(key) && active[key]?.contains(id) == true }
+        }
+
         func leave(_ key: String, id: UUID) {
             lock.withLock {
                 guard active[key]?.remove(id) != nil else { return }
@@ -40,6 +44,10 @@ final class SessionUse: Sendable {
     init?(_ store: SessionStore, exclusive: Bool = false) {
         key = store.records.standardizedFileURL.path
         guard Self.gate.enter(key, id: id, exclusive: exclusive) else { return nil }
+    }
+
+    func holdsExclusive(_ store: SessionStore) -> Bool {
+        key == store.records.standardizedFileURL.path && Self.gate.holdsExclusive(key, id: id)
     }
 
     func end() { Self.gate.leave(key, id: id) }

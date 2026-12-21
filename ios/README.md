@@ -144,6 +144,8 @@ Call `SessionArchive.write(session:in:)` away from the UI thread, with the close
 
 ### Four channels with selected activity reports
 
+In 履歴, 動きと区間の共有内容を確認 opens a preview for a recording with a saved interval log. It shows the original frame count for each channel and the current intervals in export order. No ZIP exists at this point. Cancelling, closing the screen or leaving the foreground discards the preview. Only 区間付きZIPを作成 starts conversion. The app holds exclusive access from the initial read through creation and presentation of the share sheet. Closing the sheet removes the temporary directory and leaves the original recording and copies already saved elsewhere intact.
+
 The archive library provides a separate `SessionArchive.writeReported(session:in:confirmed:cancelled:)` export. Only a completed normal or time-limit recording is eligible. The caller holds the recording exclusively and passes the reviewed log. The exporter checks the current file against that snapshot before conversion and after compression. A stale or empty selection stops the export.
 
 This produces a `SkiMotion-Reported-` ZIP with schema 8. It shares one new ID across the four elapsed-time motion files and `reported-intervals.json`. Only the active self-reports' start, end, activity and confidence are included. It omits edit times and identifiers, private memos, deleted intervals, the marker list, independent streams and device conditions. An activity or time range can still be recognizable. The ordinary export remains schema 2 without self-reports.

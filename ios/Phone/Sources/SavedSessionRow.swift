@@ -10,6 +10,8 @@ struct SavedSessionRow: View {
     var note: SessionNote? = nil
     var editNote: (() -> Void)? = nil
     var editIntervals: (() -> Void)? = nil
+    var requestReports: (() -> Void)? = nil
+    var checkingReports = false
     var preparingSensor: ShareSensor?
     var inspect: (() -> Void)? = nil
     var inspecting = false
@@ -163,6 +165,14 @@ struct SavedSessionRow: View {
                 .accessibilityIdentifier("editIntervals")
                 .disabled(busy)
             }
+            if session.canReport && session.hasIntervalFile, let requestReports {
+                Button(action: requestReports) {
+                    Label("動きと区間の共有内容を確認", systemImage: "doc.text.magnifyingglass")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("reviewReports")
+                .disabled(busy)
+            }
             if session.canEditNote, let editNote {
                 if let note {
                     Button(action: editNote) {
@@ -177,9 +187,15 @@ struct SavedSessionRow: View {
             if preparing {
                 HStack {
                     ProgressView()
-                    Text(session.canRecover ? "回収できる範囲を確認中" : (preparingSensor.map { $0.title + "のZIPを作成中" } ?? "ZIPを作成中"))
+                    if checkingReports {
+                        Text("共有する区間を確認中")
+                    } else if session.canRecover {
+                        Text("回収できる範囲を確認中")
+                    } else {
+                        Text(preparingSensor.map { $0.title + "のZIPを作成中" } ?? "ZIPを作成中")
+                    }
                 }
-                Button("作成を取り消す", action: cancel).frame(minHeight: 44)
+                Button(checkingReports ? "確認を取り消す" : "作成を取り消す", action: cancel).frame(minHeight: 44)
             } else if let recovery, let shareRecovery {
                 RecoveryDetails(file: recovery, cancel: cancel, share: shareRecovery)
             } else if session.canRecover, let recover {

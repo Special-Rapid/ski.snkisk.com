@@ -279,6 +279,7 @@ final class HistoryModel: ObservableObject {
     @Published private(set) var preparing: ShareRequest?
     @Published private(set) var share: SharedLog?
     @Published private(set) var recovered: SharedLog?
+    @Published private(set) var reviewed: IntervalSharePlan?
     @Published private(set) var error: String?
     private let store: SessionStore
     private var request: UUID?
@@ -292,7 +293,7 @@ final class HistoryModel: ObservableObject {
     private let didRemove: @MainActor (URL) -> Void
 
     var busy: Bool {
-        preparing != nil || share != nil || recovered != nil || editing != nil
+        preparing != nil || share != nil || recovered != nil || reviewed != nil || editing != nil
             || inspecting != nil || removal != nil || removing
     }
 
@@ -391,6 +392,43 @@ final class HistoryModel: ObservableObject {
         prepare(session, sensor: sensor, recovering: false)
     }
 
+    func reviewReports(_ session: SavedSession) {
+        guard !busy, session.canReport, session.hasIntervalFile,
+              sessions?.contains(where: { $0.id == session.id && $0.hasIntervalFile }) == true else { return }
+        error = nil
+        notice = nil
+        guard let use = SessionUse(store, exclusive: true) else {
+            error = "ほかの操作が終わってから、もう一度お試しください。"
+            return
+        }
+        let ticket = UUID()
+        request = ticket
+        preparing = ShareRequest(session: session, sensor: nil, checkingReports: true)
+        Task { [weak self, store] in
+            do {
+                let log = try await SessionNotes.shared.intervals(for: session, in: store)
+                guard let self, self.request == ticket else { return }
+                let plan = try IntervalSharePlan(session, log: log, use: use)
+                self.reviewed = plan
+                self.preparing = nil
+                self.request = nil
+            } catch {
+                guard let self, self.request == ticket else { return }
+                self.preparing = nil
+                self.request = nil
+                self.error = error is IntervalShareIssue
+                    ? "共有できる区間がありません。「区間を編集」で追加してください。"
+                    : "区間を確認できません。記録履歴を開き直してください。"
+            }
+        }
+    }
+
+    func shareReports(_ id: UUID) {
+        guard let plan = reviewed, plan.id == id else { return }
+        reviewed = nil
+        prepare(plan.session, sensor: nil, recovering: false, plan: plan)
+    }
+
     func recover(_ session: SavedSession) {
         guard !busy, session.canRecover,
               sessions?.contains(where: { $0.id == session.id && $0.canRecover }) == true else { return }
@@ -403,14 +441,20 @@ final class HistoryModel: ObservableObject {
         share = file
     }
 
-    private func prepare(_ session: SavedSession, sensor: ShareSensor?, recovering: Bool) {
+    private func prepare(_ session: SavedSession, sensor: ShareSensor?, recovering: Bool,
+                         plan: IntervalSharePlan? = nil) {
         notice = nil
         let id = UUID()
         request = id
         error = nil
         preparing = ShareRequest(session: session, sensor: sensor)
         let worker = Task.detached(priority: .userInitiated) { [store] in
-            try store.export(session, sensor: sensor, recovering: recovering)
+            do {
+                return try store.export(session, sensor: sensor, recovering: recovering, plan: plan)
+            } catch {
+                plan?.use.end()
+                throw error
+            }
         }
         job = worker
         Task { [weak self] in
@@ -426,6 +470,8 @@ final class HistoryModel: ObservableObject {
             case .success(let file):
                 if recovering { self.recovered = file }
                 else { self.share = file }
+            case .failure where plan != nil:
+                self.error = "区間付きZIPを作成できませんでした。区間の内容と空き容量を確認してください。"
             case .failure(RecoveryIssue.busy):
                 self.error = "ほかの操作が終わってから、もう一度お試しください。"
             case .failure(RecoveryIssue.unavailable):
@@ -439,6 +485,8 @@ final class HistoryModel: ObservableObject {
     }
 
     func cancel() {
+        reviewed?.use.end()
+        reviewed = nil
         recovered?.discard()
         recovered = nil
         request = nil
