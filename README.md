@@ -2,7 +2,7 @@
 
 # Ski Motion
 
-Ski Motion aims to turn real ski turns into rhythm practice on Android and iOS. The **indoor motion loggers** work offline and store data on the device. Both apps let you export recordings as ZIP files. GPS is optional on Android and stays off by default.
+Ski Motion aims to turn real ski turns into rhythm practice on Android and iOS. The **indoor motion loggers** work offline and store data on the device. Both apps let you export recordings as ZIP files. Location is optional and starts off for each recording on both platforms.
 
 ## Android
 
@@ -48,6 +48,8 @@ To free space, first check that you have saved the data you need. Open 記録品
 Open [SkiMotion.xcodeproj](ios/Phone/SkiMotion.xcodeproj) with Xcode 26.3 (the CI version). Select the SkiMotion scheme and an iPhone running iOS 16 or later. A physical device needs signing and Core Motion support. The simulator can display history without sensors.
 
 Indoors, select 25, 50 (default) or 100 Hz and optionally describe the phone's placement and orientation under 端末の収納方法. Open センサーを確認 and choose 5秒間試す to check reception without saving a recording. Keep the phone on a level surface for five seconds.
+
+For speed and course, tap 位置情報の許可を確認 and allow precise location while using the app. Select 速度と進行方向 for that recording. You can skip this step and record motion alone. Location uses additional power. Latitude and longitude are never saved. Speed, course and accuracy stay on this iPhone and can reveal movement patterns.
 
 Tap 記録を開始 and keep the app visible. The optional 今回の記録中は画面をつけておく setting keeps the display awake during this recording and increases battery use. It starts off each time. Locking the screen or switching apps interrupts capture. Tap 記録を終了 to stop before the two-hour limit.
 

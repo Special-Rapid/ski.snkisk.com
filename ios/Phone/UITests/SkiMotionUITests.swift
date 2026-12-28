@@ -280,6 +280,28 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
+    func testTravelRequiresSelectionAfterPermission() {
+        let app = launch(synthetic: true, large: true)
+        let permission = app.buttons["travelAccess"]
+        XCTAssertTrue(permission.waitForExistence(timeout: 8))
+        permission.tap()
+        let option = app.buttons["travelOption"]
+        selectOption(option)
+        app.buttons["capture"].tap()
+        expectStatus("記録中", in: app)
+        expectSensor("travelLive", text: "測定中", in: app)
+        app.buttons["capture"].tap()
+        expectStatus("記録を保存しました", in: app)
+        expectSensor("travelResult", text: "保存しました", in: app)
+        XCTAssertTrue(option.waitForExistence(timeout: 8))
+        XCTAssertFalse(option.isSelected)
+        openSensorHistory(in: app)
+        let details = app.descendants(matching: .any)["travelDetails"]
+        XCTAssertTrue(details.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(details.label.contains("速度 1 件") && details.label.contains("進行方向 0 件"), details.label)
+    }
+
+    @MainActor
     func testAccelerationIsASeparateChoiceAndShare() {
         let app = launch(synthetic: true)
         let option = app.buttons["accelerationOption"]

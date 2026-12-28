@@ -14,6 +14,18 @@ test "$(plutil -extract DTSDKName raw "$app/Info.plist")" = "$platform$(xcrun --
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = 0.1.0
 test "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" = 1
 test -n "$(plutil -extract NSMotionUsageDescription raw "$app/Info.plist")"
+python3 - "$app/Info.plist" <<'PY'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as stream:
+    info = plistlib.load(stream)
+text = info.get("NSLocationWhenInUseUsageDescription", "")
+if not all(word in text for word in ("速度", "進行方向", "緯度", "経度")):
+    raise SystemExit("Missing explanation for optional speed and course")
+if any(key.startswith("NSLocationAlways") for key in info) or "location" in info.get("UIBackgroundModes", []):
+    raise SystemExit("Unexpected location permission")
+PY
 plutil -lint "$app/PrivacyInfo.xcprivacy"
 python3 - "$app/PrivacyInfo.xcprivacy" <<'PY'
 import plistlib

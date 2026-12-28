@@ -146,6 +146,11 @@ struct SavedSessionRow: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("altimeterDetails")
                 }
+                if session.requestedTravel {
+                    SavedTravel(summary: session.travel)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("travelDetails")
+                }
                 if !session.canShare { Text("共有できるデータがありません。") }
             } else if session.canRecover {
                 Text("終了情報がありません。").font(.headline).foregroundStyle(colors.warning)
@@ -206,7 +211,7 @@ struct SavedSessionRow: View {
                     .accessibilityIdentifier("attemptRecovery")
             } else if session.canShare {
                 Button { request(nil) } label: {
-                    Label(session.requestedSensors.isEmpty && !session.requestedAltitude ? "ZIPを共有" : "通常の4種類を共有", systemImage: "square.and.arrow.up")
+                    Label(session.requestedSensors.isEmpty && !session.requestedAltitude && !session.requestedTravel ? "ZIPを共有" : "通常の4種類を共有", systemImage: "square.and.arrow.up")
                         .font(.headline)
                         .frame(minHeight: 44)
                 }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)

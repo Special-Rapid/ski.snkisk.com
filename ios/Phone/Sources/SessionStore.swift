@@ -69,6 +69,8 @@ struct SavedSession: Identifiable, Sendable {
     let hasIntervalFile: Bool
     let requestedSensors: [RawSensor]
     let summaries: [RawSensor: SensorSummary]
+    let requestedTravel: Bool
+    let travel: TravelSummary?
     let requestedAltitude: Bool
     let altitude: AltitudeSummary?
     var canShare: Bool { reason != nil && frames > 0 }
@@ -99,6 +101,8 @@ struct SavedSession: Identifiable, Sendable {
 
     private struct LocalStop: Decodable { let stop_detail: String }
 
+    private struct TravelChoice: Decodable { let record_travel: Bool }
+
     private struct Conditions: Decodable { let device: DeviceSummary }
 
     private struct Details: Decodable {
@@ -123,6 +127,7 @@ struct SavedSession: Identifiable, Sendable {
         let header = data.flatMap { try? JSONDecoder().decode(Header.self, from: $0) }
         let fields = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         let choices = data.flatMap { try? JSONDecoder().decode(SessionArchive.SensorChoice.self, from: $0) }
+        requestedTravel = data.flatMap { try? JSONDecoder().decode(TravelChoice.self, from: $0) }?.record_travel == true
         requestedAltitude = choices?.includes(.altimeter) == true
         requestedSensors = RawSensor.allCases.filter { choices?.includes($0.archiveSensor) == true }
         placement = Placement(fields: fields?["placement"] as? [String: String])
@@ -157,6 +162,7 @@ struct SavedSession: Identifiable, Sendable {
             device = nil
             markers = header.map { SessionMarkers.load(in: directory, id: $0.session_id, duration: SessionMarkers.limitNs) } ?? []
             summaries = [:]
+            travel = nil
             altitude = nil
             return
         }
@@ -179,6 +185,25 @@ struct SavedSession: Identifiable, Sendable {
             valid[sensor] = summary
         }
         summaries = valid
+        func hasTravelRows() -> Bool {
+            let file = directory.appendingPathComponent("travel.jsonl")
+            let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            return info?.isRegularFile == true && info?.isSymbolicLink == false && (info?.fileSize ?? 0) > 0
+        }
+        if requestedTravel, let bytes = try? read("travel.json"),
+           let item = try? JSONDecoder().decode(TravelSummary.self, from: bytes),
+           item.schema == 1, item.sessionID == header.session_id, item.source == "Core Location",
+           (0...TravelSummary.rowLimit).contains(item.rows), item.beforeStart >= 0, (0...item.rows).contains(item.held),
+           item.status != .limitReached || item.rows == TravelSummary.rowLimit,
+           (0...(item.rows - item.held)).contains(item.speeds), (0...(item.rows - item.held)).contains(item.courses),
+           ![.waiting, .receiving].contains(item.status),
+           item.status != .finished || item.speeds + item.courses > 0,
+           item.status != .notStarted || item.rows == 0,
+           item.rows == 0 || hasTravelRows() {
+            travel = item
+        } else {
+            travel = nil
+        }
         if requestedAltitude, let bytes = try? read("altimeter.json"),
            let item = try? JSONDecoder().decode(AltitudeSummary.self, from: bytes),
            item.accepted(session: header.session_id, elapsed: elapsed) {
