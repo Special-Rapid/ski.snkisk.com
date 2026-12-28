@@ -63,7 +63,8 @@ def verify_recovery(exporter, recording):
                 assert "elapsed_ns" not in status
                 for name in archive.namelist():
                     data = archive.read(name)
-                    for forbidden in (original_id, metadata["start_utc"], "received_utc", "PRIVATE_FIXTURE", "start_utc"):
+                    for forbidden in (original_id, metadata["start_utc"], "received_utc", "PRIVATE_FIXTURE",
+                                      "start_utc", "travel", "4.01234567"):
                         assert forbidden.encode() not in data
                     if name.endswith(".csv"):
                         header, *rows = data.decode().splitlines()

@@ -93,11 +93,13 @@ if __name__ == "__main__":
         recording = ios / "SkiMotion/Recording"
         for harness, sources, check in [
             ("RecordingTests.swift", ["SessionWriter.swift", "DeviceStatus.swift"], verify),
-            ("CaptureTests.swift", ["SessionWriter.swift", "DeviceStatus.swift", "SessionMarkers.swift", "MotionCapture.swift", "SensorCapture.swift", "AltitudeCapture.swift"], verify_capture),
+            ("CaptureTests.swift", ["SessionWriter.swift", "DeviceStatus.swift", "SessionMarkers.swift",
+                                    "MotionCapture.swift", "SensorCapture.swift", "AltitudeCapture.swift",
+                                    "TravelWriter.swift", "TravelCapture.swift"], verify_capture),
         ]:
             helpers = []
             if harness == "CaptureTests.swift":
-                helpers = [ios / "Tests" / name for name in ("SensorChecks.swift", "AltitudeChecks.swift")]
+                helpers = [ios / "Tests" / name for name in ("SensorChecks.swift", "AltitudeChecks.swift", "TravelChecks.swift")]
             subprocess.run([*compiler, "-swift-version", "6", "-warnings-as-errors",
                             *(str(recording / src) for src in sources),
                             *map(str, helpers), str(ios / "Tests" / harness), "-o", str(executable)], check=True)

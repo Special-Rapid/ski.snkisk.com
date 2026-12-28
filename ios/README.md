@@ -61,6 +61,16 @@ The input uses its own delivery queue and admits up to 64 outstanding events. Di
 
 [Capture tests](Tests/AltitudeChecks.swift) use synthetic events. Verify initial authorization, timing, a known floor change, power and concurrent motion capture on a physical iPhone.
 
+### Optional speed and course input
+
+The [travel input](SkiMotion/Recording/TravelCapture.swift) accepts synthetic observations for tests. The app does not request location access or start this input yet. Supplying a source marks `record_travel` in the private session metadata. The source passes only the needed values to the writer. Coordinates and place names have no fields. Stored speed and course can still reveal movement patterns.
+
+Each `travel.jsonl` row keeps the measurement and receipt dates in UTC seconds, the monotonic receipt offset in nanoseconds and a sequence number. Speed and speed accuracy are in m/s. Course and its accuracy are in degrees. Horizontal accuracy is in meters. Simulation and accessory flags are optional. The writer retains finite raw values. It marks speed and course independently. A negative [speed accuracy](https://developer.apple.com/documentation/corelocation/cllocation/speedaccuracy) or [course accuracy](https://developer.apple.com/documentation/corelocation/cllocation/courseaccuracy) invalidates the corresponding value. Both require nonnegative horizontal accuracy. Zero is valid for speed and for a course of north.
+
+Observations from before session start increment a counter only. For ages from zero to five seconds, subtract the age at receipt from the monotonic offset. This gives an estimate. Future, stale, repeated and out-of-order observations have no usable measurement offset. A discrepancy over 250 ms between clock durations ends only this input. Missing values never become stationary samples.
+
+The writer buffers up to 64 pending observations and saves at most 100,000 rows. A 30-second silence is recoverable. Denial, reduced accuracy, low space, overload or write failure can stop this input independently. Completion awaits the queue and the `travel.json` summary. Deleting the recording lists and removes both files. The standard, additional sensor, interval and recovery ZIPs exclude them.
+
 ### Space for recording
 
 The app checks [available capacity for important usage](https://developer.apple.com/documentation/foundation/checking-volume-storage-capacity) on the volume holding the private records. A reading below 128 MiB prevents a start before a session is created. During capture, a reading below 64 MiB stops admission and drains accepted frames. These are initial reserves, not a prediction of how long a session will fit. Unknown capacity does not block recording. A sudden drop can still prevent the last write or the end marker.

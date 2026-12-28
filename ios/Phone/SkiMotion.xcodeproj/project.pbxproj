@@ -24,6 +24,8 @@
 		63A04BF1E2CC9405493E08D6 /* MotionCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = D81A68B1268579D9634AEBC4 /* MotionCapture.swift */; };
 		A03C371799FE5BBD0D4AC035 /* SensorCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03C371799FE5BBD0D4AC036 /* SensorCapture.swift */; };
 		B03C371799FE5BBD0D4AD035 /* AltitudeCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = B03C371799FE5BBD0D4AD036 /* AltitudeCapture.swift */; };
+		03799B1B244446EB8BAE21B1 /* TravelCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03799B1B244446EB8BAE21B3 /* TravelCapture.swift */; };
+		03799B1B244446EB8BAE21B0 /* TravelWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03799B1B244446EB8BAE21B2 /* TravelWriter.swift */; };
 		63FCCB3A42F73A2881941A12 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8415D1B355CCC885F3353DB8 /* Foundation.framework */; };
 		6CCD39EBE3597ED9456762DD /* SkiMotionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3BB07F7A2C581CEDD6A243E /* SkiMotionUITests.swift */; };
 		6D55946CB389EB151F14CE3A /* SavedSessionRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E63C43EC174F8A33CB041F /* SavedSessionRow.swift */; };
@@ -73,6 +75,8 @@
 		D81A68B1268579D9634AEBC4 /* MotionCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MotionCapture.swift; sourceTree = "<group>"; };
 		A03C371799FE5BBD0D4AC036 /* SensorCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SensorCapture.swift; sourceTree = "<group>"; };
 		B03C371799FE5BBD0D4AD036 /* AltitudeCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AltitudeCapture.swift; sourceTree = "<group>"; };
+		03799B1B244446EB8BAE21B3 /* TravelCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TravelCapture.swift; sourceTree = "<group>"; };
+		03799B1B244446EB8BAE21B2 /* TravelWriter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TravelWriter.swift; sourceTree = "<group>"; };
 		52D02FB911E3B3D35C4A35F9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D83B673DFE932DC240D16B4C /* ThirdPartyNotices.txt */ = {isa = PBXFileReference; includeInIndex = 1; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
 		E4919C71B452712A6A9D5924 /* SkiMotionApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SkiMotionApp.swift; sourceTree = "<group>"; };
@@ -121,6 +125,8 @@
 				D81A68B1268579D9634AEBC4 /* MotionCapture.swift */,
 				A03C371799FE5BBD0D4AC036 /* SensorCapture.swift */,
 				B03C371799FE5BBD0D4AD036 /* AltitudeCapture.swift */,
+				03799B1B244446EB8BAE21B3 /* TravelCapture.swift */,
+				03799B1B244446EB8BAE21B2 /* TravelWriter.swift */,
 				E69FEE81C5397410B6C5D04D /* SessionWriter.swift */,
 				01B8CA2A7346B587ACBD0263 /* DeviceStatus.swift */,
 				643FAFC8A55E41132F953703 /* SessionMarkers.swift */,
@@ -322,6 +328,8 @@
 				63A04BF1E2CC9405493E08D6 /* MotionCapture.swift in Sources */,
 				A03C371799FE5BBD0D4AC035 /* SensorCapture.swift in Sources */,
 				B03C371799FE5BBD0D4AD035 /* AltitudeCapture.swift in Sources */,
+				03799B1B244446EB8BAE21B1 /* TravelCapture.swift in Sources */,
+				03799B1B244446EB8BAE21B0 /* TravelWriter.swift in Sources */,
 				DFB5CEF727CF7423C4101E5D /* SessionWriter.swift in Sources */,
 				1FBB296E8CEC4573211AE573 /* DeviceStatus.swift in Sources */,
 				AD2BAFE870700451EF076350 /* SessionMarkers.swift in Sources */,
