@@ -232,6 +232,7 @@ struct RecorderPanel: View {
                     MarkerFeedback(progress: result.markers)
                     sensorStates(result.sensors, live: false)
                     if let extra = result.altitude { altitudeState(extra, live: false) }
+                    if let extra = result.travel { TravelState(status: extra, live: false) }
                     if result.timingWarnings > 0 {
                         Text("時刻に注意が必要なフレームが \(result.timingWarnings) 件あります。")
                             .font(.subheadline).foregroundStyle(colors.warning)
@@ -274,7 +275,9 @@ struct RecorderPanel: View {
                     if model.phase == .recording, let states = model.progress?.sensors {
                         sensorStates(states, live: true)
                         if let extra = model.progress?.altitude { altitudeState(extra, live: true) }
-                        if states.values.contains(where: \.failed) || model.progress?.altitude?.failed == true {
+                        if let extra = model.progress?.travel { TravelState(status: extra, live: true) }
+                        if states.values.contains(where: \.failed) || model.progress?.altitude?.failed == true
+                            || model.progress?.travel?.needsAttention == true {
                             Text("通常の記録は続いています。").font(.subheadline)
                         }
                     }
@@ -335,7 +338,7 @@ struct RecorderPanel: View {
     }
 
     @ViewBuilder private var altitudeOption: some View {
-        if model.checkingAccess {
+        if model.checking == .altitude {
             HStack {
                 ProgressView()
                 Text("モーションの許可を確認中")
@@ -395,8 +398,9 @@ struct RecorderPanel: View {
                     Text(label + "は追加できません。").font(.subheadline).padding(.vertical, 4)
                 }
             }
-            altitudeOption
-            if !model.selectedSensors.isEmpty || model.selectedAltitude {
+            altitudeOption.disabled(model.checking == .travel)
+            TravelOption(model: model).disabled(model.checking == .altitude)
+            if !model.selectedSensors.isEmpty || model.selectedAltitude || model.selectedTravel {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("電池と容量を多く使います。5秒間の確認では追加分は測りません。")
                     if model.selectedSensors.contains(.gyroscope) {

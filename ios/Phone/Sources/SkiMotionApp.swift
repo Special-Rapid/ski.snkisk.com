@@ -47,13 +47,15 @@ struct SkiMotionApp: App {
                 DeviceReading(percent: 80, battery: .unplugged, heat: .nominal, lowPower: false)
             }
             return PhoneModel(store: store, simulated: true, altitudeInput: SimulatorAltitude(),
+                              travelInput: SimulatorTravelAccess(),
                               monitor: monitor, setIdleTimerDisabled: display) { SimulatorFixture() }
         }
         #endif
         let directory = URL.applicationSupportDirectory.appendingPathComponent("SkiMotion", isDirectory: true)
         let motion = CoreMotionSource()
         return PhoneModel(store: SessionStore(records: directory, temporary: temporary),
-                          altitudeInput: CoreAltitudeSource(), monitor: .phone(), setIdleTimerDisabled: display) { motion }
+                          altitudeInput: CoreAltitudeSource(), travelInput: TravelPermission(),
+                          monitor: .phone(), setIdleTimerDisabled: display) { motion }
     }
 }
 
@@ -90,6 +92,30 @@ private final class SimulatorAltitude: AltitudePermissionSource, @unchecked Send
     }
 
     func stopAltitude() {}
+}
+
+@MainActor
+private final class SimulatorTravelAccess: TravelPermissionSource {
+    var travelAccess: TravelAccess = .undecided
+
+    func requestTravelAccess(_ reply: @escaping @MainActor () -> Void) {
+        travelAccess = .authorized
+        reply()
+    }
+
+    func cancelTravelAccess() {}
+    func makeTravelSource() -> any TravelSource { SimulatorTravel() }
+}
+
+private final class SimulatorTravel: TravelSource, Sendable {
+    func startTravel(_ receive: @escaping @Sendable (TravelEvent) -> Void) {
+        let stamp = MotionTime.now()
+        receive(.fix(TravelFix(measured: stamp.utc, receipt: stamp,
+                               speed: 0, speedAccuracy: 1, course: -1, courseAccuracy: -1,
+                               horizontalAccuracy: 9, simulated: true, accessory: false)))
+    }
+
+    func stopTravel() {}
 }
 
 /// UI automation only. Never linked into a physical-device build.

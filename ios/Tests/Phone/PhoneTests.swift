@@ -440,6 +440,7 @@ struct PhoneTests {
         try await checkAcceleration(store)
         try await checkSensorOptions(store)
         try await checkAltitude(store)
+        try await checkTravel(store)
         try await checkRemoval(store)
         try await checkDevice(store)
         try await checkRecovery(store)

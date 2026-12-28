@@ -22,7 +22,13 @@ final class PhoneModel: ObservableObject {
     private let permissionTimeoutNs: UInt64
     private var accessID: UUID?
     private var accessTimeout: Task<Void, Never>?
-    @Published private(set) var checkingAccess = false
+    enum AccessKind { case altitude, travel }
+    private let travelInput: (any TravelPermissionSource)?
+    @Published private(set) var travelAccess: TravelAccess = .unavailable
+    @Published private(set) var selectedTravel = false
+    @Published private(set) var travelTimedOut = false
+    @Published private(set) var checking: AccessKind?
+    var checkingAccess: Bool { checking != nil }
     @Published private(set) var accessTimedOut = false
     @Published private(set) var selectedAltitude = false
     @Published private(set) var altitudeAccess: AltitudeAccess = .unavailable
@@ -49,6 +55,7 @@ final class PhoneModel: ObservableObject {
                 keepDisplayOn = false
                 selectedSensors = []
                 selectedAltitude = false
+                selectedTravel = false
             }
         }
     }
@@ -60,11 +67,13 @@ final class PhoneModel: ObservableObject {
 
     init(store: SessionStore, simulated: Bool = false, storage: RecordingStorage = .device,
          recordingApp: RecordingApp = .current, altitudeInput: (any AltitudePermissionSource)? = nil,
+         travelInput: (any TravelPermissionSource)? = nil,
          permissionTimeoutNs: UInt64 = 15_000_000_000, monitor: DeviceMonitor? = nil,
          setIdleTimerDisabled: @escaping @MainActor (Bool) -> Void = { _ in },
          makeSource: @escaping SourceBuilder) {
         self.permissionTimeoutNs = permissionTimeoutNs
         self.altitudeInput = altitudeInput
+        self.travelInput = travelInput
         self.setIdleTimerDisabled = setIdleTimerDisabled
         self.recordingApp = recordingApp
         self.storage = storage
@@ -104,52 +113,85 @@ final class PhoneModel: ObservableObject {
         selectedAltitude = enabled && altitudeAccess == .authorized
     }
 
+    func chooseTravel(_ enabled: Bool) {
+        guard !testing, !checkingAccess, phase == .idle, foreground, available else { return }
+        refreshAccess()
+        selectedTravel = enabled && travelAccess == .authorized
+    }
+
     private func refreshAccess() {
         altitudeAccess = altitudeInput?.altitudeAccess ?? .unavailable
         if altitudeAccess != .authorized { selectedAltitude = false }
+        travelAccess = travelInput?.travelAccess ?? .unavailable
+        if travelAccess != .authorized { selectedTravel = false }
     }
 
     func requestAccess() {
-        guard !testing, !checkingAccess, phase == .idle, foreground, available, let altitudeInput else { return }
+        guard canRequest, let altitudeInput else { return }
         refreshAccess()
         guard altitudeAccess == .undecided else { return }
-        let id = UUID()
-        accessID = id
-        checkingAccess = true
-        accessTimedOut = false
-        accessTimeout = Task { [weak self, permissionTimeoutNs] in
-            do { try await Task.sleep(nanoseconds: permissionTimeoutNs) }
-            catch { return }
-            self?.finishAccess(id)
-        }
+        let id = beginAccess(.altitude)
         altitudeInput.requestAltitudeAccess { [weak self] in
             Task { @MainActor in self?.finishAccess(id) }
         }
     }
 
+    func requestTravel() {
+        guard canRequest, let travelInput else { return }
+        refreshAccess()
+        guard travelAccess == .undecided else { return }
+        let id = beginAccess(.travel)
+        travelInput.requestTravelAccess { [weak self] in self?.finishAccess(id) }
+    }
+
+    private var canRequest: Bool { !testing && !checkingAccess && phase == .idle && foreground && available }
+
+    private func beginAccess(_ kind: AccessKind) -> UUID {
+        let id = UUID()
+        accessID = id
+        checking = kind
+        if kind == .travel { travelTimedOut = false }
+        else { accessTimedOut = false }
+        accessTimeout = Task { [weak self, permissionTimeoutNs] in
+            do { try await Task.sleep(nanoseconds: permissionTimeoutNs) }
+            catch { return }
+            self?.finishAccess(id)
+        }
+        return id
+    }
+
     private func finishAccess(_ id: UUID) {
-        guard id == accessID else { return }
+        guard id == accessID, let kind = checking else { return }
         accessID = nil
         accessTimeout?.cancel()
         accessTimeout = nil
-        altitudeInput?.stopAltitude()
+        switch kind {
+        case .altitude: altitudeInput?.stopAltitude()
+        case .travel: travelInput?.cancelTravelAccess()
+        }
         refreshAccess()
-        accessTimedOut = altitudeAccess == .undecided
-        checkingAccess = false
+        switch kind {
+        case .altitude: accessTimedOut = altitudeAccess == .undecided
+        case .travel: travelTimedOut = travelAccess == .undecided
+        }
+        checking = nil
     }
 
     func cancelAccess() {
         if let accessID { finishAccess(accessID) }
         accessTimedOut = false
+        travelTimedOut = false
     }
 
     func setActive(_ active: Bool) {
         foreground = active
         if active {
             refreshAccess()
-            if let accessID, altitudeAccess != .undecided { finishAccess(accessID) }
+            let resolved = checking == .travel ? travelAccess != .undecided : altitudeAccess != .undecided
+            if let accessID, resolved { finishAccess(accessID) }
         } else {
             selectedAltitude = false
+            selectedTravel = false
             trial?.stop(.interrupted)
             end(.interrupted)
             keepDisplayOn = false
@@ -185,6 +227,7 @@ final class PhoneModel: ObservableObject {
     func start() {
         guard !testing, !checkingAccess, foreground, available, phase == .idle, let use = SessionUse(store) else { return }
         let altimeter = selectedAltitude ? altitudeInput : nil
+        let travel = selectedTravel ? travelInput?.makeTravelSource() : nil
         trialResult = nil
         let id = UUID()
         request = id
@@ -200,7 +243,8 @@ final class PhoneModel: ObservableObject {
                     try store.prepare()
                     return try MotionCapture(parent: store.records, requestedHz: rate,
                                              source: makeSource(), deferStart: true,
-                                             sensors: selectedSensors, altimeter: altimeter, storage: storage,
+                                             sensors: selectedSensors, altimeter: altimeter,
+                                             travelSource: travel, storage: storage,
                                              placement: placement, app: recordingApp) { [weak self] result in
                         Task { @MainActor in
                             use.end()

@@ -38,6 +38,7 @@ struct TravelSample: Codable, Sendable {
 }
 
 struct TravelSummary: Codable, Sendable {
+    static let rowLimit = 100_000
     let schema: Int
     let sessionID: String
     let source: String
@@ -100,7 +101,7 @@ final class TravelWriter {
         }
         lastReceipt = offset
         guard measured >= startUTC else { beforeStart += 1; return nil }
-        guard rows < 100_000 else { failure = .limitReached; return nil }
+        guard rows < TravelSummary.rowLimit else { failure = .limitReached; return nil }
         let (timing, estimate) = classify(measured, received: received, offset: offset)
         let validFix = estimate != nil && fix.horizontalAccuracy >= 0
         let speedValid = validFix && fix.speed >= 0 && fix.speedAccuracy >= 0
