@@ -101,12 +101,13 @@ final class Fixture: Sendable {
 
     init(_ parent: URL, limit: Int = 512, storage: RecordingStorage = .device,
          acceleration: Bool = false, supported: Bool = true, deferred: Bool = false,
-         sensors: Set<RawSensor> = [], altimeter: AltitudeSource? = nil) throws {
+         sensors: Set<RawSensor> = [], altimeter: AltitudeSource? = nil,
+         travel: TravelSource? = nil) throws {
         source = SyntheticSource(accelerationAvailable: supported)
         run = try MotionCapture(parent: parent, requestedHz: 25, source: source,
                                 limit: limit, target: target, deferStart: deferred,
                                 sensors: acceleration ? [.accelerometer] : sensors, altimeter: altimeter,
-                                storage: storage, now: { [clock, nextStopRead] in
+                                travelSource: travel, storage: storage, now: { [clock, nextStopRead] in
             let stamp = Self.time(clock.access { $0 })
             if Thread.isMainThread {
                 nextStopRead.access { operation in
@@ -148,7 +149,8 @@ final class Fixture: Sendable {
     }
 
     @discardableResult
-    func expect(_ reason: SessionEnd, _ count: Int, finalized: Bool = true) throws -> URL {
+    func expect(_ reason: SessionEnd, _ count: Int, finalized: Bool = true,
+                file: StaticString = #fileID, line: UInt = #line) throws -> URL {
         precondition(finished.wait(timeout: .now() + 10) == .success, "No capture completion")
         precondition(!run.progress.accepting && run.progress.pending == 0)
         run.stop()
@@ -156,7 +158,9 @@ final class Fixture: Sendable {
         let all = results.access { $0 }
         precondition(all.count == 1 && source.stops.access { $0 } == 1)
         let result = all[0]
-        precondition(result.reason == reason && result.frames == count && result.finalized == finalized)
+        precondition(result.reason == reason && result.frames == count && result.finalized == finalized,
+                     "Expected \(reason) with \(count) frames, got \(result.reason) with \(result.frames) frames",
+                     file: file, line: line)
         let marker = result.directory.appendingPathComponent("end.json")
         precondition(FileManager.default.fileExists(atPath: marker.path) == finalized)
         if finalized {
@@ -614,6 +618,7 @@ struct CaptureTests {
         let acceleration = try verifyAcceleration(extra)
         let sensors = try verifySensors(parent)
         let altitude = try verifyAltitude(parent)
+        try verifyTravel(parent)
         try verifyDeliveryClocks(parent)
         try verifyStorage(parent)
         try verifyDevice(parent)
@@ -632,8 +637,8 @@ struct CaptureTests {
         clean.target.resume()
         let playable = try clean.expect(.stopped, 2)
         precondition(clean.source.accelerationRate.access { $0 } == 0 && clean.run.progress.acceleration == nil)
-        precondition(clean.run.progress.altitude == nil)
-        for name in ["accelerometer.csv", "acceleration.json", "altimeter.csv", "altimeter.json"] {
+        precondition(clean.run.progress.altitude == nil && clean.run.progress.travel == nil)
+        for name in ["accelerometer.csv", "acceleration.json", "altimeter.csv", "altimeter.json", "travel.json", "travel.jsonl"] {
             precondition(!FileManager.default.fileExists(atPath: playable.appendingPathComponent(name).path))
         }
 

@@ -48,7 +48,10 @@ extension CaptureTests {
 
     static func verifyAltitude(_ parent: URL) throws -> URL {
         let source = TestAltimeter()
-        let test = try Fixture(parent, sensors: Set(RawSensor.allCases), altimeter: source)
+        let travel = TestTravel()
+        let test = try Fixture(parent, sensors: Set(RawSensor.allCases), altimeter: source, travel: travel)
+        travel.wait()
+        travel.fix(0.1, received: 0.25, speed: 4.01234567)
         source.wait()
         precondition(test.run.progress.altitude == .waiting)
         test.run.observe(DeviceReading(percent: 76, battery: .charging, heat: .fair, lowPower: true))

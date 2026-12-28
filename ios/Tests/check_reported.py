@@ -75,7 +75,8 @@ def verify_reported(exporter, recording):
                 for name in archive.namelist():
                     member = archive.read(name)
                     for forbidden in (meta["session_id"], meta["start_utc"], "PRIVATE_INTERVAL", "180000000000",
-                                      "lift", "transit", "history", "revision", "device", "markers", "atMs"):
+                                      "lift", "transit", "history", "revision", "device", "markers", "atMs",
+                                      "travel", "4.01234567"):
                         assert forbidden.encode() not in member
 
         def invoke(tool, *args):

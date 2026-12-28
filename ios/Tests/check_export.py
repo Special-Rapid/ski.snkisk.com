@@ -359,6 +359,8 @@ def verify_altitude_exclusion(exporter, session):
     assert json.loads((session / "markers.json").read_text())["elapsed_ns"] == ["7000000000"]
     assert json.loads((session / "end.json").read_text())["device"]["first"]["percent"] == 76
     assert (session / "altimeter.csv").stat().st_size > 0
+    assert json.loads((session / "travel.json").read_text())["speeds"] == 1
+    assert json.loads((session / "travel.jsonl").read_text())["speed"] == 4.01234567
     assert json.loads((session / "altimeter.json").read_text())["timing"]["frames"] == 2
     with TemporaryDirectory() as folder:
         output = Path(folder)
@@ -377,6 +379,7 @@ def verify_altitude_exclusion(exporter, session):
             with ZipFile(path) as archive:
                 for name in archive.namelist():
                     data = archive.read(name)
+                    assert "travel" not in name and b"travel" not in data and b"4.01234567" not in data
                     assert "markers" not in name and "intervals" not in name and b"PRIVATE_INTERVAL" not in data
                     for field in (b'"markers"', b'"device"', b'"minimum_mib"', b'"low_power"', b'"charging"', b'"max_gap_ns"'):
                         assert field not in data
