@@ -33,7 +33,7 @@ If the phone supplies pressure, check the estimated height change only while sta
 
 To add speed and direction of travel to one recording, enable 速度と移動方向も記録, review the explanation and allow precise location. Motion recording works without it. GPS uses more battery and can continue while the screen is off. The app does not save latitude or longitude. For each export, choose 標準で保存 to omit the GPS files or GPSも追加 to include them. A saved copy may reveal movement patterns. Your document provider may sync it.
 
-In history, tap メモを追加 on a completed recording to add a title and notes. Only the title appears in the list. Neither field is included in a ZIP. Both are stored on this device and removed on uninstall.
+In history, tap メモ・滑走条件 on a completed recording. You can add a title, notes and [skiing conditions](app/README.md#local-titles-and-notes) such as the trail, snow and weather. The list shows the title and whether conditions are present. These details stay on the device, are excluded from every ZIP and disappear on uninstall.
 
 While recording and stationary in a safe place, tap 目印を付ける to mark the elapsed time. Check the saved count. The marker list stays on this device.
 
@@ -41,7 +41,7 @@ In history, tap 区間を編集 on a completed session to label spans such as wa
 
 For a smaller [motion-only ZIP](analysis/README.md#android-motion-only-zip), open 記録品質を見る and tap 動きだけをZIPで保存. Review the sensors and counts before choosing a trusted destination. This copy keeps elapsed times and omits the recording date, original ID, GPS, device details, annotations and notes. Movement patterns may still be recognizable. Keep the standard ZIP for screen-off and battery checks.
 
-To free space, first check that you have saved the data you need. Open 記録品質を見る for one recording, then この記録を端末から削除. Confirming permanently removes that recording, its GPS data, label history, local notes and markers from this device. ZIPs already saved elsewhere remain available.
+To free space, first check that you have saved the data you need. Open 記録品質を見る for one recording, then この記録を端末から削除. Confirming permanently removes that recording, its GPS data, label history, local notes, skiing conditions and markers from this device. ZIPs already saved elsewhere remain available.
 
 ## iPhone
 

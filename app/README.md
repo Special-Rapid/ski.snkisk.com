@@ -168,9 +168,13 @@ The app reserves the idle recorder during removal. It checks the session ID, hea
 
 ## Local titles and notes
 
-Use メモを追加 for a completed recording with samples. Its title is shown in history. Read or change the text with メモを編集. Enter up to 60 UTF-16 code units for the title and 1,500 for the memo. Leading and trailing whitespace is trimmed. Rotation keeps an unsaved draft in memory. Canceling or leaving discards the draft. Confirming deletion clears both fields.
+Choose メモ・滑走条件 for a completed recording with samples. Every field is optional. Titles can use up to 60 UTF-16 code units and memos can use up to 1,500. Leading and trailing whitespace is trimmed. The list shows the title and 滑走条件あり when conditions are present. It omits the memo and all seven condition values.
 
-The history queue stores one JSON file per session ID under `noBackupFilesDir/session-notes`, outside the recording directory. Neither the standard nor the optional travel archive reads these files or uses their text in a filename. Edits check the saved revision, sync a temporary file and atomically replace the previous version. Deletion keeps only empty fields and the new revision so an old draft cannot restore deleted text. An unreadable note does not block access to the recording. No note history is kept.
+Open 滑走条件を追加 or 滑走条件を編集 to enter a ski area, trail and skis (up to 60 UTF-16 code units each) and select a difficulty, snow surface, weather and crowd level. These fields describe the whole session. Use the memo for changes during the day. Every selector starts at 未指定. 滑走条件の入力を消す clears just those seven fields in the draft. Save to apply. Rotation retains the draft in memory. Cancel discards it. The separate deletion action clears the title, memo and conditions together after confirmation.
+
+The [condition codes](src/main/java/com/snkisk/ski/SkiConditions.kt) are stable across label and ordering changes. Notes use schema 2 when any condition is set. Clearing all conditions and saving returns the file to schema 1 with a new revision. Do this before reverting to an app that can only read schema 1. The reader rejects unsupported versions or condition codes. The file limit is 16 KiB after JSON encoding.
+
+The history queue stores one JSON file per session ID under `noBackupFilesDir/session-notes`, outside the recording directory. The standard, travel and motion-only ZIPs omit these files. Their names never use the text. Edits check the saved revision, sync a temporary file and atomically replace the previous version. Deletion keeps only empty fields and the new revision so an old draft cannot restore deleted text. An unreadable note does not block access to the recording. No note history is kept.
 
 ### Local time markers
 

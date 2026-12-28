@@ -57,7 +57,8 @@ internal class ConfirmRemoval(private val activity: QualityActivity, private val
             add("センサー記録")
             if (saved.hasTravel) add("GPSの記録")
             if (preview.hasIntervals) add("区間と変更履歴")
-            if (preview.hasNote) add("タイトルとメモ")
+            if (preview.hasNote) add(if (preview.note == null) "読み込めないメモ・滑走条件" else "タイトルとメモ")
+            if (preview.hasConditions) add("滑走条件")
             if (preview.hasMarkers) add("目印")
         }
         val size = if (preview.bytes < 1024 * 1024) "1 MiB未満"

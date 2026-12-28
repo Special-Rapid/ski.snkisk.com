@@ -1,5 +1,6 @@
 package com.snkisk.ski
 
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -103,6 +104,96 @@ class SessionNotesTest {
         assertEquals(initial, notes.read(session))
     }
 
+    @Test fun oldNotesGainConditionsAndReturnToTheOldFormatAfterClearing() {
+        val session = record()
+        val original = notes.save(session, SessionNote(), "title", "memo")
+        fun json() = JSONObject(file(session).readText())
+        assertEquals(1, json().get("schema"))
+        assertFalse(json().has("conditions"))
+        val selected = SkiConditions(" Hill ", " North ", " 170 ", SlopeGrade.INTERMEDIATE,
+            SnowSurface.GROOMED, SkiWeather.CLEAR, Crowding.QUIET)
+        val second = notes.save(session, original, "title", "memo", selected)
+        assertEquals(2, json().get("schema"))
+        assertEquals("GROOMED", json().getJSONObject("conditions").get("snow"))
+        assertEquals(selected.trimmed(), second.conditions)
+        assertEquals(second, SessionNotes(privateRoot).read(session))
+        val third = notes.save(session, second, "title", "new")
+        assertEquals(second.conditions, third.conditions)
+        assertThrows(IllegalStateException::class.java) {
+            notes.save(session, second, "", "", SkiConditions())
+        }
+        val edited = notes.save(session, third, "title", "new", third.conditions.copy(area = "Other"))
+        val entry = SessionHistory.entries(root, privateRoot).single()
+        assertTrue(entry.hasConditions && entry.hasNote)
+        assertFalse(entry.toString().contains("Other"))
+        notes.save(session, edited, "title", "new", SkiConditions(course = "  "))
+        assertEquals(SessionNote(5, "title", "new"), notes.read(session))
+        assertEquals(1, json().get("schema"))
+        assertFalse(json().has("conditions"))
+        assertFalse(SessionHistory.entries(root, privateRoot).single().hasConditions)
+    }
+
+    @Test fun conditionsAloneCanBeSavedClearedAndRemovedWithTheirRecording() {
+        val session = record("time_limit")
+        val removal = SessionRemoval(root, privateRoot)
+        val initial = notes.save(session, SessionNote(), "", "", SkiConditions(weather = SkiWeather.FOG))
+        assertFalse(initial.empty)
+        assertEquals(initial, notes.read(session))
+        val first = removal.preview(session)
+        assertTrue(first.hasConditions && !first.hasNote)
+        assertNull(first.title)
+        val empty = notes.save(session, initial, "", "", SkiConditions())
+        assertTrue(empty.empty)
+        assertEquals(SessionNote(2), notes.read(session))
+        assertEquals(SessionRemoval.Result.UNCHANGED, removal.remove(first))
+        val readded = notes.save(session, empty, "", "", SkiConditions(course = "A"))
+        assertThrows(IllegalStateException::class.java) {
+            notes.save(session, initial, "", "", SkiConditions())
+        }
+        assertEquals(readded, notes.read(session))
+        assertEquals(SessionRemoval.Result.REMOVED, removal.remove(removal.preview(session)))
+        assertFalse(file(session).exists())
+    }
+
+    @Test fun escapedLimitsAndInvalidConditionsCannotReplaceCommittedContent() {
+        val session = record()
+        val field = "\u0001".repeat(60)
+        val limits = SkiConditions(field, field, field)
+        val saved = notes.save(session, SessionNote(), field, "\u0002".repeat(1500), limits)
+        assertEquals(saved, notes.read(session))
+        assertTrue(file(session).length() in 10_000L..16_384L)
+        for (bad in listOf(limits.copy(area = field + "x"), limits.copy(course = "line\nbreak"),
+            limits.copy(skis = "\uD800"))) {
+            assertThrows(IllegalArgumentException::class.java) { notes.save(session, saved, "", "", bad) }
+            assertEquals(saved, notes.read(session))
+        }
+    }
+
+    @Test fun damagedOrUnknownConditionsAreNotOpenedAsBlankAndCannotBeOverwritten() {
+        val session = record()
+        val saved = notes.save(session, SessionNote(), "", "", SkiConditions(area = "kept"))
+        val original = file(session).readText()
+        val variants = listOf(
+            JSONObject(original).put("schema", 1),
+            JSONObject(original).put("schema", 9),
+            JSONObject(original).apply { remove("conditions") },
+            JSONObject(original).put("conditions", SkiConditions().json()),
+            JSONObject(original).apply { getJSONObject("conditions").remove("snow") },
+            JSONObject(original).apply { getJSONObject("conditions").put("weather", "future") },
+            JSONObject(original).apply { getJSONObject("conditions").put("area", 1) },
+            JSONObject(original).apply { getJSONObject("conditions").put("extra", true) }
+        )
+        for (bad in variants) {
+            file(session).writeText(bad.toString())
+            assertTrue(SessionHistory.entries(root, privateRoot).single().unreadable)
+            assertThrows(Exception::class.java) { notes.save(session, saved, "new", "") }
+            assertEquals(bad.toString(), file(session).readText())
+        }
+        file(session).writeText("x".repeat(16385))
+        assertThrows(IllegalArgumentException::class.java) { notes.read(session) }
+        assertTrue(archive(session, false).containsKey("end.json"))
+    }
+
     private fun archive(session: SavedSession, travel: Boolean): Map<String, String> {
         val out = ByteArrayOutputStream()
         MotionArchive.write(session.dir.toPath(), out, travel)
@@ -126,7 +217,8 @@ class SessionNotesTest {
         val extended = archive(session, true)
         assertFalse(standard.containsKey("travel.csv"))
         assertTrue(extended.containsKey("travel.csv"))
-        notes.save(session, SessionNote(), "private-title", "private-memo")
+        notes.save(session, SessionNote(), "private-title", "private-memo",
+            SkiConditions("private-area", "private-course", "private-skis", weather = SkiWeather.FOG))
         assertEquals(standard, archive(session, false))
         assertEquals(extended, archive(session, true))
         assertFalse(session.dir.walk().any { it.name.contains("private-") })
