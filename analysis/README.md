@@ -461,6 +461,20 @@ The grid extends both ways by the target interval within that window only. Phase
 
 For example, switching every two seconds on a one-second grid can give zero phase error and a one-second interval error. A constant 125 ms delay can give zero interval error and a 125 ms phase error. Neither describes skiing ability, speed or live synchronization. Exit 0 returns a report. Exit 2 indicates invalid inputs or a file error.
 
+### Compare two detectors on the same recording
+
+Use one unchanged ZIP and its completed [independent review](#prepare-an-independent-review). Keep the original `source.txt`, `intervals.csv` and `marks.csv` together. Choose the same tolerance before running either detector. This Android example uses a tolerance of 150 ms.
+
+```sh
+python3 -B analysis/compare_detectors.py session.zip --review review \
+  --attitude game-rotation-vector --tolerance-ms 150 --timing zero-crossing
+```
+
+- Select an available attitude channel. Android pairs it with gravity and gyroscope. On iPhone use `--attitude attitude` with gravity and processed rotation rate. An unknown attitude direction stops the comparison. Current live iPhone exports use `unknown`. You can still [check gravity and rotation rate separately](#vertical-rotation-from-angular-rate-and-gravity).
+- The program verifies the review against the ZIP and compiles labels once in a private temporary directory. It runs both existing detectors with the same timing option (default `threshold`) and uses the same evaluation windows and transition marks for both. It deletes the working files on exit. Each stage keeps the limits of its standalone command.
+- Read `attitude` and `gravity_rate` side by side. Each includes the detector version and parameters in `detector`, and the full evaluation in `score`. A gap in one stream can reduce recall. Check how many manual marks fall inside the detector's withheld time, along with timing errors and false positives per minute of walking, stationary time, lift use and handling. A missing denominator produces `null`. A safety stop does not count as a missed turn.
+- Exit 0 returns both aggregate scores. Exit 1 returns both with a detector quality warning. Neither status establishes an accuracy target. Exit 2 returns no comparison, for example if either method cannot run or the files change. Keep the JSON private. The command cannot verify the human observations or prove that a single recording represents other conditions.
+
 ### Compare against a detector
 
 Use a single private recording per run. A transition is the instant an independent observer marks a switch into the next turn, with the direction **after** that switch. Fix the reference windows, times and tolerance before comparing detectors. Use the same elapsed-time origin for all files. Check the recording and alignment manually. This tool cannot tell if the files came from different sessions. A run's activity tag or device rotation sign alone does not establish turn direction.
