@@ -19,6 +19,7 @@ if not devices:
 version, name, udid = max(devices)
 print("Testing", name, "on iOS", ".".join(map(str, version)), file=sys.stderr)
 print(udid)' "$(xcrun --sdk iphonesimulator --show-sdk-version)")
+xcrun simctl bootstatus "$simulator" -b
 xcodebuild -project ios/Phone/SkiMotion.xcodeproj -scheme SkiMotion \
     -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath "$build" \
     -parallel-testing-enabled NO test
