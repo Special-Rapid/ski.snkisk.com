@@ -1,6 +1,10 @@
 #if targetEnvironment(simulator)
 import XCTest
 
+private extension XCUIElement {
+    var readyForTrialTap: Bool { exists && isEnabled && isHittable }
+}
+
 final class SkiMotionUITests: XCTestCase {
     @MainActor
     private func launch(synthetic: Bool, large: Bool = false, recovery: Bool = false) -> XCUIApplication {
@@ -141,9 +145,14 @@ final class SkiMotionUITests: XCTestCase {
 
     @MainActor
     private func checkTrialBeforeRecording(in app: XCUIApplication) {
-        app.buttons["openTrial"].tap()
+        // These two controls are visible without scrolling in the default-size fixture.
+        let open = app.buttons["openTrial"]
+        XCTAssertTrue(open.wait(for: \.readyForTrialTap, toEqual: true, timeout: 6),
+                      "Cannot open the sensor check\n\(app.debugDescription)")
+        open.tap()
         let run = app.buttons["runTrial"]
-        XCTAssertTrue(run.waitForExistence(timeout: 6))
+        XCTAssertTrue(run.wait(for: \.readyForTrialTap, toEqual: true, timeout: 6),
+                      "Cannot start the sensor check\n\(app.debugDescription)")
         run.tap()
         XCTAssertTrue(app.staticTexts["trialRunning"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["trialResult"].waitForExistence(timeout: 12))
