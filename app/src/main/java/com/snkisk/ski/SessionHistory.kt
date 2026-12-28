@@ -9,12 +9,16 @@ import java.util.concurrent.Executors
 object SessionHistory {
     @JvmField val io = Executors.newSingleThreadExecutor()
 
-    data class Entry(val session: SavedSession, val title: String?, val hasNote: Boolean, val unreadable: Boolean)
+    data class Entry(
+        val session: SavedSession, val title: String?, val hasNote: Boolean, val unreadable: Boolean,
+        val hasConditions: Boolean = false
+    )
 
     @JvmStatic fun entries(root: File, privateRoot: File?): List<Entry> = list(root).map { saved ->
         if (!saved.editable) return@map Entry(saved, null, false, false)
         val note = runCatching { SessionNotes(requireNotNull(privateRoot)).read(saved) }.getOrNull()
-        Entry(saved, note?.title?.takeIf { it.isNotBlank() }, note?.empty == false, note == null)
+        Entry(saved, note?.title?.takeIf { it.isNotBlank() }, note?.empty == false, note == null,
+            note?.conditions?.empty == false)
     }
 
     @JvmStatic fun list(root: File): List<SavedSession> =

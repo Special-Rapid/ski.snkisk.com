@@ -51,7 +51,7 @@ internal class MotionSaveDialog(private val activity: QualityActivity, private v
         }
         return "$stamp\n記録時間　$length\n\n$sensors\n\n" +
             "測定値と経過時間、精度、一時停止や頻度の変更を保存します。\n\n" +
-            "記録日時、元のID、GPS、磁場、気圧、端末情報、区間、目印、タイトル、メモは含めません。\n\n" +
+            "記録日時、元のID、GPS、磁場、気圧、端末情報、区間、目印、タイトル、メモ、滑走条件は含めません。\n\n" +
             "動きから行動が分かることがあります。保存先には作成日時が残る場合があります。"
     }
 

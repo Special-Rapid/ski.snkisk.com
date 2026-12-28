@@ -97,6 +97,8 @@ class MotionOnlyZipTest {
         File(gps, "travel.csv").writeText("private")
         File(dir, "annotations.json").writeText("private")
         File(dir, "notes.txt").writeText("private")
+        val notes = SessionNotes(folder.newFolder("noBackup"))
+        notes.save(SavedSession.read(dir), SessionNote(), "", "", SkiConditions(area = "private-hill"))
         fun snapshot() = dir.walk().filter(File::isFile).associate { it.name to it.readText() }
         val original = snapshot()
         val plan = MotionOnlyPlan.inspect(dir)

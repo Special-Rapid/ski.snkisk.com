@@ -41,7 +41,8 @@ internal class SessionRemoval(
     data class Preview(val session: SavedSession, val items: List<Item>, val note: SessionNote?) {
         val bytes get() = items.fold(0L) { size, item -> Math.addExact(size, item.bytes) }
         val title get() = note?.title?.takeIf { it.isNotBlank() }
-        val hasNote get() = note?.empty == false || (note == null && items.any {
+        val hasConditions get() = note?.conditions?.empty == false
+        val hasNote get() = note?.hasText == true || (note == null && items.any {
             it.path.parent.fileName.toString() == "session-notes"
         })
         val hasMarkers get() = items.any { it.path.parent.fileName.toString() == "session-markers" }

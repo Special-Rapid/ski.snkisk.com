@@ -515,7 +515,8 @@ public final class MainActivity extends Activity {
             history.addView(heading);
         }
         TextView summary = new TextView(this);
-        summary.setText(getString(R.string.session_summary, stamp, state, duration));
+        int format = entry.getHasConditions() ? R.string.session_conditions : R.string.session_summary;
+        summary.setText(getString(format, stamp, state, duration));
         summary.setTextColor(INK);
         summary.setTextSize(16);
         summary.setPadding(0, entry.getTitle() == null ? dp(18) : 0, 0, 0);
@@ -534,7 +535,7 @@ public final class MainActivity extends Activity {
         quality.setBackgroundColor(0xffd9eeec);
 
         if (session.getEditable()) {
-            String label = entry.getUnreadable() ? "メモ読込不可" : entry.getHasNote() ? "メモを編集" : "メモを追加";
+            String label = entry.getUnreadable() ? "メモ読込不可" : "メモ・滑走条件";
             Button note = button(details, label, v -> {
                 if (!control.getState().getActive())
                     startActivity(new Intent(this, NoteActivity.class).putExtra("session", name));
