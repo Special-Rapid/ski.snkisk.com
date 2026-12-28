@@ -82,9 +82,15 @@ extension PhoneTests {
         draft.end = "1.000000001"
         precondition(draft.issue(end) != nil)
         draft.end = ReportedInterval.seconds(end)
-        draft.kind = .lift
-        draft.memo = " リフトに乗った区間 "
-        precondition(draft.report(end)?.startNs == tap && draft.report(end)?.memo == "リフトに乗った区間")
+        precondition(IntervalKind.allCases.map { $0.rawValue } == [
+            "stopped", "walking", "preparation", "skiing", "long_turns", "medium_turns", "short_turns",
+            "lift", "transit", "handling", "unknown"
+        ])
+        draft.kind = .mediumTurns
+        precondition(draft.kind.label == "中回り")
+        precondition(draft.report(end)?.kind == .mediumTurns)
+        draft.memo = " 中回りの区間 "
+        precondition(draft.report(end)?.startNs == tap && draft.report(end)?.memo == "中回りの区間")
         let viaUI = try await controller.saveInterval(draft.report(end), id: 5, for: session, expected: loaded)
         try renderNativeFields(IntervalFields(draft: .constant(draft), duration: end, markers: session.markers),
                                "interval-fields", width: 320)

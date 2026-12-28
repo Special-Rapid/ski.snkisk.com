@@ -56,6 +56,35 @@ class IntervalStoreTest {
         assertEquals(8, SessionHistory.list(folder.root).size)
     }
 
+    @Test fun draftsKeepLegacyPositionsAndNewNamesAcrossKindChanges() {
+        val original = listOf("STOPPED", "WALKING", "PREPARATION", "SKIING", "LONG_TURNS",
+            "SHORT_TURNS", "LIFT", "TRANSIT", "HANDLING", "UNKNOWN")
+        original.forEachIndexed { index, name -> assertEquals(name, IntervalKind.fromDraft(null, index)?.name) }
+        IntervalKind.entries.forEach { assertEquals(it, IntervalKind.fromDraft(it.name, 5)) }
+        assertNull(IntervalKind.fromDraft(null, -1))
+        assertNull(IntervalKind.fromDraft(null, 10))
+        assertNull(IntervalKind.fromDraft("unsupported", 0))
+    }
+
+    @Test fun mediumTurnsRoundTripAlongsideExistingKindsWithoutReplacingShortTurns() {
+        val saved = session()
+        fun revise(id: Int?, value: Interval?) =
+            IntervalStore.save(saved, IntervalStore.read(saved), id, value)
+        IntervalKind.entries.forEach { revise(null, first.copy(kind = it)) }
+        val log = IntervalStore.read(saved)
+        assertEquals(IntervalKind.entries, log.current.values.map { it.value!!.kind })
+        val medium = IntervalKind.MEDIUM_TURNS
+        val file = JSONObject(File(saved.dir, "annotations.json").readText())
+        assertEquals("medium_turns", file.getJSONArray("current").getJSONObject(medium.ordinal).getString("kind"))
+        val shortId = IntervalKind.SHORT_TURNS.ordinal + 1
+        revise(shortId, first.copy(kind = medium))
+        revise(medium.ordinal + 1, null)
+        val latest = IntervalStore.read(saved)
+        assertEquals(medium, latest.current.getValue(shortId).value!!.kind)
+        assertFalse(latest.current.containsKey(medium.ordinal + 1))
+        assertEquals(IntervalKind.SHORT_TURNS, latest.history[shortId - 1].value!!.kind)
+    }
+
     @Test fun editsKeepSourceAndOrderingAndExportOnlyTheCommittedDocument() {
         val later = session(timestamp = Instant.EPOCH.plusSeconds(60))
         val saved = session()

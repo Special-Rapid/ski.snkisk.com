@@ -51,7 +51,9 @@ def verify_reported(exporter, recording):
         project(status=1)
         (session / "end.json").write_text(json.dumps(end))
         project(cancel=4, status=3)
-        for _ in range(2):
+        for size in ("long_turns", "short_turns", "medium_turns"):
+            rows[2] = change(3, 1, size, 432109876)
+            log.write_text(json.dumps(original))
             path = project()
             assert path.name.startswith("SkiMotion-Reported-")
             with ZipFile(path) as archive:
@@ -67,7 +69,7 @@ def verify_reported(exporter, recording):
                                       {"start_ns": "1", "end_ns": str(duration),
                                        "kind": "walking", "confidence": "medium"},
                                       {"start_ns": "432109876", "end_ns": str(duration),
-                                       "kind": "long_turns", "confidence": "medium"}]}
+                                       "kind": size, "confidence": "medium"}]}
                 for channel in CHANNELS:
                     assert archive.read(channel + ".csv").splitlines()[1].startswith((token + ",").encode())
                 for name in archive.namelist():
@@ -97,7 +99,8 @@ def verify_reported(exporter, recording):
         draft = root / "draft"
         prepared = json.loads(invoke("prepare_review.py", "--output", draft))
         assert prepared["hints"] == 2 and prepared["status"] == "awaiting_review"
-        assert (draft / "hints.csv").read_text().splitlines()[2].startswith("0.432109876,")
+        hint = (draft / "hints.csv").read_text().splitlines()[2]
+        assert hint.startswith("0.432109876,") and ",medium_turns,medium," in hint
         assert all(len((draft / file).read_text().splitlines()) == 1 for file in ["marks.csv", "intervals.csv"])
         wave = root / "wave"
         invoke("waveform.py", "--output", wave, "--stream", "gravity")

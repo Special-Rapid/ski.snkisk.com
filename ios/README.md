@@ -114,7 +114,7 @@ Markers stay on the phone. All exports, including recovery, omit them. Removing 
 
 ## Self-reported intervals
 
-In 履歴 choose 区間を編集 after a normal or time-limit stop. Enter elapsed seconds with up to nine fractional digits, or pick a marker for either endpoint. The default range is the whole recording. Bounds are exact integer nanoseconds from the start, inclusive at the start and exclusive at the end. Overlaps are allowed. Labels use the same activity and confidence options as Android. Each entry is a self-report about a time range. It cannot establish the timing or direction of a turn.
+In 履歴 choose 区間を編集 after a normal or time-limit stop. Enter elapsed seconds with up to nine fractional digits, or pick a marker for either endpoint. The default range is the whole recording. Bounds are exact integer nanoseconds from the start, inclusive at the start and exclusive at the end. Overlaps are allowed. Labels use the same activity and confidence options as Android, including 大回り (`long_turns`), 中回り (`medium_turns`) and 小回り (`short_turns`). Each entry is a self-report about a time range. It cannot establish the timing or direction of a turn.
 
 The private [interval log](SkiMotion/Export/IntervalLog.swift) in `intervals.json` holds the recording ID, duration, method and ordered revisions. Each revision contains the change time, operation and original creation number. Additions and edits include the full interval and optional memo of up to 256 UTF-16 code units. Deleting an interval keeps its past content in 変更履歴. Removing the recording deletes the log as well. The app limits the log to 512 revisions and 1 MiB. At the revision limit it becomes read-only.
 

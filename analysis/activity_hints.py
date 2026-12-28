@@ -7,7 +7,7 @@ from uuid import UUID
 from session_quality import number, read_json, require, SECOND
 
 
-KINDS = {"stopped", "walking", "preparation", "skiing", "long_turns", "short_turns",
+KINDS = {"stopped", "walking", "preparation", "skiing", "long_turns", "medium_turns", "short_turns",
          "lift", "transit", "handling", "unknown"}
 CONFIDENCE = {"unknown", "low", "medium", "high"}
 CHANGE = {"revision", "id", "action", "at_utc"}

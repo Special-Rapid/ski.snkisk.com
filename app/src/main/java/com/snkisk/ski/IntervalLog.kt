@@ -3,8 +3,15 @@ package com.snkisk.ski
 import java.math.BigDecimal
 import java.time.Instant
 
-enum class IntervalKind {
-    STOPPED, WALKING, PREPARATION, SKIING, LONG_TURNS, SHORT_TURNS, LIFT, TRANSIT, HANDLING, UNKNOWN
+enum class IntervalKind(private val oldPosition: Int? = null) {
+    STOPPED(0), WALKING(1), PREPARATION(2), SKIING(3), LONG_TURNS(4), MEDIUM_TURNS, SHORT_TURNS(5),
+    LIFT(6), TRANSIT(7), HANDLING(8), UNKNOWN(9);
+
+    companion object {
+        // Older editor drafts used the spinner position. Saved interval logs have always used names.
+        fun fromDraft(name: String?, position: Int): IntervalKind? =
+            if (name != null) entries.find { it.name == name } else entries.find { it.oldPosition == position }
+    }
 }
 
 enum class Confidence { UNKNOWN, LOW, MEDIUM, HIGH }
