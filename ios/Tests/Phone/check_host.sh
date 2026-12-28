@@ -1,7 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
-scratch="$PWD/ios/build/phone-tests"
+# Isolate each build so a previous toolchain's layout cannot affect detection.
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/ski-phone.XXXXXXXX")"
+trap 'rm -r -- "$scratch" </dev/null' EXIT
 swift build --package-path ios --scratch-path "$scratch" -c release --product ArchiveChecks
 release="$scratch/release"
 # The Swift Build engine emits one object per module alongside its swiftmodule.
