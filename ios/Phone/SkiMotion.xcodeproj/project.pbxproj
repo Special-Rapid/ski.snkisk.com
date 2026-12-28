@@ -11,6 +11,8 @@
 		0F80561895CEE648C879B1BD /* PhoneModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10EAD9AD20E9647CFD592ACC /* PhoneModel.swift */; };
 		AAD8E7A938258DBFAD67B989 /* DevicePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C93C765688E1EA3EB1B33F /* DevicePanel.swift */; };
 		0739CBB6A830504D4A223C92 /* MarkerPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */; };
+		A635082C387794F029241E25 /* TravelPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A635082C387794F029241E26 /* TravelPanel.swift */; };
+		A635082C387794F029241E23 /* LocationInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = A635082C387794F029241E24 /* LocationInput.swift */; };
 		5D4B371CBF7C4F2ABFE3750B /* IntervalPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D4B371CBF7C4F2ABFE3750C /* IntervalPanel.swift */; };
 		BA3CABC4AFB44FA394CEA074 /* IntervalShareView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA3CABC4AFB44FA394CEA075 /* IntervalShareView.swift */; };
 		5D4B371CBF7C4F2ABFE37509 /* IntervalFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D4B371CBF7C4F2ABFE3750A /* IntervalFields.swift */; };
@@ -56,6 +58,8 @@
 		10EAD9AD20E9647CFD592ACC /* PhoneModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhoneModel.swift; sourceTree = "<group>"; };
 		28C93C765688E1EA3EB1B33F /* DevicePanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevicePanel.swift; sourceTree = "<group>"; };
 		5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MarkerPanel.swift; sourceTree = "<group>"; };
+		A635082C387794F029241E26 /* TravelPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TravelPanel.swift; sourceTree = "<group>"; };
+		A635082C387794F029241E24 /* LocationInput.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocationInput.swift; sourceTree = "<group>"; };
 		5D4B371CBF7C4F2ABFE3750C /* IntervalPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IntervalPanel.swift; sourceTree = "<group>"; };
 		BA3CABC4AFB44FA394CEA075 /* IntervalShareView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IntervalShareView.swift; sourceTree = "<group>"; };
 		5D4B371CBF7C4F2ABFE3750A /* IntervalFields.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IntervalFields.swift; sourceTree = "<group>"; };
@@ -142,6 +146,8 @@
 				10EAD9AD20E9647CFD592ACC /* PhoneModel.swift */,
 				28C93C765688E1EA3EB1B33F /* DevicePanel.swift */,
 				5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */,
+				A635082C387794F029241E26 /* TravelPanel.swift */,
+				A635082C387794F029241E24 /* LocationInput.swift */,
 				5D4B371CBF7C4F2ABFE3750C /* IntervalPanel.swift */,
 				BA3CABC4AFB44FA394CEA075 /* IntervalShareView.swift */,
 				5D4B371CBF7C4F2ABFE3750A /* IntervalFields.swift */,
@@ -311,6 +317,8 @@
 				0F80561895CEE648C879B1BD /* PhoneModel.swift in Sources */,
 				AAD8E7A938258DBFAD67B989 /* DevicePanel.swift in Sources */,
 				0739CBB6A830504D4A223C92 /* MarkerPanel.swift in Sources */,
+				A635082C387794F029241E25 /* TravelPanel.swift in Sources */,
+				A635082C387794F029241E23 /* LocationInput.swift in Sources */,
 				5D4B371CBF7C4F2ABFE3750B /* IntervalPanel.swift in Sources */,
 				BA3CABC4AFB44FA394CEA074 /* IntervalShareView.swift in Sources */,
 				5D4B371CBF7C4F2ABFE37509 /* IntervalFields.swift in Sources */,
@@ -510,6 +518,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Ski Motion";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "選んだ記録で速度と進行方向を測るため、アプリの使用中に正確な位置情報を使います。緯度と経度は保存しません。";
 				INFOPLIST_KEY_NSMotionUsageDescription = "動きを振り返るため、端末の傾き・加速度・角速度を測ります。選択時は磁場、相対高度と気圧も測ります。記録は端末に保存します。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -538,6 +547,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Ski Motion";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "選んだ記録で速度と進行方向を測るため、アプリの使用中に正確な位置情報を使います。緯度と経度は保存しません。";
 				INFOPLIST_KEY_NSMotionUsageDescription = "動きを振り返るため、端末の傾き・加速度・角速度を測ります。選択時は磁場、相対高度と気圧も測ります。記録は端末に保存します。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

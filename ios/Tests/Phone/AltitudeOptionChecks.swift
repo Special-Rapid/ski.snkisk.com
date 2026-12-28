@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-private final class PhoneAltitudeInput: AltitudePermissionSource, @unchecked Sendable {
+final class PhoneAltitudeInput: AltitudePermissionSource, @unchecked Sendable {
     private let lock = NSLock()
     private var state: AltitudeAccess = .undecided
     private var query: (@Sendable () -> Void)?
