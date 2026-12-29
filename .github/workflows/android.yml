@@ -32,7 +32,7 @@ jobs:
           plutil -lint ios/SkiMotion/PrivacyInfo.xcprivacy
           xcrun --sdk iphonesimulator swiftc -swift-version 6 -warnings-as-errors \
             -target arm64-apple-ios16.0-simulator -parse-as-library -emit-library \
-            ios/SkiMotion/Recording/*.swift -o "$RUNNER_TEMP/libSkiRecording.dylib"
+            ios/SkiMotion/Recording/*.swift ios/SkiMotion/Export/TravelLog.swift -o "$RUNNER_TEMP/libSkiRecording.dylib"
       - name: Compile the archive library for the iOS Simulator
         working-directory: ios
         run: |

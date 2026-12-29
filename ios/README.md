@@ -182,6 +182,16 @@ The four ZIP entries include one CSV, metadata, the active capability and a term
 
 The new schema 6 ZIP contains only `altimeter.csv`, `metadata.json`, `end.json` and `sensor-capabilities.json`. It uses a fresh ID and relative times. The other four share options continue to exclude this channel. Keep the original and the ZIP private. See the [offline transfer, replay and waveform checks](../analysis/README.md#paired-iphone-altitude-and-pressure). Choose 相対高度と気圧だけを共有 in history and confirm the contents before choosing a destination. This option is separate from the four processed channels and the other optional sensors. [Phone checks](Tests/Phone/AltitudeOptionChecks.swift) simulate authorization, denial, timeout, interruptions, invalid summaries, cancellation and removal. Verify the real permission prompt, readings and share sheet on a device.
 
+### Separate speed and course export
+
+Choose 速度と進行方向だけを共有 on a completed recording. The alert names the total, valid and held counts and any early stop. It explains the inclusion of unavailable raw values and the potential to infer movement. Cancel to leave the original untouched without preparing any file. On confirmation the app takes exclusive access, rechecks session identity and the displayed summary, then prepares only the travel ZIP. Closing the system share sheet discards the temporary ZIP. Copies that were already saved elsewhere remain.
+
+The library exposes `SessionArchive.writeTravel(session:in:confirmed:cancelled:)`. Require a normal or time-limit stop, a travel selection and a confirmed, nonempty travel summary. The same writer validates the sequence, original session ID, monotonic receipt offsets, UTC correspondence, estimated times, independent validity flags and counts before committing the ZIP. A failed write, summary disagreement or incomplete final line prevents export.
+
+The share prompt and ZIP distinguish `finished`, `silent`, `limitReached` and `interrupted`. An interruption can leave usable observations. The specific cause, including a low storage condition or permission change, stays in the phone's history.
+
+The schema 9 ZIP contains exactly `metadata.json`, `end.json` and `travel.csv`. Each export gets a fresh session ID. Rows preserve raw fields, validity, optional source flags, receipt times and estimated measurement offsets. Held observations have an empty estimate and keep their timing reason. No private datetimes, coordinates, motion channels, notes, interval history or device state are included. Never join independent ZIPs by filename, duration or matching row numbers. Run the [PC checks](../analysis/README.md#iphone-speed-and-course) on the separate output.
+
 ### Recover a recording without an end marker
 
 For a recording with no end marker, history offers 回収できる範囲を確認. It prepares a temporary ZIP on this phone. The preview shows the number of aligned frames, the last observed offset, why recovery stopped and any excluded or flagged frames. Review the limitations before choosing 回収用ZIPを共有 to open the system share sheet. 共有せずに閉じる discards the temporary projection. Keep the original because the missing interval cannot be measured.

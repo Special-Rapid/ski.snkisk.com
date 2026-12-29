@@ -13,6 +13,8 @@ struct SavedSessionRow: View {
     var requestReports: (() -> Void)? = nil
     var checkingReports = false
     var preparingSensor: ShareSensor?
+    var requestTravel: (() -> Void)?
+    var preparingTravel = false
     var inspect: (() -> Void)? = nil
     var inspecting = false
     var recover: (() -> Void)?
@@ -194,6 +196,8 @@ struct SavedSessionRow: View {
                     ProgressView()
                     if checkingReports {
                         Text("共有する区間を確認中")
+                    } else if preparingTravel {
+                        Text("速度と進行方向のZIPを作成中")
                     } else if session.canRecover {
                         Text("回収できる範囲を確認中")
                     } else {
@@ -225,6 +229,14 @@ struct SavedSessionRow: View {
                         }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
                             .accessibilityIdentifier("export" + sensor.summaryName.capitalized)
                     }
+                }
+                if session.canShareTravel, let requestTravel {
+                    Button(action: requestTravel) {
+                        Label("速度と進行方向だけを共有", systemImage: "square.and.arrow.up")
+                            .font(.headline).frame(minHeight: 44)
+                            .multilineTextAlignment(.leading)
+                    }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
+                        .accessibilityIdentifier("exportTravel")
                 }
                 if session.canShare(.altimeter) {
                     Button { request(.altimeter) } label: {

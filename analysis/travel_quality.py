@@ -1,4 +1,4 @@
-"""Inspect the optional Android travel pair locally, reporting counts and durations only."""
+"""Inspect the optional Android travel pair or iPhone travel ZIP locally, reporting counts and durations only."""
 import csv
 import json
 import math
@@ -8,6 +8,7 @@ import time
 from zipfile import BadZipFile, ZipFile
 import zlib
 
+import iphone_travel
 from private_args import PrivateParser
 from replay import ANDROID
 from session_quality import (CLEAN_ENDS, SECOND, checked_members, number, read_csv,
@@ -176,6 +177,8 @@ def inspect(source):
         names = set(checked_members(archive))
         limit(len(names) <= MAX_FILES)
         meta = read_json(archive, "metadata.json")
+        if meta.get("source") == iphone_travel.SOURCE:
+            return iphone_travel.inspect(archive, names, meta, deadline)
         require(type(meta["schema"]) is int and meta["schema"] == 1
                 and meta["source"] == ANDROID and meta["clock"] == "elapsedRealtimeNanos")
         if not names & NAMES:
@@ -197,14 +200,14 @@ def inspect(source):
 
 def main(argv=None):
     parser = PrivateParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("archive", type=Path, help="Android session ZIP")
+    parser.add_argument("archive", type=Path, help="Android session ZIP or iPhone travel ZIP")
     args = parser.parse_args(argv)
     try:
         with args.archive.open("rb") as source:
             report = inspect(source)
     except (ValueError, OSError, BadZipFile, RuntimeError, TypeError, KeyError, csv.Error,
             EOFError, OverflowError, zlib.error):
-        print("Cannot check travel data. Check the Android ZIP, recording end and travel files.", file=sys.stderr)
+        print("Cannot check travel data. Check the session ZIP, recording end and travel files.", file=sys.stderr)
         return 2
     print(json.dumps(report, allow_nan=False, indent=2, sort_keys=True))
     return 1 if report["issues"] else 0

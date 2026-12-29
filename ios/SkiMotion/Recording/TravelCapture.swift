@@ -1,5 +1,8 @@
 import Dispatch
 import Foundation
+#if canImport(SkiMotionArchive)
+import SkiMotionArchive
+#endif
 
 /// A serial control queue starts and stops the source. The separate bounded disk
 /// queue may drain after motion stops but cannot delay admission of motion frames.

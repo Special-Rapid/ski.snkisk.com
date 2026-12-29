@@ -95,7 +95,7 @@ if __name__ == "__main__":
             ("RecordingTests.swift", ["SessionWriter.swift", "DeviceStatus.swift"], verify),
             ("CaptureTests.swift", ["SessionWriter.swift", "DeviceStatus.swift", "SessionMarkers.swift",
                                     "MotionCapture.swift", "SensorCapture.swift", "AltitudeCapture.swift",
-                                    "TravelWriter.swift", "TravelCapture.swift"], verify_capture),
+                                    "../Export/TravelLog.swift", "TravelWriter.swift", "TravelCapture.swift"], verify_capture),
         ]:
             helpers = []
             if harness == "CaptureTests.swift":
@@ -107,7 +107,7 @@ if __name__ == "__main__":
                                     stdout=subprocess.PIPE, timeout=60)
             paths = [Path(folder) / line for line in result.stdout.splitlines()]
             if harness == "CaptureTests.swift":
-                session, acceleration, sensors, altitude = paths
+                session, acceleration, sensors, altitude, travel = paths
                 if exporter:
                     from check_export import verify_acceleration_export, verify_sensor_exports, verify_altitude_exclusion
                     verify_acceleration_export(exporter, acceleration)
@@ -115,6 +115,8 @@ if __name__ == "__main__":
                     verify_altitude_exclusion(exporter, altitude)
                     from check_altimeter import verify_altimeter_export
                     verify_altimeter_export(exporter, altitude)
+                    from check_travel import verify_travel
+                    verify_travel(exporter, travel)
             else:
                 session, = paths
             check(session)

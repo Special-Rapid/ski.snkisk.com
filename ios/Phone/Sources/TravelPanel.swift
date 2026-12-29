@@ -1,3 +1,4 @@
+import SkiMotionArchive
 import SwiftUI
 
 extension TravelStatus {
@@ -117,7 +118,7 @@ struct SavedTravel: View {
                         Text("時刻を確認できず保留した測定が \(summary.held) 件あります。")
                             .foregroundStyle(palette.warning)
                     }
-                    Text("速度と進行方向は端末内にだけ保存します。")
+                    Text("通常のZIPに速度と進行方向は含まれません。")
                 }
             } else {
                 Text("速度と進行方向の保存を確認できません。").foregroundStyle(palette.warning)
