@@ -7,13 +7,15 @@ private extension XCUIElement {
 
 final class SkiMotionUITests: XCTestCase {
     @MainActor
-    private func launch(synthetic: Bool, large: Bool = false, recovery: Bool = false) -> XCUIApplication {
+    private func launch(synthetic: Bool, large: Bool = false, recovery: Bool = false,
+                        travelError: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
         if synthetic { app.launchArguments.append("-ski-synthetic-fixture") }
         if large { app.launchArguments.append("-ski-large-fixture") }
         if recovery { app.launchArguments.append("-ski-recovery-fixture") }
+        if travelError { app.launchArguments.append("-ski-travel-error-fixture") }
         app.launch()
         XCTAssertTrue(app.buttons["capture"].waitForExistence(timeout: 15))
         return app
@@ -281,7 +283,17 @@ final class SkiMotionUITests: XCTestCase {
 
     @MainActor
     func testTravelRequiresSelectionAfterPermission() {
-        let app = launch(synthetic: true, large: true)
+        checkTravelSharing(interrupted: false)
+    }
+
+    @MainActor
+    func testTravelInterruptionKeepsReasonInHistory() {
+        checkTravelSharing(interrupted: true)
+    }
+
+    @MainActor
+    private func checkTravelSharing(interrupted: Bool) {
+        let app = launch(synthetic: true, large: true, travelError: interrupted)
         let permission = app.buttons["travelAccess"]
         XCTAssertTrue(permission.waitForExistence(timeout: 8))
         permission.tap()
@@ -289,16 +301,17 @@ final class SkiMotionUITests: XCTestCase {
         selectOption(option)
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app)
-        expectSensor("travelLive", text: "測定中", in: app)
+        expectSensor("travelLive", text: interrupted ? "測位エラー" : "測定中", in: app)
         app.buttons["capture"].tap()
         expectStatus("記録を保存しました", in: app)
-        expectSensor("travelResult", text: "保存しました", in: app)
+        expectSensor("travelResult", text: interrupted ? "測位エラー" : "保存しました", in: app)
         XCTAssertTrue(option.waitForExistence(timeout: 8))
         XCTAssertFalse(option.isSelected)
         openSensorHistory(in: app)
         let details = app.descendants(matching: .any)["travelDetails"]
         XCTAssertTrue(details.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(details.label.contains("速度 1 件") && details.label.contains("進行方向 0 件"), details.label)
+        XCTAssertEqual(details.label.contains("測位エラー"), interrupted)
         let dedicated = app.buttons["exportTravel"]
         XCTAssertTrue(dedicated.waitForExistence(timeout: 8), app.debugDescription)
         dedicated.tap()
@@ -306,6 +319,10 @@ final class SkiMotionUITests: XCTestCase {
         XCTAssertTrue(travel.waitForExistence(timeout: 8))
         let scope = NSPredicate(format: "label CONTAINS %@", "移動の様子")
         XCTAssertTrue(travel.staticTexts.matching(scope).firstMatch.exists)
+        let warning = NSPredicate(format: "label CONTAINS %@", "停止理由は共有しません")
+        XCTAssertEqual(travel.staticTexts.matching(warning).firstMatch.exists, interrupted)
+        let cause = NSPredicate(format: "label CONTAINS %@", "測位エラー")
+        XCTAssertFalse(travel.staticTexts.matching(cause).firstMatch.exists)
         travel.buttons["キャンセル"].tap()
         app.buttons["export"].tap()
         let normal = app.alerts["記録のZIPを作成しますか？"]

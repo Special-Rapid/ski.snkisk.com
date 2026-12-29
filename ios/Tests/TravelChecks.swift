@@ -174,7 +174,8 @@ extension CaptureTests {
         precondition(lowInput.stopped.wait(timeout: .now() + 5) == .success)
         low.send(5.1)
         low.run.stop()
-        try travelSummary(low, low.expect(.stopped, 6), .lowStorage, 1)
+        let underReserve = try travelSummary(low, low.expect(.stopped, 6), .lowStorage, 1)
+        precondition(underReserve.exportStatus == .interrupted && underReserve.canExport)
     }
 
     private static func travelDisk(_ parent: URL) throws {

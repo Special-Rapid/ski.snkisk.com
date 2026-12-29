@@ -1,4 +1,5 @@
 import Foundation
+import SkiMotionArchive
 import SwiftUI
 import ZIPFoundation
 
@@ -232,7 +233,26 @@ extension PhoneTests {
         try JSONSerialization.data(withJSONObject: fields).write(to: summary)
         let partial = SavedSession(directory: row.id)
         let message = ShareRequest(session: partial, sensor: nil, travelOnly: true)
-        precondition(partial.canShareTravel && message.message.contains("測位を完了できませんでした"))
+        precondition(partial.canShareTravel && message.message.contains("停止理由は共有しません"))
+        precondition(!message.message.contains(TravelStatus.reducedAccuracy.message))
+        fields["status"] = "lowStorage"
+        try JSONSerialization.data(withJSONObject: fields).write(to: summary)
+        let low = SavedSession(directory: row.id)
+        precondition(low.canShareTravel && low.travel?.status == .lowStorage)
+        let limited = ShareRequest(session: low, sensor: nil, travelOnly: true)
+        precondition(limited.message == message.message && !limited.message.contains("空き容量"))
+        let saved = SavedSessionRow(session: low, busy: false, preparing: false, request: { _ in }, cancel: {},
+                                    requestTravel: {}, inspect: {})
+        try render(saved.padding().background(PhonePalette(.dark).background), "travel-stop-history",
+                   width: 320, dark: true, size: .accessibility3)
+        let notice = Text(limited.message).foregroundStyle(PhonePalette(.light).ink)
+        try render(notice.padding().background(PhonePalette(.light).background), "travel-stop-message",
+                   width: 320, size: .accessibility3)
+        // A change to another private reason invalidates the selection even
+        // when the resulting share prompt would be identical.
+        model.exportTravel(partial)
+        try await waitFor { model.preparing == nil }
+        precondition(model.error != nil && model.share == nil)
         model.exportTravel(row)
         try await waitFor { model.preparing == nil }
         precondition(model.error != nil && model.share == nil)

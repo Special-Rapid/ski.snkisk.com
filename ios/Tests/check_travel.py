@@ -82,10 +82,25 @@ def verify_travel(exporter, original):
         partial = export()
         inspect(partial, "silent")
         assert "no_recent_reading" in tool("travel_quality.py", partial, 1)["issues"]
-        summary.write_text(json.dumps({**report, "status": "notAuthorized"}))
-        revoked = export()
-        inspect(revoked, "notAuthorized")
-        assert "subscription_ended" in tool("travel_quality.py", revoked, 1)["issues"]
+        # The shared members must be identical for the same readings regardless
+        # of the local cause, apart from the independent ID on each export.
+        interrupted = None
+        for cause in ("lowStorage", "sensorError", "overloaded", "notAuthorized",
+                      "reducedAccuracy", "unavailable", "clockChanged"):
+            summary.write_text(json.dumps({**report, "status": cause}))
+            saved = export()
+            fresh = inspect(saved, "interrupted")
+            assert json.loads(summary.read_text())["status"] == cause
+            with ZipFile(saved) as archive:
+                members = {name: archive.read(name).replace(fresh.encode(), b"ID")
+                           for name in archive.namelist()}
+            if interrupted is None:
+                interrupted = members
+            assert members == interrupted
+            assert all(cause.encode() not in data for data in members.values())
+            quality = tool("travel_quality.py", saved, 1)
+            assert quality["terminal"] == "interrupted" and "subscription_ended" in quality["issues"]
+            assert cause not in json.dumps(quality) and cause not in json.dumps(tool("verify_backup.py", saved, 0))
         summary.write_text(json.dumps(report))
 
         def reject(name, changes):

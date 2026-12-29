@@ -13,8 +13,7 @@ SOURCE = "iOS Core Location"
 COLUMNS = ("session_id", "sequence", "estimated_elapsed_ns", "received_elapsed_ns", "timing",
            "speed_mps", "speed_accuracy_mps", "speed_valid", "course_deg", "course_accuracy_deg",
            "course_valid", "horizontal_accuracy_m", "simulated", "accessory")
-STATES = {"finished", "silent", "notAuthorized", "reducedAccuracy", "unavailable",
-          "sensorError", "overloaded", "lowStorage", "clockChanged", "limitReached"}
+STATES = {"finished", "silent", "interrupted", "limitReached"}
 HELD = ("future", "stale", "duplicate", "reversed")
 SILENCE = 30 * SECOND
 ROW_LIMIT = 100_000

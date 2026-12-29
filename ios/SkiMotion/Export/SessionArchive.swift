@@ -393,7 +393,7 @@ extension SessionArchive {
               let duration = Int64(end.elapsed_ns), (1...10_800_000_000_000).contains(duration),
               (1...2_000_000).contains(end.frames), end.samples == end.frames * channels.count,
               (0...end.frames).contains(end.timing_warnings),
-              confirmed.canExport, confirmed.sessionID == fields.session_id,
+              let exportStatus = confirmed.exportStatus, confirmed.sessionID == fields.session_id,
               try load(TravelSummary.self, "travel", from: source) == confirmed else {
             throw ArchiveFailure.incompleteSession
         }
@@ -413,7 +413,7 @@ extension SessionArchive {
         ])
         try writeJSON("end", in: work, fields: [
             "reason": end.reason, "elapsed_ns": String(duration), "samples": confirmed.rows,
-            "travel_status": confirmed.status.rawValue, "held": confirmed.held,
+            "travel_status": exportStatus.rawValue, "held": confirmed.held,
             "valid_speed": confirmed.speeds, "valid_course": confirmed.courses
         ])
         try pack(members: ["metadata.json", "end.json", "travel.csv"], in: work, to: staged, check: check)

@@ -50,7 +50,27 @@ public struct TravelSummary: Codable, Sendable, Equatable {
             && (status != .notStarted || rows == 0)
     }
 
-    public var canExport: Bool { rows > 0 && status != .writeFailed && consistent(with: sessionID) }
+    public enum ExportStatus: String, Sendable {
+        case finished, silent, interrupted, limitReached
+    }
+
+    /// Neither the archive nor the share prompt should reveal why an input
+    /// stopped due to device conditions. Keep those details in local history.
+    public var exportStatus: ExportStatus? {
+        guard rows > 0, consistent(with: sessionID) else { return nil }
+        switch status {
+        case .finished: return .finished
+        case .silent: return .silent
+        case .limitReached: return .limitReached
+        case .notAuthorized, .reducedAccuracy, .unavailable, .sensorError,
+             .overloaded, .lowStorage, .clockChanged:
+            return .interrupted
+        case .waiting, .receiving, .notStarted, .writeFailed:
+            return nil
+        }
+    }
+
+    public var canExport: Bool { exportStatus != nil }
 }
 
 /// The recorder and the exporter must agree on every private observation,

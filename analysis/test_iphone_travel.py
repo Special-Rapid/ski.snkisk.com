@@ -56,7 +56,7 @@ class IPhoneTravelTests(unittest.TestCase):
         first = sample(speed_accuracy_mps="-1", speed_valid="false", simulated="true")
         second = sample(sequence="2", timing="duplicate", estimated_elapsed_ns="",
                         course_valid="false", speed_valid="false")
-        end = dict(END, valid_speed=0, valid_course=1, held=1, travel_status="notAuthorized")
+        end = dict(END, valid_speed=0, valid_course=1, held=1, travel_status="interrupted")
         report = travel_quality.inspect(make(first, second, end=end))
         self.assertEqual(report["timing"], {"estimated": 1, "duplicate": 1})
         self.assertEqual(report["issues"], ["subscription_ended", "held_measurements", "missing_fields", "simulated"])
@@ -96,11 +96,17 @@ class IPhoneTravelTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 travel_quality.inspect(data)
 
+    def test_device_stop_details_are_not_export_states(self):
+        for detail in ("lowStorage", "notAuthorized", "reducedAccuracy", "unavailable",
+                       "sensorError", "overloaded", "clockChanged"):
+            with self.subTest(detail=detail), self.assertRaises(ValueError):
+                travel_quality.inspect(make(end=dict(END, travel_status=detail)))
+
     def test_copy_check_separates_quality_from_transfer(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "private-trip.zip"
             copy = path.with_name("second.zip")
-            path.write_bytes(make(end=dict(END, travel_status="clockChanged")).getvalue())
+            path.write_bytes(make(end=dict(END, travel_status="interrupted")).getvalue())
             copy.write_bytes(path.read_bytes())
             result, code = verify_backup.verify(path, copy)
             self.assertEqual(code, 0)

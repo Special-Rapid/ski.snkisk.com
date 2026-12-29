@@ -39,10 +39,17 @@ struct ShareRequest: Sendable {
 
     var message: String {
         if travelOnly {
-            guard let travel = session.travel else { return "測位の保存内容を確認できません。" }
+            guard let travel = session.travel, let status = travel.exportStatus else {
+                return "測位の保存内容を確認できません。"
+            }
+            let notice = switch status {
+            case .finished: ""
+            case .interrupted: "測位は途中で終了しました。停止理由は共有しません。\n"
+            case .silent, .limitReached: "\(travel.status.message)。\n"
+            }
             return "全\(travel.rows)件。速度は\(travel.speeds)件、進行方向は\(travel.courses)件が有効です。"
                 + "時刻の保留は\(travel.held)件です。\n"
-                + (travel.status == .finished ? "" : "測位を完了できませんでした。\(travel.status.message)。\n")
+                + notice
                 + "無効な値も含め、経過時間、精度、測位の出所を共有します。移動の様子が推測されることがあります。"
                 + "緯度・経度、日時、ほかのセンサー、区間、メモは含みません。"
         }

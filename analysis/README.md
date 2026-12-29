@@ -151,7 +151,7 @@ The first command checks the transfer, including the ZIP CRC, exact members, ID,
 
 - Monotonic receipt offsets can be equal for a batch. Estimated measurement offsets must increase and be no more than five seconds before receipt. Held rows have empty estimates. The report includes the largest interval between estimates and the recording boundaries. Intervals of 30 seconds or more require review.
 - Speeds use m/s and course uses degrees. Both require nonnegative horizontal accuracy in meters. Speed and course each require a valid accuracy in their own unit. Negative values are unavailable. A speed of zero and a course of zero are both valid. Simulated and accessory flags can be unknown.
-- Partial data retains its terminal reason. Check for lost permission, reduced accuracy, stale fixes, clock corrections and simulation. UTC is absent, so the PC cannot independently reconstruct the device's wall-clock checks or verify field accuracy.
+- The ZIP reports `finished`, `silent`, `limitReached` or `interrupted`. Several causes of an early stop share the `interrupted` status. Inspect the original iPhone history for details. UTC is absent, so the PC cannot independently reconstruct the device's wall-clock checks or verify field accuracy.
 
 ## Replay and comparison
 

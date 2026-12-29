@@ -113,6 +113,7 @@ private final class SimulatorTravel: TravelSource, Sendable {
         receive(.fix(TravelFix(measured: stamp.utc, receipt: stamp,
                                speed: 0, speedAccuracy: 1, course: -1, courseAccuracy: -1,
                                horizontalAccuracy: 9, simulated: true, accessory: false)))
+        if CommandLine.arguments.contains("-ski-travel-error-fixture") { receive(.failure) }
     }
 
     func stopTravel() {}
