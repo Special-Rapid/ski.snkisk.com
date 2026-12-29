@@ -506,6 +506,23 @@ python3 -B analysis/compare_detectors.py session.zip --review review \
 - Read `attitude` and `gravity_rate` side by side. Each includes the detector version and parameters in `detector`, and the full evaluation in `score`. A gap in one stream can reduce recall. Check how many manual marks fall inside the detector's withheld time, along with timing errors and false positives per minute of walking, stationary time, lift use and handling. A missing denominator produces `null`. A safety stop does not count as a missed turn.
 - Exit 0 returns both aggregate scores. Exit 1 returns both with a detector quality warning. Neither status establishes an accuracy target. Exit 2 returns no comparison, for example if either method cannot run or the files change. Keep the JSON private. The command cannot verify the human observations or prove that a single recording represents other conditions.
 
+### Compare detectors across separate runs
+
+Keep tuning recordings out of the evaluation set. For each independent descent, choose one short local key (1–32 lowercase ASCII letters, digits, underscores or hyphens, starting with a letter or digit). Use the **same key** for captures or excerpts of that descent, even on different phones. Compare one platform and one attitude stream per command. Use the same timing rule and tolerance for every evaluation.
+
+```sh
+python3 -B analysis/compare_runs.py --attitude game-rotation-vector \
+  --tolerance-ms 150 --timing zero-crossing \
+  --tuning practice practice.zip \
+  --run run1 first.zip review-first --run run2 second.zip review-second
+```
+
+- Add `--run KEY ZIP REVIEW` once per evaluated recording. Use the original completed [worksheets](#prepare-an-independent-review) for that exact ZIP. The optional, repeatable `--tuning KEY ZIP` checks for overlap but does not score those recordings. Declare all relevant tuning inputs for this check. A single evaluation is useful for verifying the totals but says nothing about performance on other runs.
+- The command rejects a repeated key, recording ID or identical set of replayed measurement times and values across all three selected streams. It ignores receipt times, annotations, equivalent quaternion signs and the name of the archive when checking the readings. A fresh export ID does not make a recording independent. Different cuts, reprocessed values or phones can escape this check. Independent recordings with exactly the same readings can be rejected. Pick distinct runs and review the grouping yourself.
+- Each run uses both detectors and its own verified windows. The report adds event counts, durations, direction matrices and integer timing error sums before calculating rates and means. A long run can contribute more events. Each activity uses its own exposure time. Intervals never cross windows or recordings. Unknown direction, held-back measurements, safety stops and zero denominators keep the [single-recording rules](#compare-against-a-detector).
+- JSON includes only aggregate results, algorithm versions, fixed settings and warning counts. The command omits keys, fingerprints, file names and individual times. Keep the results private. Exit 0 returns totals, 1 returns totals with detector warnings, 2 stops the entire batch and 130 means cancellation. An unknown iPhone attitude direction prevents the comparison.
+- The batch accepts up to 24 recordings including tuning, 2 GiB of ZIPs, 4 GiB expanded, and 16 million selected rows at the overlap check. It checks a 900-second time budget between stages and during overlap checks. Each individual comparison retains its own limits and runs in a private temporary directory.
+
 ### Compare against a detector
 
 Use a single private recording per run. A transition is the instant an independent observer marks a switch into the next turn, with the direction **after** that switch. Fix the reference windows, times and tolerance before comparing detectors. Use the same elapsed-time origin for all files. Check the recording and alignment manually. This tool cannot tell if the files came from different sessions. A run's activity tag or device rotation sign alone does not establish turn direction.
