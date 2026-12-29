@@ -77,6 +77,10 @@ The writer buffers up to 64 pending observations and saves at most 100,000 rows.
 
 ### Space for recording
 
+Before starting, 保存量の目安 shows a planning estimate for 30 minutes and two hours. The app budgets 256 bytes per row at the selected rate for each of the four motion streams and each selected independent sensor. The paired altitude row uses 256 bytes and speed and course use 768 bytes per event, both assuming 10 events per second. Actual event rates and row lengths vary. Add 10 MiB for metadata and other small files, then round up to whole MiB. ZIP creation and copies need extra space.
+
+The phone reads free space off the main thread when the recorder appears or returns to the foreground, including after closing history. Only the latest request can update the idle display. Warnings account for the 64 MiB recording reserve or 96 MiB when optional inputs are selected. Estimates never block a start. Unknown space stays unknown.
+
 The app checks [available capacity for important usage](https://developer.apple.com/documentation/foundation/checking-volume-storage-capacity) on the volume holding the private records. A reading below 128 MiB prevents a start before a session is created. During capture, a reading below 64 MiB stops admission and drains accepted frames. These are initial reserves, not a prediction of how long a session will fit. Unknown capacity does not block recording. A sudden drop can still prevent the last write or the end marker.
 
 A separate worker checks about every five seconds with at most one request pending. It never holds the admission lock while querying. Recording can stop even when the query is slow. Whichever stop closes admission first wins. A failed write still takes precedence over a storage interruption.

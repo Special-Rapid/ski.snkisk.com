@@ -49,6 +49,8 @@ Open [SkiMotion.xcodeproj](ios/Phone/SkiMotion.xcodeproj) with Xcode 26.3 (the C
 
 Indoors, select 25, 50 (default) or 100 Hz and optionally describe the phone's placement and orientation under 端末の収納方法. Open センサーを確認 and choose 5秒間試す to check reception without saving a recording. Keep the phone on a level surface for five seconds.
 
+Use 保存量の目安 to compare the [estimated space](ios/README.md#space-for-recording) for 30 minutes or two hours with the free space on the phone. Rates and optional inputs change the estimate. Allow extra space for ZIPs and copies.
+
 For speed and course, tap 位置情報の許可を確認 and allow precise location while using the app. Select 速度と進行方向 for that recording. You can skip this step and record motion alone. Location uses additional power. Latitude and longitude are never saved. Speed, course and accuracy can reveal movement patterns. Standard ZIPs omit these readings. To share them separately, open 履歴 and tap 速度と進行方向だけを共有. Check the counts, timing and disclosure before creating the ZIP. The [PC checks](analysis/README.md#iphone-speed-and-course) distinguish successful transfer from measurement warnings.
 
 Tap 記録を開始 and keep the app visible. The optional 今回の記録中は画面をつけておく setting keeps the display awake during this recording and increases battery use. It starts off each time. Locking the screen or switching apps interrupts capture. Tap 記録を終了 to stop before the two-hour limit.

@@ -11,6 +11,7 @@
 		0F80561895CEE648C879B1BD /* PhoneModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10EAD9AD20E9647CFD592ACC /* PhoneModel.swift */; };
 		AAD8E7A938258DBFAD67B989 /* DevicePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C93C765688E1EA3EB1B33F /* DevicePanel.swift */; };
 		0739CBB6A830504D4A223C92 /* MarkerPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */; };
+		6D5A9BA2B730D4246D14A94B /* RecordingEstimate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D5A9BA2B730D4246D14A94C /* RecordingEstimate.swift */; };
 		A635082C387794F029241E25 /* TravelPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A635082C387794F029241E26 /* TravelPanel.swift */; };
 		A635082C387794F029241E23 /* LocationInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = A635082C387794F029241E24 /* LocationInput.swift */; };
 		5D4B371CBF7C4F2ABFE3750B /* IntervalPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D4B371CBF7C4F2ABFE3750C /* IntervalPanel.swift */; };
@@ -58,6 +59,7 @@
 		10EAD9AD20E9647CFD592ACC /* PhoneModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhoneModel.swift; sourceTree = "<group>"; };
 		28C93C765688E1EA3EB1B33F /* DevicePanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DevicePanel.swift; sourceTree = "<group>"; };
 		5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MarkerPanel.swift; sourceTree = "<group>"; };
+		6D5A9BA2B730D4246D14A94C /* RecordingEstimate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecordingEstimate.swift; sourceTree = "<group>"; };
 		A635082C387794F029241E26 /* TravelPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TravelPanel.swift; sourceTree = "<group>"; };
 		A635082C387794F029241E24 /* LocationInput.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocationInput.swift; sourceTree = "<group>"; };
 		5D4B371CBF7C4F2ABFE3750C /* IntervalPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IntervalPanel.swift; sourceTree = "<group>"; };
@@ -146,6 +148,7 @@
 				10EAD9AD20E9647CFD592ACC /* PhoneModel.swift */,
 				28C93C765688E1EA3EB1B33F /* DevicePanel.swift */,
 				5E0333BF9D59C45922E8BFDE /* MarkerPanel.swift */,
+				6D5A9BA2B730D4246D14A94C /* RecordingEstimate.swift */,
 				A635082C387794F029241E26 /* TravelPanel.swift */,
 				A635082C387794F029241E24 /* LocationInput.swift */,
 				5D4B371CBF7C4F2ABFE3750C /* IntervalPanel.swift */,
@@ -317,6 +320,7 @@
 				0F80561895CEE648C879B1BD /* PhoneModel.swift in Sources */,
 				AAD8E7A938258DBFAD67B989 /* DevicePanel.swift in Sources */,
 				0739CBB6A830504D4A223C92 /* MarkerPanel.swift in Sources */,
+				6D5A9BA2B730D4246D14A94B /* RecordingEstimate.swift in Sources */,
 				A635082C387794F029241E25 /* TravelPanel.swift in Sources */,
 				A635082C387794F029241E23 /* LocationInput.swift in Sources */,
 				5D4B371CBF7C4F2ABFE3750B /* IntervalPanel.swift in Sources */,

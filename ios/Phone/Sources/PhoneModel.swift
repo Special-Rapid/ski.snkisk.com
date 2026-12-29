@@ -86,6 +86,34 @@ final class PhoneModel: ObservableObject {
         supportedSensors = Set(RawSensor.allCases.filter { (source as? SensorSource)?.supports($0) == true })
     }
 
+    @Published private var plannedSpace = RecordingEstimate.Space.checking
+    private var spaceRequest: UUID?
+
+    var estimate: RecordingEstimate {
+        RecordingEstimate(hz: rate, sensors: selectedSensors, altimeter: selectedAltitude,
+                          travel: selectedTravel, space: plannedSpace)
+    }
+
+    func refreshSpace() async {
+        guard available, phase == .idle else { return }
+        let id = UUID()
+        spaceRequest = id
+        plannedSpace = .checking
+        let free = await Task.detached(priority: .utility) { [storage, records = store.records] in
+            // A first launch has no session directory yet. Stay on the same volume.
+            var directory = records
+            while !FileManager.default.fileExists(atPath: directory.path) {
+                let parent = directory.deletingLastPathComponent()
+                if parent.path == directory.path || parent.path.isEmpty { return Int64?.none }
+                directory = parent
+            }
+            return storage.available(directory)
+        }.value
+        guard !Task.isCancelled, spaceRequest == id, phase == .idle else { return }
+        if let free, free >= 0 { plannedSpace = .available(free / RecordingEstimate.mib) }
+        else { plannedSpace = .unknown }
+    }
+
     func select(_ hz: Int) {
         guard !testing, phase == .idle, [25, 50, 100].contains(hz) else { return }
         rate = hz
@@ -328,6 +356,7 @@ final class HistoryModel: ObservableObject {
     private let store: SessionStore
     private var request: UUID?
     private var job: Task<SharedLog, Error>?
+    private var exportCompletion: Task<Void, Never>?
     @Published private var editing: SessionUse?
     private var checking: UUID?
     @Published private(set) var removal: RemovalPlan?
@@ -497,7 +526,11 @@ final class HistoryModel: ObservableObject {
         request = id
         error = nil
         preparing = ShareRequest(session: session, sensor: sensor, travelOnly: travelOnly)
+        // Cancellation frees the UI immediately. A previous worker can still acquire
+        // the store or return a file whose exclusive use ends only when discarded.
+        let previous = exportCompletion
         let worker = Task.detached(priority: .userInitiated) { [store] in
+            await previous?.value
             do {
                 return try store.export(session, sensor: sensor, recovering: recovering,
                                         plan: plan, travelOnly: travelOnly)
@@ -507,12 +540,13 @@ final class HistoryModel: ObservableObject {
             }
         }
         job = worker
-        Task { [weak self] in
+        exportCompletion = Task { [weak self] in
             let result = await worker.result
             guard let self, self.request == id else {
                 if case .success(let file) = result { file.discard() }
                 return
             }
+            self.exportCompletion = nil
             self.preparing = nil
             self.job = nil
             self.request = nil

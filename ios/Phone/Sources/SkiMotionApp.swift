@@ -27,6 +27,9 @@ struct SkiMotionApp: App {
             }
             .preferredColorScheme(SimulatorFixture.large ? .dark : nil)
             #endif
+            .task(id: phase == .active && !history && model.phase == .idle) {
+                if phase == .active && !history { await model.refreshSpace() }
+            }
             .onAppear { model.setActive(phase == .active) }
             .onChange(of: phase) {
                 if $0 == .background { model.cancelAccess() }

@@ -159,6 +159,7 @@ struct PhoneTests {
                                  temporary: root.appendingPathComponent("exports", isDirectory: true))
         try manager.createDirectory(at: store.temporary, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: root) }
+        try await verifyEstimates(store)
         let missing = PhoneModel(store: store) { TestSource(available: false) }
         missing.setActive(true)
         missing.chooseDisplay(true)
