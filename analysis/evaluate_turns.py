@@ -192,13 +192,8 @@ def directions(matrix):
     }
 
 
-def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums=False, confirmations=None):
-    """Score only within the independent review windows. No filtering by detector status."""
-    reference_times = [e.time for e in reference]
-    predicted_times = [e.time for e in predicted]
-    groups = {k: {"duration_ns": 0, "predictions": 0, "windows": 0} for k in KINDS}
-    matrix = {r: {p: 0 for p in DIRECTIONS} for r in DIRECTIONS}
-    phase, intervals, offsets = [], [], []
+def check_timings(predicted, confirmations, receipts, end):
+    """Check measurement and optional prefix receipt times even for unmatched predictions."""
     if confirmations is not None:
         # Only the paired detectors supply confirmation measurements, in prediction order.
         if len(confirmations) != len(predicted):
@@ -206,10 +201,32 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
         previous_confirmation = -1
         for event, (time, direction, confirmed) in zip(predicted, confirmations):
             if (type(time) is not int or time != event.time or direction != event.direction or
-                    type(confirmed) is not int or not time <= confirmed <= periods[-1].end or
+                    type(confirmed) is not int or not time <= confirmed <= end or
                     confirmed <= previous_confirmation):
                 raise ValueError
             previous_confirmation = confirmed
+    if receipts is not None:
+        if confirmations is None or len(receipts) != len(predicted):
+            raise ValueError
+        last = 0
+        for (_, _, confirmed), (time, received) in zip(confirmations, receipts):
+            if (type(time) is not int or time != confirmed or type(received) is not int or
+                    not last <= received <= end):
+                raise ValueError
+            last = received
+
+
+def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums=False,
+             confirmations=None, receipts=None):
+    """Score only within the independent review windows. No filtering by detector status."""
+    check_timings(predicted, confirmations, receipts, periods[-1].end)
+    reference_times = [e.time for e in reference]
+    predicted_times = [e.time for e in predicted]
+    groups = {k: {"duration_ns": 0, "predictions": 0, "windows": 0} for k in KINDS}
+    matrix = {r: {p: 0 for p in DIRECTIONS} for r in DIRECTIONS}
+    phase, intervals, offsets = [], [], []
+    receipt_offsets, delivery_delays = [], []
+    early_receipts = 0
     budget = MAX_CANDIDATES
     abstained_ns = abstained_marks = evaluated_ns = 0
     first_period = 0
@@ -247,12 +264,21 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
                 if previous == (i - 1, j - 1):
                     intervals.append(delta - phase[-1])
                 phase.append(delta)
-                if confirmations is not None:
-                    # Keep the original match even if confirmation lands outside this window.
-                    confirmed = confirmations[p0 + j][2]
-                    if confirmed < window.end:
-                        offsets.append(confirmed - expected.time)
                 previous = (i, j)
+                # Only timing summaries exclude later measurements and deliveries.
+                if confirmations is None:
+                    continue
+                confirmed = confirmations[p0 + j][2]
+                if confirmed >= window.end:
+                    continue
+                offsets.append(confirmed - expected.time)
+                if receipts is not None:
+                    received = receipts[p0 + j][1]
+                    if received < confirmed:
+                        early_receipts += 1
+                    elif received < window.end:
+                        receipt_offsets.append(received - expected.time)
+                        delivery_delays.append(received - confirmed)
         r0, p0 = r1, p1
 
     hits = len(phase)
@@ -282,11 +308,15 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
     }
     if confirmations is not None:
         result["confirmation_offset"] = dict(errors(offsets, keep_sums), outside_window=hits - len(offsets))
+    if receipts is not None:
+        result["receipt_offset"] = dict(errors(receipt_offsets, keep_sums), before_confirmation=early_receipts,
+                                        outside_window=hits - len(receipt_offsets) - early_receipts)
+        result["receipt_delay"] = errors(delivery_delays, keep_sums)
     return result
 
 
 def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable=None, *,
-            keep_sums=False, confirmations=None):
+            keep_sums=False, confirmations=None, receipts=None):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", algorithm):
         raise ValueError
     if type(tolerance_ms) is not int or not 0 <= tolerance_ms <= 5000:
@@ -297,7 +327,7 @@ def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable
     predicted = events(predictions, end)
     withheld = abstentions(unavailable, end, [e.time for e in predicted])
     result = evaluate(periods, reference, predicted, tolerance_ms * MS, withheld,
-                      keep_sums=keep_sums, confirmations=confirmations)
+                      keep_sums=keep_sums, confirmations=confirmations, receipts=receipts)
     if unavailable is None:
         result["detector_abstention"] = None
     unknown = result["by_activity"]["unknown"]["duration_ns"]

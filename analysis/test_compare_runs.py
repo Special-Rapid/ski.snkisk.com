@@ -179,7 +179,8 @@ class Runs(unittest.TestCase):
                       for r in (first, second)]
         for key in ("attitude", "gravity_rate"):
             score = combined[key]["score"]
-            for metric in ("transition_error", "interval_error", "confirmation_offset"):
+            for metric in ("transition_error", "interval_error", "confirmation_offset",
+                           "receipt_offset", "receipt_delay"):
                 self.assertNotIn("signed_sum_ns", score[metric])
                 summaries = [r[key]["score"][metric] for r in individual]
                 count = sum(s["count"] for s in summaries)
@@ -199,6 +200,24 @@ class Runs(unittest.TestCase):
             self.assertEqual((result["count"], result["outside_window"]), (1, 2))
             self.assertEqual(result["mean_signed_ns"], result["max_absolute_ns"])
             self.assertNotIn("signed_sum_ns", result)
+            self.assertEqual(score["receipt_offset"], dict(result, before_confirmation=0))
+            self.assertEqual(score["receipt_delay"]["count"], 1)
+
+    def test_delivery_averages_weight_matches_and_reset_between_recordings(self):
+        ticks = list(range(0, 2000, 20))
+        def delayed(values):
+            return [(t, min(t + 12 * MS, 2000 * MS), v) for t, _, v in values]
+
+        first = self.run_input(make({STREAM: delayed(data(ticks)), "gravity": delayed(rows(ticks, lambda _: UP)),
+                                     "gyroscope": rows(ticks, lambda t: (0, 0, signed(t)))}))
+        second = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.6,right\n")
+        combined = self.invoke(first, second)
+        for method in ("attitude", "gravity_rate"):
+            score = combined[method]["score"]
+            self.assertEqual(score["receipt_delay"]["count"], 3)
+            self.assertEqual(score["receipt_delay"]["mean_signed_ns"], 8 * MS)
+            self.assertEqual(score["receipt_delay"]["max_absolute_ns"], 12 * MS)
+            self.assertEqual(score["receipt_offset"]["mean_absolute_ns"], 248 * MS)
 
     def test_same_readings_with_other_id_and_reversed_quaternion_signs(self):
         first = self.run_input(recording())
