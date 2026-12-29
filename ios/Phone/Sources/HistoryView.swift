@@ -38,6 +38,8 @@ struct HistoryView: View {
                                             requestReports: { if phase == .active { model.reviewReports(session) } },
                                             checkingReports: model.preparing?.checkingReports == true,
                                             preparingSensor: model.preparing?.sensor,
+                                            requestTravel: { selected = ShareRequest(session: session, sensor: nil, travelOnly: true) },
+                                            preparingTravel: model.preparing?.travelOnly == true,
                                             inspect: { Task { await model.inspect(session) } },
                                             inspecting: model.inspecting == session.id,
                                             recover: { if phase == .active { model.recover(session) } },
@@ -82,7 +84,9 @@ struct HistoryView: View {
                isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } }),
                presenting: selected) { entry in
             Button("ZIPを作成") {
-                if phase == .active { model.export(entry.session, sensor: entry.sensor) }
+                guard phase == .active else { return }
+                if entry.travelOnly { model.exportTravel(entry.session) }
+                else { model.export(entry.session, sensor: entry.sensor) }
             }
             Button("キャンセル", role: .cancel) {}
         } message: { entry in

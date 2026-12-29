@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import ZIPFoundation
 
 @MainActor
 private final class TravelAccessStub: TravelPermissionSource {
@@ -69,7 +70,7 @@ extension PhoneTests {
         phone.stop()
         try await waitFor { phone.phase == .idle }
         let ordinary = try store.history().first!
-        precondition(ordinary.canShare && !ordinary.requestedTravel && ordinary.travel == nil && access.inputs.isEmpty)
+        precondition(ordinary.canShare && !ordinary.canShareTravel && !ordinary.requestedTravel && ordinary.travel == nil && access.inputs.isEmpty)
 
         access.travelAccess = .undecided
         phone.setActive(true)
@@ -121,6 +122,7 @@ extension PhoneTests {
         precondition(row.requestedTravel && row.travel?.speeds == 1 && row.travel?.courses == 0 && row.canShare)
         try render(SavedTravel(summary: row.travel).padding().background(PhonePalette(.light).background),
                    "travel-history", width: 320)
+        try await checkTravelShare(row, store)
         let summary = row.id.appendingPathComponent("travel.json")
         let bytes = try Data(contentsOf: summary)
         let changed = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
@@ -170,7 +172,7 @@ extension PhoneTests {
         try await waitFor { phone.phase == .idle }
         precondition(phone.result?.reason == .interrupted && phone.result?.travel == .reducedAccuracy)
         let stopped = SavedSession(directory: phone.result!.directory)
-        precondition(stopped.travel?.speeds == 1 && stopped.travel?.status == .reducedAccuracy)
+        precondition(!stopped.canShareTravel && stopped.travel?.speeds == 1 && stopped.travel?.status == .reducedAccuracy)
         precondition(!phone.selectedTravel)
 
         access.travelAccess = .undecided
@@ -191,5 +193,74 @@ extension PhoneTests {
         try await waitFor { slow.phase == .idle && access.inputs[2].callback == nil }
         precondition(slow.result?.reason == .interrupted && !slow.selectedTravel)
         print("Verified one-session travel permission, late callbacks, withdrawal, history and foreground stop.")
+    }
+
+    private static func checkTravelShare(_ row: SavedSession, _ store: SessionStore) async throws {
+        let fm = FileManager.default
+        let log = row.id.appendingPathComponent("travel.jsonl")
+        let bytes = try Data(contentsOf: log)
+        let summary = row.id.appendingPathComponent("travel.json")
+        let report = try Data(contentsOf: summary)
+        precondition(row.canShareTravel)
+        let model = HistoryModel(store: store)
+        await model.reload()
+        func folders() throws -> Set<String> {
+            Set(try fm.contentsOfDirectory(atPath: store.temporary.path).filter { $0.hasPrefix("ski-share-") })
+        }
+        let before = try folders()
+        let view = SavedSessionRow(session: row, busy: false, preparing: false, request: { _ in }, cancel: {},
+                                   requestTravel: {}, inspect: {})
+        try render(view.padding().background(PhonePalette(.light).background), "travel-sharing", width: 320)
+        try render(view.padding().background(PhonePalette(.dark).background), "travel-sharing-large",
+                   width: 320, dark: true, size: .accessibility3)
+        let standard = try store.export(row)
+        let ordinary = try Archive(url: standard.id, accessMode: .read)
+        precondition(ordinary["travel.csv"] == nil && ordinary.map(\.path).count == 7)
+        precondition((try? store.export(row, travelOnly: true)) == nil)
+        standard.discard()
+        precondition((try? store.export(row, sensor: .altimeter, travelOnly: true)) == nil)
+        precondition((try? store.export(row, recovering: true, travelOnly: true)) == nil)
+
+        model.exportTravel(row)
+        precondition(model.preparing?.travelOnly == true && model.busy)
+        model.cancel()
+        // Release any result that was already in flight on the background worker.
+        try await waitFor { SessionUse(store, exclusive: true) != nil && (try? folders()) == before }
+        precondition(model.share == nil && !model.busy)
+        var fields = try JSONSerialization.jsonObject(with: report) as! [String: Any]
+        fields["status"] = "reducedAccuracy"
+        try JSONSerialization.data(withJSONObject: fields).write(to: summary)
+        let partial = SavedSession(directory: row.id)
+        let message = ShareRequest(session: partial, sensor: nil, travelOnly: true)
+        precondition(partial.canShareTravel && message.message.contains("測位を完了できませんでした"))
+        model.exportTravel(row)
+        try await waitFor { model.preparing == nil }
+        precondition(model.error != nil && model.share == nil)
+        fields["status"] = "writeFailed"
+        try JSONSerialization.data(withJSONObject: fields).write(to: summary)
+        let failed = SavedSession(directory: row.id)
+        precondition(!failed.canShareTravel && failed.canShare)
+        model.exportTravel(failed)
+        precondition(!model.busy)
+        try report.write(to: summary, options: .atomic)
+
+        model.exportTravel(row)
+        guard let dialog = model.preparing else { preconditionFailure("Missing travel selection") }
+        precondition(dialog.title.contains("速度と進行方向だけ") && dialog.message.contains("進行方向は0件"))
+        precondition(dialog.message.contains("移動の様子") && dialog.message.contains("無効な値"))
+        try await waitFor { model.share != nil || model.error != nil }
+        guard let file = model.share else { preconditionFailure("Travel ZIP not available") }
+        precondition(file.id.lastPathComponent.hasPrefix("SkiMotion-Travel-") && model.busy)
+        precondition(SessionUse(store) == nil)
+        let copy = store.temporary.appendingPathComponent("travel-copy.zip")
+        try fm.copyItem(at: file.id, to: copy)
+        model.closeShare()
+        precondition(!fm.fileExists(atPath: file.id.path) && SessionUse(store) != nil)
+        let archive = try Archive(url: copy, accessMode: .read)
+        precondition(archive["travel.csv"] != nil && archive["gravity.csv"] == nil && archive.map(\.path).count == 3)
+        let after = try folders()
+        let unchanged = try Data(contentsOf: log)
+        precondition(unchanged == bytes && before == after)
+        print("Verified separate travel share, selection, cancellation, stale summaries and independent copies.")
     }
 }

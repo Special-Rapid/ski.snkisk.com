@@ -30,10 +30,22 @@ struct ShareRequest: Sendable {
     let session: SavedSession
     let sensor: ShareSensor?
     var checkingReports = false
+    var travelOnly = false
 
-    var title: String { sensor.map { $0.title + "だけのZIPを作成しますか？" } ?? "記録のZIPを作成しますか？" }
+    var title: String {
+        if travelOnly { return "速度と進行方向だけを共有しますか？" }
+        return sensor.map { $0.title + "だけのZIPを作成しますか？" } ?? "記録のZIPを作成しますか？"
+    }
 
     var message: String {
+        if travelOnly {
+            guard let travel = session.travel else { return "測位の保存内容を確認できません。" }
+            return "全\(travel.rows)件。速度は\(travel.speeds)件、進行方向は\(travel.courses)件が有効です。"
+                + "時刻の保留は\(travel.held)件です。\n"
+                + (travel.status == .finished ? "" : "測位を完了できませんでした。\(travel.status.message)。\n")
+                + "無効な値も含め、経過時間、精度、測位の出所を共有します。移動の様子が推測されることがあります。"
+                + "緯度・経度、日時、ほかのセンサー、区間、メモは含みません。"
+        }
         let contents = switch sensor {
         case nil: "通常の4種類の動きだけ"
         case .accelerometer: "重力を含む3軸の加速度だけ"
@@ -74,6 +86,11 @@ struct SavedSession: Identifiable, Sendable {
     let requestedAltitude: Bool
     let altitude: AltitudeSummary?
     var canShare: Bool { reason != nil && frames > 0 }
+
+    var canShareTravel: Bool {
+        canShare && reason?.normal == true && requestedTravel && travel?.canExport == true
+            && durationNs <= 10_800_000_000_000 && frames <= 2_000_000
+    }
 
     func canShare(_ sensor: ShareSensor?) -> Bool {
         guard let sensor else { return canShare }
@@ -310,8 +327,13 @@ struct SessionStore: Sendable {
     }
 
     func export(_ session: SavedSession, sensor: ShareSensor? = nil, recovering: Bool = false,
-                plan: IntervalSharePlan? = nil) throws -> SharedLog {
+                plan: IntervalSharePlan? = nil, travelOnly: Bool = false) throws -> SharedLog {
         try Task.checkCancellation()
+        if travelOnly {
+            guard sensor == nil, !recovering, plan == nil, session.canShareTravel else {
+                throw ArchiveFailure.incompleteSession
+            }
+        }
         let eligible = recovering ? (sensor == nil && session.canRecover) : session.canShare(sensor)
         guard eligible, session.id.deletingLastPathComponent().standardizedFileURL.path == records.standardizedFileURL.path
         else { throw ArchiveFailure.incompleteSession }
@@ -323,7 +345,7 @@ struct SessionStore: Sendable {
                   actual.durationNs == plan.session.durationNs, actual.reason == plan.session.reason
             else { throw ArchiveFailure.inconsistentData }
         }
-        guard let use = plan?.use ?? SessionUse(self, exclusive: recovering) else {
+        guard let use = plan?.use ?? SessionUse(self, exclusive: recovering || travelOnly) else {
             if recovering { throw RecoveryIssue.busy }
             throw ArchiveFailure.incompleteSession
         }
@@ -342,6 +364,14 @@ struct SessionStore: Sendable {
                 catch is ArchiveFailure { throw RecoveryIssue.unavailable }
                 preview = recovered
                 url = recovered.url
+            } else if travelOnly {
+                let actual = SavedSession(directory: session.id)
+                guard actual.canShareTravel, actual.reason == session.reason, actual.date == session.date,
+                      actual.frames == session.frames, actual.durationNs == session.durationNs,
+                      let confirmed = session.travel, actual.travel == confirmed else {
+                    throw ArchiveFailure.inconsistentData
+                }
+                url = try SessionArchive.writeTravel(session: session.id, in: folder, confirmed: confirmed)
             } else if let plan {
                 url = try SessionArchive.writeReported(session: session.id, in: folder, confirmed: plan.log)
             } else if let sensor {

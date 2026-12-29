@@ -436,6 +436,11 @@ final class HistoryModel: ObservableObject {
         prepare(session, sensor: sensor, recovering: false)
     }
 
+    func exportTravel(_ session: SavedSession) {
+        guard !busy, session.canShareTravel else { return }
+        prepare(session, sensor: nil, recovering: false, travelOnly: true)
+    }
+
     func reviewReports(_ session: SavedSession) {
         guard !busy, session.canReport, session.hasIntervalFile,
               sessions?.contains(where: { $0.id == session.id && $0.hasIntervalFile }) == true else { return }
@@ -486,15 +491,16 @@ final class HistoryModel: ObservableObject {
     }
 
     private func prepare(_ session: SavedSession, sensor: ShareSensor?, recovering: Bool,
-                         plan: IntervalSharePlan? = nil) {
+                         plan: IntervalSharePlan? = nil, travelOnly: Bool = false) {
         notice = nil
         let id = UUID()
         request = id
         error = nil
-        preparing = ShareRequest(session: session, sensor: sensor)
+        preparing = ShareRequest(session: session, sensor: sensor, travelOnly: travelOnly)
         let worker = Task.detached(priority: .userInitiated) { [store] in
             do {
-                return try store.export(session, sensor: sensor, recovering: recovering, plan: plan)
+                return try store.export(session, sensor: sensor, recovering: recovering,
+                                        plan: plan, travelOnly: travelOnly)
             } catch {
                 plan?.use.end()
                 throw error
@@ -514,6 +520,8 @@ final class HistoryModel: ObservableObject {
             case .success(let file):
                 if recovering { self.recovered = file }
                 else { self.share = file }
+            case .failure where travelOnly:
+                self.error = "速度と進行方向のZIPを作成できませんでした。元の記録は残っています。"
             case .failure where plan != nil:
                 self.error = "区間付きZIPを作成できませんでした。区間の内容と空き容量を確認してください。"
             case .failure(RecoveryIssue.busy):

@@ -299,6 +299,19 @@ final class SkiMotionUITests: XCTestCase {
         let details = app.descendants(matching: .any)["travelDetails"]
         XCTAssertTrue(details.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(details.label.contains("速度 1 件") && details.label.contains("進行方向 0 件"), details.label)
+        let dedicated = app.buttons["exportTravel"]
+        XCTAssertTrue(dedicated.waitForExistence(timeout: 8), app.debugDescription)
+        dedicated.tap()
+        let travel = app.alerts["速度と進行方向だけを共有しますか？"]
+        XCTAssertTrue(travel.waitForExistence(timeout: 8))
+        let scope = NSPredicate(format: "label CONTAINS %@", "移動の様子")
+        XCTAssertTrue(travel.staticTexts.matching(scope).firstMatch.exists)
+        travel.buttons["キャンセル"].tap()
+        app.buttons["export"].tap()
+        let normal = app.alerts["記録のZIPを作成しますか？"]
+        XCTAssertTrue(normal.waitForExistence(timeout: 8))
+        XCTAssertFalse(normal.staticTexts.matching(scope).firstMatch.exists)
+        normal.buttons["キャンセル"].tap()
     }
 
     @MainActor
