@@ -6,11 +6,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 from zipfile import ZIP_STORED, ZipFile
 
 import compare_detectors
 import compare_runs as batch
 import prepare_review
+from test_android_motion import motion_zip
+from test_check_quarter_turn import rewrite
 from test_compare_detectors import recording
 from test_gravity_turns import UP, rows, signed
 from test_long_turns import standard
@@ -36,8 +39,8 @@ class Runs(unittest.TestCase):
         self.keys.append(key)
         path, review = self.root / (key + ".zip"), self.root / key
         with ZipFile(source) as original, ZipFile(path, "x", compression=ZIP_STORED) as out:
-            for name in original.namelist():
-                out.writestr(name, original.read(name).replace(PRIVATE.encode(), (session or key).encode()))
+            for member in original.infolist():
+                out.writestr(member, original.read(member).replace(PRIVATE.encode(), (session or key).encode()))
         with path.open("rb") as handle:
             prepare_review.prepare(handle, review)
         for name, text in [("intervals.csv", windows), ("marks.csv", marks)]:
@@ -46,7 +49,8 @@ class Runs(unittest.TestCase):
         return key, path, review
 
     def invoke(self, *runs, expected=0, tuning=(), attitude=STREAM, extra=()):
-        args = ["--attitude", attitude, "--timing", "zero-crossing", "--tolerance-ms", "150"]
+        args = ["--gravity-rate-only"] if attitude is None else ["--attitude", attitude]
+        args += ["--timing", "zero-crossing", "--tolerance-ms", "150"]
         for key, path, review in runs:
             args += ["--run", key, str(path), str(review)]
         for key, path in tuning:
@@ -68,6 +72,7 @@ class Runs(unittest.TestCase):
         run = self.run_input(recording(sparse=True), marks="0.6,unknown\n1.2,left\n")
         result = self.invoke(run, expected=1)
         original = compare_detectors.compare(*run[1:], STREAM, "zero-crossing", 150)
+        self.assertEqual(original["reference_overlap"], result["reference_overlap"])
         for key in ("attitude", "gravity_rate"):
             score = original[key]["score"]
             for field in ("evaluation_version", "algorithm", "tolerance_ms"):
@@ -82,6 +87,10 @@ class Runs(unittest.TestCase):
         result = self.invoke(first, second)
         self.assertEqual(result, self.invoke(second, first))
         self.assertEqual(2, result["recordings"])
+        self.assertEqual(result["reference_overlap"], {
+            "both": 2, "attitude_only": 0, "gravity_rate_only": 0, "neither": 1,
+            "attitude_misses_in_abstention": 0, "gravity_rate_misses_in_abstention": 0,
+        })
         for method in ("attitude", "gravity_rate"):
             score = result[method]["score"]
             self.assertEqual(3_000 * MS, score["reviewed_ns"])
@@ -142,6 +151,8 @@ class Runs(unittest.TestCase):
         single = self.invoke(first)
         trial = self.invoke(first, tuning=[other[:2]], extra=extra)
         self.assertEqual(dict(single, tuning_excluded=1), trial)
+        self.assertEqual(4, regular["reference_overlap"]["both"])
+        self.assertEqual(2, trial["reference_overlap"]["both"])
         for method in ("attitude", "gravity_rate"):
             self.assertEqual(4, regular[method]["score"]["detection"]["tp"])
             self.assertEqual(2, trial[method]["score"]["detection"]["tp"])
@@ -205,6 +216,131 @@ class Runs(unittest.TestCase):
                     patch.object(prepare_review, "prepare", side_effect=modify) as call:
                 self.invoke(first, tuning=[other[:2]], extra=["--long-android"], expected=2)
                 call.assert_called_once()
+
+    def test_explicit_mode_evaluates_unknown_iphone_direction_without_changing_dual_mode(self):
+        known = self.run_input(recording(ios=True))
+        unknown = self.run_input(recording(ios=True, direction="unknown"))
+        paired = self.invoke(known, attitude="attitude")
+        self.invoke(unknown, attitude="attitude", expected=2)
+        single = self.invoke(unknown, attitude=None)
+        self.assertEqual(single, self.invoke(known, attitude=None))
+        paired.pop("attitude")
+        self.assertEqual(2, paired.pop("reference_overlap")["both"])
+        self.assertNotIn("reference_overlap", single)
+        self.assertEqual(dict(paired, format=2, mode="gravity_rate_only"), single)
+        self.assertNotIn("attitude", single)
+        self.assertEqual(2, single["gravity_rate"]["score"]["receipt_delay"]["count"])
+        for args in ([], ["--gravity-rate-only", "--attitude", "attitude"]):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as ex:
+                batch.main(["--tolerance-ms", "150", "--run", *map(str, known), *args])
+            self.assertEqual(2, ex.exception.code)
+            self.assertEqual("", out.getvalue())
+            self.assertNotIn(str(self.root), err.getvalue())
+        with self.assertRaises(ValueError):
+            batch.compare([unknown], [], None, "threshold", 150)
+
+    def test_iphone_reported_intervals_do_not_replace_labels_or_make_a_new_run(self):
+        def report(files):
+            metadata = json.loads(files["metadata.json"])
+            files["metadata.json"] = json.dumps(dict(metadata, schema=8, requested_hz=50, reported_intervals=1))
+            end = json.loads(files["end.json"])
+            files["end.json"] = json.dumps(dict(end, excluded_before_start=0, timing_warnings=0))
+            files["reported-intervals.json"] = json.dumps({
+                "schema": 1, "session_id": PRIVATE, "duration_ns": end["elapsed_ns"],
+                "method": "self_report_after_recording",
+                "current": [{"start_ns": "0", "end_ns": end["elapsed_ns"], "kind": "walking", "confidence": "low"}]})
+
+        source = recording(ios=True, direction="unknown")
+        reported = self.run_input(rewrite(source, report), session=str(uuid4()))
+        original = self.run_input(recording(ios=True))
+        self.assertEqual(self.invoke(original, attitude=None), self.invoke(reported, attitude=None))
+        self.invoke(original, reported, attitude=None, expected=2)
+        self.invoke(reported, tuning=[original[:2]], attitude=None, expected=2)
+        self.invoke((reported[0], reported[1], original[2]), attitude=None, expected=2)
+
+    def test_only_selected_streams_define_rate_overlap_and_frame_checks(self):
+        def changed_attitude(files):
+            lines = files["attitude.csv"].splitlines()
+            lines[1] = lines[1].rsplit(",", 1)[0] + ",0.6 0 0 0.8"
+            files["attitude.csv"] = "\n".join(lines) + "\n"
+
+        first = self.run_input(recording(ios=True))
+        changed = self.run_input(rewrite(recording(ios=True), changed_attitude))
+        self.invoke(first, changed, expected=2, attitude=None)
+        self.invoke(first, tuning=[changed[:2]], expected=2, attitude=None)
+        for index in (3, 4):
+            def skew(files):
+                lines = files["rotation-rate.csv"].splitlines()
+                fields = lines[-1].split(",")
+                fields[index] = str(int(fields[index]) + 1)
+                lines[-1] = ",".join(fields)
+                files["rotation-rate.csv"] = "\n".join(lines) + "\n"
+
+            bad = self.run_input(rewrite(recording(ios=True, direction="unknown"), skew))
+            self.invoke(bad, attitude=None, expected=2)
+            self.invoke(first, tuning=[bad[:2]], attitude=None, expected=2)
+        android = self.run_input(recording())
+        self.invoke(android, first, attitude=None, expected=2)
+        self.invoke(self.run_input(recording(missing=True)), attitude=None, expected=2)
+
+    def test_rate_only_uses_android_motion_without_an_attitude_and_keeps_pauses(self):
+        times = list(range(0, 1600, 20)) + list(range(1800, 2000, 40))
+        channels = {"gravity": rows(times, lambda _: UP), "gyroscope": rows(times, lambda t: (0, 0, signed(t)))}
+        samples = {name: [(t // MS, t // MS + 4, " ".join(map(str, values))) for t, _, values in series]
+                   for name, series in channels.items()}
+        events = "session_elapsed_ns,event\n1600000000,pause\n1800000000,resume\n1800000000,rate_25hz\n"
+        source = motion_zip(samples=samples, events=events, end={"elapsed_ns": "2000000000"})
+        trial = self.run_input(source, windows="0,1.6,turns,2\n1.8,2,safety,\n")
+        self.invoke(trial, expected=2)
+        report = self.invoke(trial, attitude=None)
+        score = report["gravity_rate"]["score"]
+        self.assertEqual(200 * MS, score["by_activity"]["pause"]["duration_ns"])
+        self.assertEqual(200 * MS, score["by_activity"]["safety"]["duration_ns"])
+        self.assertEqual(2, score["receipt_delay"]["count"])
+        self.assertEqual(4 * MS, score["receipt_delay"]["mean_signed_ns"])
+        self.invoke(trial, attitude=None, extra=["--long-android"], expected=2)
+
+    def test_rate_only_does_not_confirm_across_a_pause(self):
+        times = list(range(0, 700, 20)) + list(range(900, 1000, 40))
+        samples = {"gravity": [(t, t + 4, "0 0 9.8") for t in times],
+                   "gyroscope": [(t, t + 4, f"0 0 {signed(t)}") for t in times]}
+        trial = self.run_input(motion_zip(samples=samples), windows="0,0.7,turns,1\n0.9,1,safety,\n",
+                               marks="0.6,right\n")
+        score = self.invoke(trial, attitude=None)["gravity_rate"]["score"]
+        self.assertEqual(1, score["detection"]["fn"])
+        self.assertIsNone(score["receipt_delay"]["mean_signed_ns"])
+
+    def test_rate_only_preserves_batch_limits_withheld_intervals_and_warnings(self):
+        first = self.run_input(recording(sparse=True))
+        second = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.6,right\n")
+        comparison = self.invoke(first, second, expected=1)
+        rate = self.invoke(first, second, attitude=None, expected=1)
+        self.assertTrue(rate["review"])
+        self.assertEqual(comparison["gravity_rate"], rate["gravity_rate"])
+        long = self.standard_run()
+        other = self.standard_run(self.other_motion)
+        with patch.object(batch, "MAX_ROWS", 360):
+            result = self.invoke(long, tuning=[other[:2]], attitude=None, extra=["--long-android"])
+            self.assertEqual(1, result["tuning_excluded"])
+            self.assertEqual(self.invoke(long, attitude=None)["gravity_rate"], result["gravity_rate"])
+        with patch.object(batch, "MAX_ROWS", 359):
+            self.invoke(long, tuning=[other[:2]], attitude=None, extra=["--long-android"], expected=2)
+
+    def test_rate_only_requires_an_unchanged_review_when_scoring_finishes(self):
+        trial = self.run_input(recording(ios=True, direction="unknown"))
+        original = compare_detectors.score
+
+        def change_review(*args, **kwargs):
+            result = original(*args, **kwargs)
+            (trial[2] / "marks.csv").write_text("time_s,direction\n")
+            return result
+
+        with patch.object(compare_detectors, "score", side_effect=change_review) as score:
+            self.invoke(trial, attitude=None, expected=2)
+            score.assert_called_once()
+            self.assertEqual("rotation-rate", score.call_args.args[1])
+            self.assertFalse(score.call_args.args[4].exists())
 
     def test_reissued_iphone_id_is_not_an_independent_run(self):
         first = self.run_input(recording(ios=True))

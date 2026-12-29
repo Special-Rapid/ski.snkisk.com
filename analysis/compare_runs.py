@@ -1,4 +1,4 @@
-"""Compare two fixed detectors across independently reviewed recordings, one at a time."""
+"""Evaluate one or both fixed detectors across independently reviewed recordings, one at a time."""
 import hashlib
 import json
 from pathlib import Path
@@ -87,7 +87,9 @@ def combine(results, key):
 
 def fingerprint(source, attitude, platform, remaining, deadline, *, expected=None):
     """Match replay inputs across new archive IDs and annotations. Retain no raw readings."""
-    names = (attitude, "gravity", GYRO_STREAMS[platform])
+    names = ("gravity", GYRO_STREAMS[platform])
+    if attitude is not None:
+        names = (attitude, *names)
     streams = {name: hashlib.sha256() for name in names}
     counts = dict.fromkeys(names, 0)
     count = 0
@@ -117,9 +119,19 @@ def file_state(path, review):
     return identity(path.stat()), compare_detectors.review_state(review) if review else None
 
 
-def compare(runs, tuning, attitude, timing, tolerance_ms, *, long_android=False):
+def rate_result(path, review, platform, timing, tolerance_ms, *, long_android, deadline):
+    with compare_detectors.verified_review(path, review, long_android=long_android, deadline=deadline) as inputs:
+        source, work, verified, _ = inputs
+        rate = compare_detectors.score(source, GYRO_STREAMS[platform], timing, verified, work / "rate",
+                                       tolerance_ms, keep_sums=True, long_android=long_android, deadline=deadline)
+        require(rate["detector"]["platform"] == platform)
+    return {"gravity_rate": rate, "review": rate["detector"]["review"]}
+
+
+def compare(runs, tuning, attitude, timing, tolerance_ms, *, long_android=False, gravity_rate_only=False):
     """A local run key groups captures of the same descent, even from different devices."""
-    require(attitude in ATTITUDES and timing in ("threshold", "zero-crossing"))
+    require(attitude is None if gravity_rate_only else attitude in ATTITUDES)
+    require(timing in ("threshold", "zero-crossing"))
     require(type(tolerance_ms) is int and 0 <= tolerance_ms <= 5000)
     require(runs)
     waveform.limit(len(runs) + len(tuning) <= MAX_RECORDINGS)
@@ -161,9 +173,10 @@ def compare(runs, tuning, attitude, timing, tolerance_ms, *, long_android=False)
                 if long_android:
                     require(platform == ANDROID and metadata["schema"] == 1)
                     counts = waveform.long_recording_counts(archive, active, end)
-                    # The overlap check must meet both detectors' limits, even for tuning inputs.
-                    expected = waveform.selected_counts(counts, [attitude])
-                    expected.update(waveform.selected_counts(counts, ["gravity", GYRO_STREAMS[platform]]))
+                    # Enforce each selected detector's limits, even for tuning inputs.
+                    expected = waveform.selected_counts(counts, ["gravity", GYRO_STREAMS[platform]])
+                    if not gravity_rate_only:
+                        expected.update(waveform.selected_counts(counts, [attitude]))
                     waveform.limit(sum(expected.values()) <= remaining)
                 key = metadata["session_id"]
                 require(key not in seen_ids)
@@ -176,17 +189,25 @@ def compare(runs, tuning, attitude, timing, tolerance_ms, *, long_android=False)
             waveform.limit(time.monotonic() <= step_end)
         if review:
             require(file_state(path, review) == original)
-            results.append(compare_detectors.compare(path, review, attitude, timing, tolerance_ms,
-                                                       keep_sums=True, long_android=long_android, deadline=deadline))
+            if gravity_rate_only:
+                results.append(rate_result(path, review, platform, timing, tolerance_ms,
+                                           long_android=long_android, deadline=deadline))
+            else:
+                results.append(compare_detectors.compare(path, review, attitude, timing, tolerance_ms,
+                                                         keep_sums=True, long_android=long_android, deadline=deadline))
             waveform.limit(time.monotonic() <= deadline)
 
     for (_, path, review), saved in zip(sources, initial):
         require(file_state(path, review) == saved)
     waveform.limit(time.monotonic() <= deadline)
-    return {"format": 1, "recordings": len(results), "tuning_excluded": len(tuning),
-            "timing": timing, "tolerance_ms": tolerance_ms,
-            "attitude": combine(results, "attitude"), "gravity_rate": combine(results, "gravity_rate"),
-            "review": any(result["review"] for result in results)}
+    report = {"recordings": len(results), "tuning_excluded": len(tuning),
+              "timing": timing, "tolerance_ms": tolerance_ms, "gravity_rate": combine(results, "gravity_rate"),
+              "review": any(result["review"] for result in results)}
+    if gravity_rate_only:
+        return dict(report, format=2, mode="gravity_rate_only")
+    overlap = {key: sum(result["reference_overlap"][key] for result in results)
+               for key in results[0]["reference_overlap"]}
+    return dict(report, format=1, attitude=combine(results, "attitude"), reference_overlap=overlap)
 
 
 def main(argv=None):
@@ -194,7 +215,9 @@ def main(argv=None):
     parser.add_argument("--run", action="append", nargs=3, required=True, metavar=("RUN", "ZIP", "REVIEW"))
     parser.add_argument("--tuning", action="append", nargs=2, default=[], metavar=("RUN", "ZIP"),
                         help="Check overlap with this tuning recording without scoring it")
-    parser.add_argument("--attitude", required=True, choices=sorted(ATTITUDES))
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--attitude", choices=sorted(ATTITUDES), help="Compare this attitude stream with gravity and rate")
+    mode.add_argument("--gravity-rate-only", action="store_true", help="Evaluate only gravity and angular rate")
     parser.add_argument("--timing", default="threshold", choices=("threshold", "zero-crossing"))
     parser.add_argument("--tolerance-ms", type=int, required=True)
     parser.add_argument("--long-android", action="store_true",
@@ -202,7 +225,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         report = compare(args.run, args.tuning, args.attitude, args.timing, args.tolerance_ms,
-                         long_android=args.long_android)
+                         long_android=args.long_android, gravity_rate_only=args.gravity_rate_only)
         print(json.dumps(report, sort_keys=True, allow_nan=False))
         return int(report["review"])
     except waveform.LimitError:

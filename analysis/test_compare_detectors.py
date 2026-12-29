@@ -78,6 +78,10 @@ class DetectorComparison(unittest.TestCase):
             for timing in ("threshold", "zero-crossing"):
                 result = self.invoke(stream=stream, timing=timing)
                 self.assertEqual(result["labels"], labels)
+                self.assertEqual(result["reference_overlap"], {
+                    "both": 2, "attitude_only": 0, "gravity_rate_only": 0, "neither": 0,
+                    "attitude_misses_in_abstention": 0, "gravity_rate_misses_in_abstention": 0,
+                })
                 self.assertEqual(labels["safety_ns"], 100 * MS)
                 for name, channel in (("attitude", stream), ("gravity_rate", rate)):
                     raw = turn_candidates.detect(source, channel, timing)
@@ -101,6 +105,58 @@ class DetectorComparison(unittest.TestCase):
     def test_two_android_methods_and_both_timing_options(self):
         self.setup_record(recording())
         self.match_standalone(STREAM, "gyroscope")
+
+    def test_equal_hit_counts_on_different_marks_in_separate_windows(self):
+        times = list(range(0, 2000, 20))
+        # Attitude reverses at 600 ms, rate at 1200 ms. Neither reverses at 1800 ms.
+        sample = make({
+            STREAM: data(times, angle=lambda t: -abs(t - 600) / 1000),
+            "gravity": rows(times, lambda _: UP),
+            "gyroscope": rows(times, lambda t: (0, 0, 1 if t < 1200 else -1)),
+        })
+        self.setup_record(sample, "0,1,turns,1\n1,2,turns,2\n", "0.6,left\n1.2,unknown\n1.8,right\n")
+        result = self.invoke(timing="zero-crossing")
+        self.assertEqual(result["reference_overlap"], {
+            "both": 0, "attitude_only": 1, "gravity_rate_only": 1, "neither": 1,
+            "attitude_misses_in_abstention": 0, "gravity_rate_misses_in_abstention": 0,
+        })
+        self.assertEqual(result["attitude"]["score"]["direction"]["accuracy_known_pairs"], 0)
+        for method in ("attitude", "gravity_rate"):
+            self.assertEqual(result[method]["score"]["detection"]["tp"], 1)
+
+    def test_attitude_reversal_after_rate_stops_is_only_an_extra_prediction(self):
+        times = list(range(0, 2000, 20))
+        sample = make({
+            STREAM: data(times),
+            "gravity": rows(times, lambda _: UP),
+            "gyroscope": rows(times, lambda t: (0, 0, signed(t) if t < 1200 else 0)),
+        })
+        self.setup_record(sample, "0,2,turns,1\n", "0.6,right\n")
+        result = self.invoke()
+        self.assertEqual(result["attitude"]["score"]["detection"]["fp"], 1)
+        self.assertEqual(result["gravity_rate"]["score"]["detection"]["fp"], 0)
+        self.assertEqual(result["reference_overlap"]["both"], 1)
+        self.assertEqual(sum(result["reference_overlap"].values()), 1)
+
+    def test_marks_during_abstention_can_match_nearby_predictions_in_the_same_window(self):
+        event, window = evaluate_turns.Event, evaluate_turns.Window
+        windows = [window(0, 100, "turns"), window(100, 200, "turns")]
+        marks = [event(t, "left") for t in (25, 65, 100, 125)]
+        withheld = [window(25, 65, "abstained"), window(100, 130, "abstained")]
+        a, b = [], []
+        # 20 can match 25. 99 cannot match 100 across a boundary. 65 is outside [25, 65).
+        score = evaluate_turns.evaluate(windows, marks, [event(20, "left"), event(99, "right")],
+                                        5, withheld, outcomes=a)
+        evaluate_turns.evaluate(windows, marks, [], 5, withheld, outcomes=b)
+        self.assertEqual(score["detector_abstention"]["reference_events_inside"], 3)
+        self.assertEqual(score["detection"], evaluate_turns.detection(1, 1, 3))
+        self.assertEqual(paired.reference_overlap(a, b), {
+            "both": 0, "attitude_only": 1, "gravity_rate_only": 0, "neither": 3,
+            "attitude_misses_in_abstention": 2, "gravity_rate_misses_in_abstention": 3,
+        })
+        for inconsistent in (b[:-1], b[::-1]):
+            with self.assertRaises(ValueError):
+                paired.reference_overlap(a, inconsistent)
 
     def test_motion_only_receipts_match_standard_across_a_pause_and_rate_change(self):
         times = list(range(0, 1600, 20)) + list(range(1800, 2000, 40))
@@ -190,12 +246,17 @@ class DetectorComparison(unittest.TestCase):
         self.assertEqual(b["detector_abstention"]["reviewed_ns"], 540 * MS)
         self.assertEqual(b["detector_abstention"]["reference_events_inside"], 1)
         self.assertEqual(b["detection"]["fn"], 1)
+        self.assertEqual(result["reference_overlap"], {
+            "both": 1, "attitude_only": 1, "gravity_rate_only": 0, "neither": 0,
+            "attitude_misses_in_abstention": 0, "gravity_rate_misses_in_abstention": 1,
+        })
         self.assertEqual((a["receipt_delay"]["count"], b["receipt_delay"]["count"]), (2, 1))
 
     def test_negatives_exclusions_and_no_reference_events(self):
         self.setup_record(recording(pause=True), "0,1,walking,\n1,1.6,safety,\n", "")
         result = self.invoke()
         self.assertEqual(result["labels"]["pause_ns"], 200 * MS)
+        self.assertEqual(set(result["reference_overlap"].values()), {0})
         for name in ("attitude", "gravity_rate"):
             score = result[name]["score"]
             self.assertEqual(score["reviewed_ns"], 1000 * MS)
