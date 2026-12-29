@@ -72,6 +72,7 @@ class Runs(unittest.TestCase):
         run = self.run_input(recording(sparse=True), marks="0.6,unknown\n1.2,left\n")
         result = self.invoke(run, expected=1)
         original = compare_detectors.compare(*run[1:], STREAM, "zero-crossing", 150)
+        self.assertEqual(original["reference_overlap"], result["reference_overlap"])
         for key in ("attitude", "gravity_rate"):
             score = original[key]["score"]
             for field in ("evaluation_version", "algorithm", "tolerance_ms"):
@@ -86,6 +87,10 @@ class Runs(unittest.TestCase):
         result = self.invoke(first, second)
         self.assertEqual(result, self.invoke(second, first))
         self.assertEqual(2, result["recordings"])
+        self.assertEqual(result["reference_overlap"], {
+            "both": 2, "attitude_only": 0, "gravity_rate_only": 0, "neither": 1,
+            "attitude_misses_in_abstention": 0, "gravity_rate_misses_in_abstention": 0,
+        })
         for method in ("attitude", "gravity_rate"):
             score = result[method]["score"]
             self.assertEqual(3_000 * MS, score["reviewed_ns"])
@@ -146,6 +151,8 @@ class Runs(unittest.TestCase):
         single = self.invoke(first)
         trial = self.invoke(first, tuning=[other[:2]], extra=extra)
         self.assertEqual(dict(single, tuning_excluded=1), trial)
+        self.assertEqual(4, regular["reference_overlap"]["both"])
+        self.assertEqual(2, trial["reference_overlap"]["both"])
         for method in ("attitude", "gravity_rate"):
             self.assertEqual(4, regular[method]["score"]["detection"]["tp"])
             self.assertEqual(2, trial[method]["score"]["detection"]["tp"])
@@ -218,6 +225,8 @@ class Runs(unittest.TestCase):
         single = self.invoke(unknown, attitude=None)
         self.assertEqual(single, self.invoke(known, attitude=None))
         paired.pop("attitude")
+        self.assertEqual(2, paired.pop("reference_overlap")["both"])
+        self.assertNotIn("reference_overlap", single)
         self.assertEqual(dict(paired, format=2, mode="gravity_rate_only"), single)
         self.assertNotIn("attitude", single)
         self.assertEqual(2, single["gravity_rate"]["score"]["receipt_delay"]["count"])

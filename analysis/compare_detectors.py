@@ -23,7 +23,7 @@ def review_state(directory):
 
 
 def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=False, *,
-          long_android=False, deadline=float("inf")):
+          long_android=False, deadline=float("inf"), outcomes=None):
     source.seek(0)
     settings, candidates, withheld = turn_candidates.detect(source, stream, timing, long_android=long_android,
                                                             deadline=deadline)
@@ -34,10 +34,28 @@ def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=Fals
         settings["algorithm"], tolerance_ms, output / "unavailable.csv", keep_sums=keep_sums,
         confirmations=[(event.time_ns, event.direction, event.confirmed_ns) for event in candidates],
         receipts=[(event.confirmed_ns, event.last_receipt_ns) for event in candidates],
+        outcomes=outcomes,
     )
     require(settings["duration_ns"] == result["duration_ns"])
     limit(time.monotonic() <= deadline)
     return {"detector": settings, "score": result}
+
+
+def reference_overlap(attitude, gravity_rate):
+    """Compare existing matches to the same references, never predictions to one another."""
+    require(len(attitude) == len(gravity_rate))
+    counts = dict(both=0, attitude_only=0, gravity_rate_only=0, neither=0,
+                  attitude_misses_in_abstention=0, gravity_rate_misses_in_abstention=0)
+    for a, g in zip(attitude, gravity_rate):
+        require(a.mark == g.mark)
+        if a.matched:
+            counts["both" if g.matched else "attitude_only"] += 1
+        else:
+            counts["gravity_rate_only" if g.matched else "neither"] += 1
+        # A prediction outside an abstention can still match a mark inside it.
+        counts["attitude_misses_in_abstention"] += a.inside_abstention and not a.matched
+        counts["gravity_rate_misses_in_abstention"] += g.inside_abstention and not g.matched
+    return counts
 
 
 @contextmanager
@@ -61,16 +79,20 @@ def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False,
     require(type(tolerance_ms) is int and 0 <= tolerance_ms <= 5000)
     with verified_review(archive, review, long_android=long_android, deadline=deadline) as inputs:
         source, work, verified, labels = inputs
+        attitude_marks, rate_marks = [], []
         first = score(source, attitude, timing, verified, work / "attitude", tolerance_ms, keep_sums,
-                      long_android=long_android, deadline=deadline)
+                      long_android=long_android, deadline=deadline, outcomes=attitude_marks)
         platform = first["detector"]["platform"]
         stream = turn_candidates.GYRO_STREAMS[platform]
         second = score(source, stream, timing, verified, work / "rate", tolerance_ms, keep_sums,
-                       long_android=long_android, deadline=deadline)
+                       long_android=long_android, deadline=deadline, outcomes=rate_marks)
         require(second["detector"]["platform"] == platform)
+        overlap = reference_overlap(attitude_marks, rate_marks)
+        limit(time.monotonic() <= deadline)
     return {
         "format": 1, "timing": timing, "tolerance_ms": tolerance_ms,
         "labels": labels, "attitude": first, "gravity_rate": second,
+        "reference_overlap": overlap,
         "review": first["detector"]["review"] or second["detector"]["review"],
     }
 

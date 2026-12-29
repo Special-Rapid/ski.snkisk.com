@@ -31,6 +31,14 @@ class Event:
     direction: str
 
 
+@dataclass
+class ReferenceOutcome:
+    """Private per-mark state, retained only while comparing two detectors."""
+    mark: Event
+    matched: bool = False
+    inside_abstention: bool = False
+
+
 @dataclass(frozen=True)
 class Window:
     start: int
@@ -217,11 +225,13 @@ def check_timings(predicted, confirmations, receipts, end):
 
 
 def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums=False,
-             confirmations=None, receipts=None):
+             confirmations=None, receipts=None, outcomes=None):
     """Score only within the independent review windows. No filtering by detector status."""
     check_timings(predicted, confirmations, receipts, periods[-1].end)
     reference_times = [e.time for e in reference]
     predicted_times = [e.time for e in predicted]
+    if outcomes is not None:
+        outcomes[:] = [ReferenceOutcome(mark) for mark in reference]
     groups = {k: {"duration_ns": 0, "predictions": 0, "windows": 0} for k in KINDS}
     matrix = {r: {p: 0 for p in DIRECTIONS} for r in DIRECTIONS}
     phase, intervals, offsets = [], [], []
@@ -251,7 +261,12 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
                 start = max(window.start, withheld[k].start)
                 end = min(window.end, withheld[k].end)
                 abstained_ns += end - start
-                abstained_marks += bisect_left(reference_times, end) - bisect_left(reference_times, start)
+                first = bisect_left(reference_times, start)
+                stop = bisect_left(reference_times, end)
+                abstained_marks += stop - first
+                if outcomes is not None:
+                    for index in range(first, stop):
+                        outcomes[index].inside_abstention = True
                 k += 1
         if window.kind == "turns":
             pairs, used = match(reference_times[r0:r1], predicted_times[p0:p1], tolerance, budget)
@@ -259,6 +274,8 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
             previous = None
             for i, j in pairs:
                 expected, found = reference[r0 + i], predicted[p0 + j]
+                if outcomes is not None:
+                    outcomes[r0 + i].matched = True
                 matrix[expected.direction][found.direction] += 1
                 delta = found.time - expected.time
                 if previous == (i - 1, j - 1):
@@ -316,7 +333,7 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
 
 
 def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable=None, *,
-            keep_sums=False, confirmations=None, receipts=None):
+            keep_sums=False, confirmations=None, receipts=None, outcomes=None):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", algorithm):
         raise ValueError
     if type(tolerance_ms) is not int or not 0 <= tolerance_ms <= 5000:
@@ -327,7 +344,7 @@ def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable
     predicted = events(predictions, end)
     withheld = abstentions(unavailable, end, [e.time for e in predicted])
     result = evaluate(periods, reference, predicted, tolerance_ms * MS, withheld,
-                      keep_sums=keep_sums, confirmations=confirmations, receipts=receipts)
+                      keep_sums=keep_sums, confirmations=confirmations, receipts=receipts, outcomes=outcomes)
     if unavailable is None:
         result["detector_abstention"] = None
     unknown = result["by_activity"]["unknown"]["duration_ns"]

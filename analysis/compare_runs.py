@@ -205,7 +205,9 @@ def compare(runs, tuning, attitude, timing, tolerance_ms, *, long_android=False,
               "review": any(result["review"] for result in results)}
     if gravity_rate_only:
         return dict(report, format=2, mode="gravity_rate_only")
-    return dict(report, format=1, attitude=combine(results, "attitude"))
+    overlap = {key: sum(result["reference_overlap"][key] for result in results)
+               for key in results[0]["reference_overlap"]}
+    return dict(report, format=1, attitude=combine(results, "attitude"), reference_overlap=overlap)
 
 
 def main(argv=None):
