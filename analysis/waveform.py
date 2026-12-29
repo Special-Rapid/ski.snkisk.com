@@ -15,12 +15,14 @@ import zlib
 import android_motion
 from private_args import PrivateParser
 from replay import ANDROID, IOS, UNCALIBRATED, TimelineError, replay, supported_streams
-from session_quality import SECOND, checked_members, number, read_json, require, timeline
+from session_quality import SECOND, checked_members, identity, number, read_json, require, snapshot, timeline
 from waveform_svg import render
 
 
 MAX_BYTES = 512 * 1024**2
 MAX_EXPANDED = 1536 * 1024**2
+LONG_ANDROID_BYTES = 2 * 1024**3
+LONG_ANDROID_EXPANDED = 4 * 1024**3
 MAX_FILES = 64
 MAX_DIRECTORY = 64 * 1024
 # PKWARE APPNOTE 4.3.16, fixed part of the end of central directory record.
@@ -161,10 +163,26 @@ def check_directory(source, deadline, *, max_bytes=None):
 
 
 def select(source, requested, deadline):
-    check_directory(source, deadline)
+    """Keep the ordinary limits for callers such as the turn detector."""
+    return _selection(source, requested, deadline, False)[:4]
+
+
+def long_counts(archive, active, names, end):
+    require("events.csv" in archive.namelist())
+    quality = read_json(archive, "recording-quality.json")
+    counts = {name: quality[name]["count"] for name in active}
+    require(all(type(n) is int and n >= 0 for n in counts.values()))
+    require(type(end["samples"]) is int and sum(counts.values()) == end["samples"])
+    limit(sum(counts[name] for name in names) <= MAX_ROWS)
+    return {name: counts[name] for name in names}
+
+
+def _selection(source, requested, deadline, long_android):
+    check_directory(source, deadline, max_bytes=LONG_ANDROID_BYTES if long_android else None)
     with ZipFile(source) as archive:
         limit(len(checked_members(archive)) <= MAX_FILES)
-        limit(sum(i.file_size for i in archive.infolist()) <= MAX_EXPANDED)
+        expanded = sum(i.file_size for i in archive.infolist())
+        limit(expanded <= (LONG_ANDROID_EXPANDED if long_android else MAX_EXPANDED))
         metadata = read_json(archive, "metadata.json")
         platform = metadata["source"]
         require(platform in (ANDROID, IOS))
@@ -178,19 +196,24 @@ def select(source, requested, deadline):
         require(names and set(names) <= active and len(names) == len(set(names)))
         end = read_json(archive, "end.json")
         duration = number(end["elapsed_ns"]) if "elapsed_ns" in end else None
+        counts = {}
+        if long_android:
+            require(platform == ANDROID and metadata["schema"] == 1)
+            require(duration is not None and 0 < duration <= MAX_SPAN)
+            counts = long_counts(archive, active, names, end)
         windows = []
         if platform == ANDROID:
             _, pauses = timeline(archive, end, set())
             windows = list(pauses.windows(duration))
-        return platform, names, duration, windows
+        return platform, names, duration, windows, counts
 
 
-def analyze(source, streams=None, start=0, span=None, width=1000):
+def analyze(source, streams=None, start=0, span=None, width=1000, *, long_android=False):
     """Read through the end, including timing checks outside the requested view."""
     deadline = time.monotonic() + MAX_RUNTIME
     require(0 <= start < MAX_SPAN and 1 <= width <= 2048)
     require(span is None or 0 < span <= MAX_SPAN)
-    platform, names, duration, windows = select(source, streams, deadline)
+    platform, names, duration, windows, expected = _selection(source, streams, deadline, long_android)
     if span is None and duration is None:
         raise TimelineError("The recording has no duration. Provide --seconds.")
     end = duration if span is None else start + span
@@ -203,7 +226,7 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
         traces[name] = Trace()
         if name in UNCALIBRATED:
             traces[name + "-bias"] = Trace(bias=True)
-    check_directory(source, deadline)
+    check_directory(source, deadline, max_bytes=LONG_ANDROID_BYTES if long_android else None)
     samples = replay(source, names, checkpoint=lambda: limit(time.monotonic() <= deadline))
     for row_number, sample in enumerate(samples, 1):
         limit(row_number <= MAX_ROWS)
@@ -218,6 +241,7 @@ def analyze(source, streams=None, start=0, span=None, width=1000):
         traces[sample.stream].add(sample, start, end, width)
         if sample.stream in UNCALIBRATED:
             traces[sample.stream + "-bias"].add(sample, start, end, width)
+    require(all(traces[name].samples == count for name, count in expected.items()))
     if not any(trace.in_view for trace in traces.values()):
         raise TimelineError("No measurements in this window.")
     report = {"format": 1, "platform": "Android" if platform == ANDROID else "iOS",
@@ -269,10 +293,19 @@ def main():
     parser.add_argument("--seconds", type=seconds, help="Window length, through the last sample by default")
     parser.add_argument("--columns", type=int, default=1000, help="Display columns per axis, 1 to 2048")
     parser.add_argument("--stream", action="append", help="Repeat to select sensor channels")
+    parser.add_argument("--long-android", action="store_true",
+                        help="Allow a larger standard Android recording. Selected channels still share a 5M row cap.")
     args = parser.parse_args()
     try:
+        if args.long_android:
+            require(args.archive.is_file())
         with args.archive.open("rb") as source:
-            report, svg = analyze(source, args.stream, args.start, args.seconds, args.columns)
+            if args.long_android:
+                before = identity(snapshot(args.archive, source))
+            report, svg = analyze(source, args.stream, args.start, args.seconds, args.columns,
+                                  long_android=args.long_android)
+            if args.long_android:
+                require(identity(snapshot(args.archive, source)) == before)
         payload = json.dumps(report, allow_nan=False, sort_keys=True)
         save(args.output, payload, svg)
         print(payload)

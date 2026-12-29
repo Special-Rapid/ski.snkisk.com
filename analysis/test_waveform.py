@@ -1,4 +1,5 @@
 """Synthetic motion and timing fixtures only."""
+import contextlib
 import io
 import json
 from pathlib import Path
@@ -11,6 +12,8 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 from replay import G, TimelineError
+from test_android_motion import motion_zip
+from test_check_quarter_turn import android
 from test_replay import BASE, MS, PRIVATE, XYZ, elapsed_fixture, make, single
 import waveform
 from waveform_svg import tick_labels
@@ -116,6 +119,104 @@ class WaveformTests(unittest.TestCase):
         self.assertEqual(waveform.analyze(other), before)
         for secret in (PRIVATE, str(BASE), "2026-01-01", "private-path", "optional-private"):
             self.assertNotIn(secret, str(before))
+
+    def test_long_recording_limits_are_opt_in_and_android_only(self):
+        source = android()
+        expected = waveform.analyze(source)
+        for name in ("MAX_BYTES", "MAX_EXPANDED"):
+            with patch.object(waveform, name, 1):
+                with self.assertRaises(waveform.LimitError):
+                    waveform.analyze(source)
+                with self.assertRaises(waveform.LimitError):
+                    waveform.select(source, None, float("inf"))
+                self.assertEqual(expected, waveform.analyze(source, long_android=True))
+        for key in ("LONG_ANDROID_BYTES", "LONG_ANDROID_EXPANDED",
+                    "MAX_FILES", "MAX_DIRECTORY", "MAX_RUNTIME"):
+            with patch.object(waveform, key, 0), self.assertRaises(waveform.LimitError):
+                waveform.analyze(source, long_android=True)
+        for other in (elapsed_fixture(), motion_zip(), make({"gravity": [(0, 0, XYZ)]}, legacy=True)):
+            with self.assertRaises(ValueError):
+                waveform.analyze(other, long_android=True)
+
+    def test_long_recording_keeps_the_shared_one_mib_event_limit(self):
+        def events(size):
+            def fill(files):
+                header = files["events.csv"]
+                count, tail = divmod(size - len(header), 2048)
+                files["events.csv"] = header + ("0," + "x" * 2045 + "\n") * count + "0," + "y" * (tail - 3) + "\n"
+                self.assertEqual(len(files["events.csv"]), size)
+            return android(change=fill)
+        self.assertEqual(waveform.analyze(android()), waveform.analyze(events(2**20), long_android=True))
+        with self.assertRaises(ValueError):
+            waveform.analyze(events(2**20 + 1), long_android=True)
+        with self.assertRaises(ValueError):
+            waveform.analyze(android(change=lambda files: files.pop("events.csv")), long_android=True)
+
+    def test_long_recording_counts_cover_the_entire_selected_stream(self):
+        def alter(files):
+            quality = json.loads(files["recording-quality.json"])
+            quality["gyroscope"]["count"] += 1
+            quality["gravity"]["count"] -= 1
+            files["recording-quality.json"] = json.dumps(quality)
+        for source in (android(samples=401), android(change=alter), android(samples=402.0)):
+            with self.assertRaises(ValueError):
+                waveform.analyze(source, ["gyroscope"], start=3900 * MS, long_android=True)
+        with patch.object(waveform, "MAX_ROWS", 201):
+            report, _ = waveform.analyze(android(), ["gyroscope"], start=3900 * MS, long_android=True)
+            stream = report["streams"]["gyroscope"]
+            self.assertEqual((stream["samples"], stream["window"]["samples"]), (201, 6))
+            with self.assertRaises(waveform.LimitError), patch.object(waveform, "replay") as decoder:
+                waveform.analyze(android(), start=3900 * MS, long_android=True)
+            decoder.assert_not_called()
+
+    def test_long_recording_splits_pauses_and_gaps_and_checks_hidden_rows(self):
+        def paused(files):
+            files["events.csv"] += "200000000,pause\n400000000,resume\n"
+        data = {"gyroscope": [(t, t, XYZ) for t in (0, 100, 400, 480, 800, 820)]}
+        source = android(data, change=paused, pause_count=1, paused_ns=str(200 * MS))
+        report, svg = waveform.analyze(source, width=1, long_android=True)
+        self.assertEqual(report["visible_pauses_ns"], [[200 * MS, 400 * MS]])
+        self.assertEqual(report["streams"]["gyroscope"]["window"]["breaks"], 2)
+        self.assertEqual([path.count("M") for path in paths(svg)], [3] * 3)
+        self.assertEqual((report, svg), waveform.analyze(source, width=1))
+        for bad in (1, -1):
+            invalid = list(data["gyroscope"])
+            invalid[bad] = (0, 0, XYZ)
+            with self.assertRaises(ValueError):
+                waveform.analyze(android({"gyroscope": invalid}), start=400 * MS, span=100 * MS,
+                                 long_android=True)
+
+    def test_long_cli_writes_nothing_on_limit_or_changed_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "private.zip"
+            folder = path.parent / "view"
+            path.write_bytes(android().getvalue())
+
+            def run():
+                out, err = io.StringIO(), io.StringIO()
+                args = ["waveform", str(path), "--long-android", "--output", str(folder)]
+                with patch.object(sys, "argv", args), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    status = waveform.main()
+                self.assertNotIn(path.name, err.getvalue() + out.getvalue())
+                if status == 2:
+                    self.assertEqual("", out.getvalue())
+                    self.assertFalse(folder.exists())
+                return status
+            with patch.object(waveform, "MAX_ROWS", 1):
+                self.assertEqual(run(), 2)
+
+            original = waveform.analyze
+
+            def replace_input(*args, **kwargs):
+                result = original(*args, **kwargs)
+                path.write_bytes(b"truncated")
+                return result
+            with patch.object(waveform, "analyze", side_effect=replace_input):
+                self.assertEqual(run(), 2)
+            self.assertEqual(run(), 2)
+            path.write_bytes(android().getvalue())
+            self.assertEqual(run(), 0)
+            self.assertTrue((folder / "waveform.svg").is_file())
 
     def test_initial_directory_limits_precede_opening_zip(self):
         source = single("gravity", XYZ)

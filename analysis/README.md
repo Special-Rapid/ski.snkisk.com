@@ -460,6 +460,16 @@ Exit 0 means rendering completed without a detected timing warning. Exit 1 produ
 
 The tool accepts ordinary single-volume mobile ZIPs up to 512 MiB, 64 entries and 1.5 GiB of declared expanded data. Before each ZIP open, it checks the [end of central directory record](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT) in a bounded suffix and limits the directory to 64 KiB. ZIP64 and split archives are unsupported. It processes at most 5 million selected rows with a 180-second processing budget checked periodically, including after rendering. The visible interval lies within the first three hours. The chart keeps 1 to 2048 columns (default 1000) and up to 2048 in-window breaks per stream. It does not extract the ZIP or buffer the entire stream.
 
+#### Inspect a long Android recording
+
+For a standard Android ZIP (schema 1) with a duration, events and per-channel recording counts, opt in to the larger file limits. For example, to inspect the last ten seconds of a two-hour recording, run
+
+```sh
+python3 -B analysis/waveform.py /path/to/session.zip --long-android --start 7190 --seconds 10 --stream gyroscope --output /path/to/new-tail
+```
+
+This mode allows up to 2 GiB compressed and 4 GiB of declared expanded data, with the usual 1 MiB limit on `events.csv`. The other limits still apply. The five-million-row budget covers **all rows across the selected channels**, including measurements outside the view. Omit `--stream` for the usual three channels or run separate commands for smaller groups. The tool checks the counts against the reported total, reads the selected channels through their last rows and checks for changes to the input file during the scan. It does not verify the contents of unselected channels. Use the [backup check](verify_backup.py) separately. The option does not apply to motion-only shares, iPhone recordings or other commands.
+
 ## Evaluate turn transitions
 
 ### Prepare an independent review

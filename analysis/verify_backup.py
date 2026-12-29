@@ -4,7 +4,6 @@ import json
 import math
 import os
 from pathlib import Path
-import stat
 import sys
 import time
 from typing import NamedTuple
@@ -19,7 +18,7 @@ import session_quality as quality
 from check_attitude import FLAGS
 from private_args import PrivateParser
 from replay import ANDROID, IOS, RELATIVE_COLUMNS, checked_frames, checked_session, decode_stream
-from session_quality import checked_members, number, read_json, require
+from session_quality import checked_members, identity, number, read_json, require, snapshot
 from waveform import MAX_FILES, LimitError, check_directory, limit
 
 
@@ -281,16 +280,6 @@ def recording(source, progress, report, *, include_android_quality=False):
             return android_motion(archive, progress)
         end = read_json(archive, "end.json")
     return android(source, names, end, progress, include_quality=include_android_quality)
-
-
-def identity(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
-def snapshot(path, source):
-    info = os.fstat(source.fileno())
-    require(stat.S_ISREG(info.st_mode) and identity(info) == identity(path.stat()))
-    return info
 
 
 def compare(original, before, path, progress):
