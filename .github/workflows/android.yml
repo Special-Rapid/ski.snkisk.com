@@ -87,3 +87,28 @@ jobs:
           python3 -B analysis/verify_backup.py "$recording"
           python3 -B analysis/replay.py "$recording" --order received
           python3 -B analysis/waveform.py "$recording" --stream gyroscope --output "$RUNNER_TEMP/gyro-wave"
+      - name: Check Kotlin light and proximity exports with the Python readers
+        run: |
+          exports=app/build/test-recordings
+          python3 -B analysis/verify_backup.py "$exports/ambient-standard.zip"
+          python3 -B analysis/verify_backup.py "$exports/ambient.zip"
+          python3 -B analysis/verify_backup.py "$exports/ambient-limit.zip" > "$RUNNER_TEMP/limit.json"
+          rc=0
+          python3 -B analysis/verify_backup.py "$exports/ambient-recovered.zip" > "$RUNNER_TEMP/recovered.json" || rc=$?
+          test "$rc" -eq 1
+          rc=0
+          python3 -B analysis/ambient_quality.py "$exports/ambient.zip" --standard "$exports/ambient-standard.zip" > "$RUNNER_TEMP/paired.json" || rc=$?
+          test "$rc" -eq 1
+          python3 -B - "$RUNNER_TEMP" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          limit = json.loads((root / "limit.json").read_text())["recording"]["streams"]["light"]
+          assert limit["state"] == "limit" and limit["samples"] == 100_000
+          recovered = json.loads((root / "recovered.json").read_text())["recording"]
+          assert recovered["status"] == "partial" and recovered["streams"]["light"]["state"] == "partial"
+          paired = json.loads((root / "paired.json").read_text())
+          assert paired["pairing"] == "same_recording_id"
+          light = paired["streams"]["light"]
+          assert light["samples"] == 2 and light["stale"] == light["timing"]["duplicate"] == 1
+          assert paired["streams"]["proximity"]["samples"] == 1
+          PY

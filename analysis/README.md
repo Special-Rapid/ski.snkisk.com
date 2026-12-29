@@ -124,6 +124,22 @@ This optional report reads [device status](../app/README.md#device-diagnostics),
 - `paused_observations` counts snapshots from pause up to, but excluding, resume. It is null without a completed recording and consistent pause history. An unclean session can lack a duration, so its trailing gap is unknown.
 - Exit 0 includes older ZIPs without this table (`not_included`). Exit 1 calls for review, for example an incomplete session, unavailable pause history, an empty table, missing fields, duplicate times, an interval of at least two minutes between snapshots or at the edges, or no snapshot at the known end. Exit 2 indicates unreadable input, backwards timestamps, invalid fields or exceeded limits. The ZIP limit is 2 GiB with at most 64 entries and a 64 KiB directory. The table limit is 8 MiB or 50,000 rows. Check at most three hours of elapsed time within 30 seconds of processing. Keep all results private.
 
+## Android light and proximity
+
+Use schema 10 to review just the on-change streams. Check the transfer first. Supply a standard Android ZIP only if the export was prepared for matching and you want to check the original recording ID.
+
+```sh
+python3 -B analysis/verify_backup.py ambient.zip
+python3 -B analysis/ambient_quality.py ambient.zip
+python3 -B analysis/ambient_quality.py ambient.zip --standard session.zip
+```
+
+- `verify_backup.py` checks the ZIP members, CRCs, row counts and states. A complete transfer can still need review. Check the `review` field and each stream. A partial stream contains only its verified prefix and keeps its partial status after transfer.
+- `ambient_quality.py` reports counts, terminal states, timing warnings, stale callbacks, units and the final receipt time in elapsed nanoseconds. The CSVs use the same relative origin as the standard recording. Light is in lx. Proximity is the value reported in cm, sometimes with only two levels. A quiet interval need not be a gap. These readings cannot establish where the phone was carried.
+- An optional `pair_tag` is SHA-256 over the ASCII string `ski-ambient-v1\n<export UUID>\n<original UUID>` with two LF separators. Anyone with a candidate ID can check it. With `--standard`, the tool verifies both ZIPs, requires a matching ID and checks that receipts fit the standard recording. `same_recording_id` also works after editing annotations and exporting the standard ZIP again. It proves neither authenticity nor a byte-for-byte match. Without the option the result is `not_checked`.
+
+For `ambient_quality.py`, exit 0 means the selected checks passed. Exit 1 means review a partial stream, an unusual ending, missing readings, stale callbacks or timing warnings. Exit 2 means invalid input, an unavailable or failed match, or a processing limit. No command changes the original or tries to find another recording on disk.
+
 ## Optional Android GPS checks
 
 Run this command only for a private Android export you want to inspect. It reads the optional [travel files](../app/README.md) and timing metadata. It does not replay individual GPS values or modify the recording. The default motion and waveform commands do not select GPS.
