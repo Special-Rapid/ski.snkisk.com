@@ -15,6 +15,7 @@ from iphone_channel import UNITS
 from private_args import PrivateParser
 from replay import ANDROID, IOS, checked_session, decode_stream
 from session_quality import GAP, SECOND, Pauses, require, timeline
+from verify_backup import identity, snapshot
 from waveform import MAX_FILES, MAX_SPAN, check_directory, limit, seconds
 
 
@@ -41,7 +42,49 @@ class Window:
             require(self.before <= anchor <= MAX_SPAN - self.after)
 
 
-def collect(source, platform, name, window, deadline):
+class EventSpan:
+    """Observe the selected channel between two user-confirmed events in constant space."""
+
+    def __init__(self, first, second, duration, pauses):
+        require(type(second) is int and first < second <= duration)
+        segment = pauses.segment(first, first)
+        require(segment is not None and segment == pauses.segment(second, second))
+        self.first, self.second = first, second
+        self.segment = segment
+        self.previous = None
+        self.started = self.finished = False
+        self.count = self.longest = self.missing = self.early = self.flagged = 0
+
+    def observe(self, sample):
+        if self.finished or sample.segment != self.segment:
+            return
+        stamp, previous = sample.measured_ns, self.previous
+        self.previous = stamp
+        if stamp < self.first:
+            return
+        contiguous = (previous is not None and stamp - previous <= GAP and not sample.missing)
+        if not self.started:
+            require(stamp == self.first or (contiguous and previous < self.first))
+            self.started = True
+        if stamp > self.second:
+            require(contiguous and previous < self.second)
+        self.finished = stamp >= self.second
+        if previous is not None and stamp > self.first:
+            self.longest = max(self.longest, stamp - previous)
+            self.missing += sample.missing
+        if stamp <= self.second:
+            self.count += 1
+            self.early += int(sample.received_ns < stamp)
+            self.flagged += int(sample.native_warning)
+
+    def summary(self):
+        require(self.finished and self.count >= 2)
+        return {"duration_ns": self.second - self.first, "measurements": self.count,
+                "longest_interval_ns": self.longest, "missing_sequences": self.missing,
+                "early_receipts": self.early, "native_warning_rows": self.flagged}
+
+
+def collect(source, platform, name, window, deadline, second=None):
     """Read the entire chosen channel. Keep only measurements inside the closed window."""
     at = window.android_at if platform == ANDROID else window.iphone_at
     start, stop = at - window.before, at + window.after
@@ -64,6 +107,7 @@ def collect(source, platform, name, window, deadline):
             require(not issues & {"invalid_pause_transitions", "pause_summary_mismatch", "invalid_event_order"})
             require(pauses.segment(start, start) is not None and
                     pauses.segment(start, start) == pauses.segment(stop, stop))
+        span = EventSpan(at, second, duration, pauses) if second is not None else None
         stamps, vectors = [], []
         missing = early = flagged = 0
         previous, longest = start, 0
@@ -71,6 +115,8 @@ def collect(source, platform, name, window, deadline):
                                 checkpoint=lambda: limit(time.monotonic() <= deadline))
         for row, sample in enumerate(samples, 1):
             limit(row <= MAX_ROWS and time.monotonic() <= deadline)
+            if span:
+                span.observe(sample)
             stamp = sample.measured_ns
             if start <= stamp <= stop:
                 limit(len(stamps) < MAX_SAMPLES)
@@ -83,6 +129,7 @@ def collect(source, platform, name, window, deadline):
                 vectors.append(sample.values)
         longest = max(longest, stop - previous)
         return stamps, vectors, {
+            **({"event_span": span.summary()} if span else {}),
             "stream": name, "measurements": len(stamps), "longest_interval_ns": longest,
             **({"native_warning_rows": flagged} if flagged else {}),
             "early_receipts": early, "missing_sequences_before_samples": missing,
@@ -102,14 +149,18 @@ def differences(pairs, left, right):
     return result
 
 
-def compare(android, iphone, name, window, *, iphone_stream=None):
+def compare(android, iphone, name, window, *, iphone_stream=None, check_at=None):
     require(name in CHANNELS)
     if iphone_stream is None:
         iphone_stream = CHANNELS[name]
     require(iphone_stream == CHANNELS[name] or name == iphone_stream == "gyroscope")
     deadline = time.monotonic() + 120
-    left, av, a = collect(android, ANDROID, name, window, deadline)
-    right, iv, b = collect(iphone, IOS, iphone_stream, window, deadline)
+    second = (None, None)
+    if check_at is not None:
+        require(len(check_at) == 2 and all(type(n) is int for n in check_at))
+        second = check_at
+    left, av, a = collect(android, ANDROID, name, window, deadline, second[0])
+    right, iv, b = collect(iphone, IOS, iphone_stream, window, deadline, second[1])
     pairs, _ = match(left, right, window.tolerance)
     offsets = sorted(abs(left[i] - right[j]) for i, j in pairs)
     issues = []
@@ -135,6 +186,13 @@ def compare(android, iphone, name, window, *, iphone_stream=None):
         "max_absolute_offset_ns": max(offsets, default=None),
         "android_minus_iphone": differences(pairs, av, iv),
     }
+    if check_at is not None:
+        for key, side in (("android", a), ("iphone", b)):
+            span = side["event_span"]
+            if (span["longest_interval_ns"] > GAP or span["missing_sequences"] or
+                    span["early_receipts"] or span["native_warning_rows"]):
+                issues.append(key + "_event_span_timing")
+        report["iphone_minus_android_elapsed_ns"] = b["event_span"]["duration_ns"] - a["event_span"]["duration_ns"]
     limit(time.monotonic() <= deadline)
     return report
 
@@ -150,14 +208,23 @@ def main(argv=None):
                         help="Confirm both phones were fixed with the same physical orientation")
     parser.add_argument("--android-at", type=seconds, required=True, help="Android anchor in elapsed seconds")
     parser.add_argument("--iphone-at", type=seconds, required=True, help="iPhone anchor in elapsed seconds")
+    parser.add_argument("--check-at", nargs=2, type=seconds, metavar=("ANDROID_S", "IPHONE_S"),
+                        help="Elapsed seconds of the same later action on each phone. No time correction.")
     parser.add_argument("--before", type=seconds, required=True, help="Seconds before the anchor")
     parser.add_argument("--after", type=seconds, required=True, help="Seconds after the anchor")
     parser.add_argument("--tolerance-ms", type=int, required=True, help="0 to 20 milliseconds, inclusive")
     args = parser.parse_args(argv)
     try:
         window = Window(args.android_at, args.iphone_at, args.before, args.after, args.tolerance_ms * MS)
+        require(args.android.is_file() and args.iphone.is_file())
         with args.android.open("rb") as android, args.iphone.open("rb") as iphone:
-            report = compare(android, iphone, args.stream, window, iphone_stream=args.iphone_stream)
+            def inputs():
+                return identity(snapshot(args.android, android)), identity(snapshot(args.iphone, iphone))
+
+            saved = inputs()
+            report = compare(android, iphone, args.stream, window, iphone_stream=args.iphone_stream,
+                             check_at=args.check_at)
+            require(inputs() == saved)
     except (ValueError, OSError, BadZipFile, RuntimeError, TypeError, KeyError, csv.Error,
             EOFError, OverflowError, zlib.error):
         print("Cannot compare. Check the ZIPs, selected streams, anchors and uninterrupted window.", file=sys.stderr)

@@ -119,7 +119,7 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
         motion_zip.check_deflate(archive, archive.getinfo(name + ".csv"), checkpoint=checkpoint)
         columns = android_motion.COLUMNS
         frames = read_json(archive, "end.json")["stream_counts"][name]
-        failed = {i for i, _, event in pauses.settings if event == "resume_failed_" + name}
+    failed = {i for i, _, event in pauses.settings if event == "resume_failed_" + name}
     rows = (iphone_channel.independent_rows(archive, name, checkpoint=checkpoint) if metadata["schema"] in (5, 6) else
             read_csv(archive, name + ".csv", columns, exact=projected))
     for row in rows:
@@ -197,8 +197,7 @@ def decode_stream(archive, metadata, name, duration, frames=None, pauses=Pauses(
         segment = pauses.segment(t, receipt)
         if segment is None:
             raise TimelineError("A measurement or its delivery conflicts with a pause.")
-        if projected:
-            require(segment not in failed)
+        require(segment not in failed)
         interval = (pauses.span(None, 0, t, segment) if previous is None else
                     pauses.span(previous.measured_ns, previous.segment, t, segment))
         gap = interval is not None and interval > iphone_channel.gap_limit(name)

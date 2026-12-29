@@ -345,6 +345,20 @@ The anchors set a constant offset. Times accept up to nine decimal places. Pick 
 - Per axis, the mean is signed Android minus iPhone and RMSE is the root mean square of the same differences. Both are null as a group with fewer than two pairs. Check unmatched fractions, time offsets and timing warnings first. Different rates can leave many unmatched measurements. Missing sequence counts refer to the number skipped immediately before each included row. The longest interval includes both window edges. Small differences do not establish measurement accuracy.
 - Exit 0 means at least two matches, no unmatched rows and no timing warnings. Exit 1 asks for review, including intervals over 250 ms, skipped sequences, early receipts or insufficient matches. Exit 2 means invalid or unsupported input, a paused window or an exceeded limit. Each ZIP may contain up to 64 entries with a 64 KiB directory in 2 GiB. Scan up to 2 million rows and 512 MiB for each selected stream, keeping up to 20,000 per window with 250,000 candidate pairs, three hours of recording and 120 seconds of processing. Keep these aggregate results private.
 
+#### Check elapsed time at a second event
+
+If both phones captured the same **later** physical action, add its Android and iPhone times in that order. Keep the first anchors and comparison window unchanged.
+
+```sh
+python3 -B analysis/compare_motion.py android.zip iphone.zip \
+  --stream gyroscope --aligned-axes --android-at 4.502 --iphone-at 3.905 \
+  --before 2 --after 3 --tolerance-ms 5 --check-at 904.502 903.917
+```
+
+Each side's `event_span` contains its elapsed duration and observation counts between the events. The example covers 900 s on Android and 900.012 s on iPhone. Its `iphone_minus_android_elapsed_ns` is +12,000,000. This difference does not change the sample matches, offset or timing tolerance. It can include event selection error or movement between the phones. Two events cannot reveal every shift in between. No difference, including zero, establishes clock accuracy or passes a timing threshold.
+
+Use two distinct actions in the same uninterrupted segment. Each endpoint needs a measurement at that instant or adjacent measurements bracketing it with no missing sequence or gap over 250 ms. At least two measurements must fall in the closed span. Unsupported endpoints, reversed order and crossing a pause stop the comparison. Longer gaps, sequence skips, early receipts and native warnings in the span can still produce a report with exit 1. Check the list of issues. The longest interval includes the full intervals bracketing the endpoints. Receipt and native warnings count only measurements inside the closed span. An Android row from a segment where its channel failed to register invalidates the input. The second event can lie outside the short comparison window. Only the short window is matched sample by sample.
+
 ### Compare iPhone attitude conventions
 
 ```sh
