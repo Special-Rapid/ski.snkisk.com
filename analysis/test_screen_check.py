@@ -62,6 +62,81 @@ class ScreenCheckTests(unittest.TestCase):
             self.assertTrue(err.getvalue())
         return out.getvalue()
 
+    def write_clock(self, changes="", declared=0):
+        def edit(rows, files):
+            files["time-anchors.csv"] += "0,2026-01-01T00:00:00Z,0\n" + changes
+            if declared is not None:
+                files["end.json"]["clock_shifts"] = declared
+
+        self.path.write_bytes(trial(extra=edit))
+
+    def test_clock_changes_use_anchor_intervals_and_include_stop(self):
+        # Truncate each elapsed interval and each UTC instant independently, as on Android.
+        self.write_clock("500999999,2026-01-01T00:00:02.501999999Z,2001\n"
+                         "1000000000,2025-12-31T23:59:59.999999999Z,-3001\n"
+                         "2000000000,2026-01-01T00:00:04Z,3001\n", 3)
+        report = json.loads(self.run_check("--json"))
+        self.assertEqual(report["clock_changes"], {
+            "status": "counts_match", "count": 3, "declared_count": 3,
+            "forward": 2, "backward": 1, "largest_shift_ms": -3001,
+        })
+        self.assertIn("utc_clock_shift", report["timing_warnings"])
+        for sensor in report["screen_off"]["streams"].values():
+            self.assertEqual(sensor["max_gap_ns"], 20_000_000)
+        text = self.run_check()
+        self.assertIn("進み2件、遅れ1件", text)
+        self.assertIn("最大 -3001 ms", text)
+        self.assertNotIn("2025-", text)
+
+    @patch.object(check, "MIN_DURATION", 2 * quality.SECOND)
+    def test_clock_count_is_supplementary_even_for_a_change_only_at_stop(self):
+        for declared, status in ((1, "counts_match"), (0, "count_mismatch"), (None, "undeclared")):
+            self.write_clock("2000000000,2026-01-01T00:00:03.001Z,1001\n", declared)
+            # A nonzero end declaration already triggers the existing UTC warning.
+            with patch.object(check, "compare", return_value={"status": "identical", "filesystem": "different"}):
+                report = json.loads(self.run_check("--copy", self.other, "--json", expected=int(bool(declared))))
+            self.assertEqual(report["needs_review"], ["screen_off"] if declared else [])
+            self.assertEqual(report["clock_changes"], {
+                "status": status, "count": 1, "declared_count": declared, "forward": 1,
+                "backward": 0, "largest_shift_ms": 1001,
+            })
+            self.assertIn("+1001 ms", self.run_check())
+        self.write_clock()
+        self.assertEqual(json.loads(self.run_check("--json"))["clock_changes"], {
+            "status": "counts_match", "count": 0, "declared_count": 0,
+            "forward": 0, "backward": 0, "largest_shift_ms": None,
+        })
+
+    def test_corrupt_clock_table_does_not_count_as_zero(self):
+        base = "session_elapsed_ns,received_utc,shift_ms\n"
+        first = base + "0,2026-01-01T00:00:00Z,0\n"
+        for table, status in [
+            ("", "empty"), (base, "empty"), ("x" * (1024**2 + 1), "too_large"),
+            (first.replace("00Z", "01Z"), "invalid"), (first.replace("0,", "1,"), "invalid"),
+            (first.replace("shift_ms", "wrong"), "invalid"), (first.encode() + b"\xff", "invalid"),
+            (first + "2000000000,2026-01-01T00:00:03Z,1000", "invalid"),
+            (first + "2000000000,2026-01-01T00:00:01Z,-1000", "invalid"),
+            (first + "2000000000,2026-01-01T00:00:05Z,1001", "invalid"),
+            (first + "2000000001,2026-01-01T00:00:05Z,3000", "invalid"),
+            (first + "2000000000,2026-01-01T00:00:05Z,3000,extra", "invalid"),
+            (first + "2000000000,2026-01-01T00:00:05+00:00Z,3000", "invalid"),
+            (first + "2000000000,2026-01-01T00:00:05Z,3000\n1000000000,2026-01-01T00:00:06Z,2000", "invalid"),
+        ]:
+            with self.subTest(prefix=table[:120]):
+                self.path.write_bytes(trial(extra=lambda rows, files: files.update({"time-anchors.csv": table})))
+                self.assertEqual(json.loads(self.run_check("--json"))["clock_changes"], {"status": status})
+        for invalid in (True, -1, "0"):
+            self.write_clock(declared=invalid)
+            self.assertEqual(json.loads(self.run_check("--json"))["clock_changes"], {"status": "invalid"})
+            self.assertIn("件数不明", self.run_check())
+
+    def test_anchor_row_and_deadline_limits(self):
+        self.write_clock("2000000000,2026-01-01T00:00:03.001Z,1001\n", 1)
+        with patch.object(check, "MAX_ANCHORS", 1):
+            self.assertEqual(json.loads(self.run_check("--json"))["clock_changes"], {"status": "too_large"})
+        with self.assertRaises(check.LimitError):
+            check.clock_changes(self.path, -1)
+
     def test_thirty_minutes_at_five_hz_does_not_pass_a_fifty_hz_request(self):
         self.path.write_bytes(trial(duration=1_800_000, step=200))
         screen = json.loads(self.run_check("--json"))["screen_off"]
@@ -211,6 +286,7 @@ class ScreenCheckTests(unittest.TestCase):
         self.assertIn("確認用ファイルが不足", self.run_check())
         report = json.loads(self.run_check("--json"))
         self.assertEqual(report["recording_problems"], ["missing_evidence"])
+        self.assertEqual(report["clock_changes"], {"status": "missing"})
         self.assertEqual(report["archive"], "crc_checked")
 
     def test_no_screen_observations(self):
