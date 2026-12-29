@@ -302,6 +302,20 @@ The **synthetic iOS contract** uses source `iOS Core Motion`, clock `systemUptim
 
 The conversion fixtures use the [Android motion sensor conventions](https://developer.android.com/develop/sensors-and-location/sensors/sensors_motion), [Apple acceleration example](https://developer.apple.com/tutorials/sample-apps/bubblelevel) and [Apple attitude reference frames](https://developer.apple.com/documentation/coremotion/cmattitudereferenceframe).
 
+### Inspect a stationary interval
+
+Use a recording made with the phone resting on a stable surface in a known orientation. Pick the interval yourself, leaving out handling at either end. Run once per ZIP. For example, to measure from two through seven elapsed seconds, run
+
+```sh
+python3 -B analysis/check_stationary.py android.zip --window 2 7
+python3 -B analysis/check_stationary.py iphone.zip --window 2 7
+```
+
+- Use a completed Android standard or motion-only ZIP (schema 1 or 4) or iPhone standard or interval ZIP (schema 2 or 8). Each needs gravity and angular velocity. The two channels are measured independently. The tool uses the same file checks, closed windows up to 30 seconds and input limits as the [quarter-turn check](#check-a-known-quarter-turn). It checks the selected streams through the end and includes only measurements in the window.
+- `summary` gives the mean gravity vector in device axes and the magnitude of that mean in m/s². Expect positive Z for a phone resting face up. Gravity deviation is the root mean square distance from the mean vector. Angular speed is the length of each three-axis rate vector in rad/s. The report gives its RMS and maximum. Each sample counts once, regardless of time spacing. There is no interpolation or calibration.
+- `coverage` shows sample counts, edge gaps and the longest interval in ns per stream. Fewer than two measurements, an edge gap or interval over 100 ms, missing sequence numbers between included samples, an early receipt or a delay over 250 ms suppress the summary. A pause, sensor accuracy warning or row status warning in the selected window also suppresses it. Recording-wide iPhone timing notices appear separately in `recording_issues` and can coexist with a usable summary.
+- Exit 0 means a summary is available without detected timing or quality issues. It does **not** establish that the phone was stationary. A steady rotation about the vertical can leave gravity unchanged. Check the angular speed and use a known turn to investigate signs and axes. Exit 1 means the summary is missing or the recording has a timing notice. Exit 2 means invalid input, file changes or a processing limit. Keep the aggregate output private.
+
 ### Check a known quarter turn
 
 Run this short indoor test before comparing two devices. Place the phone securely on a flat surface with the screen facing up. Mark two perpendicular directions. Start recording, wait two seconds, then slowly turn the phone through 90° in one direction in about two seconds. Keep the same tilt. Hold still for another two seconds and stop. Repeat in the opposite direction in a separate recording. Describe direction **as seen from above**.
