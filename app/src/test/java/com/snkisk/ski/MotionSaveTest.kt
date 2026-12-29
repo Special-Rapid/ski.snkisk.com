@@ -1,15 +1,18 @@
 package com.snkisk.ski
 
 import com.snkisk.ski.MotionSave.Stage
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.Executor
+import java.util.zip.ZipInputStream
 
 class MotionSaveTest {
     @get:Rule val folder = TemporaryFolder()
@@ -25,6 +28,130 @@ class MotionSaveTest {
         log.sample("gyroscope", 1, 2, Instant.EPOCH, 3, floatArrayOf(0f, 0f, 1f))
         log.finish(reason, 3, Instant.EPOCH)
         return SavedSession.read(log.dir.toFile())
+    }
+
+    private fun ambientRecording(): SavedSession {
+        val saved = recording()
+        val light = AmbientLog(saved.dir.toPath(), AmbientKind.LIGHT, 0)
+        light.registration(AmbientState.REGISTERED, 0)
+        light.record(1, 2, 3, floatArrayOf(91f))
+        light.stop(3)
+        return saved
+    }
+
+    private fun confirmAmbient(saved: SavedSession) {
+        job.inspect(saved, sensors = true)
+        deliver()
+        assertEquals(Stage.CONFIRM, job.stage)
+        assertEquals(saved, job.session)
+        assertNull(job.plan)
+        assertEquals(1, job.ambientPlan!!.files.size)
+        assertFalse(job.paired)
+    }
+
+    @Test fun pairingBelongsToOneConfirmedAmbientExportOnly() {
+        val saved = ambientRecording()
+        confirmAmbient(saved)
+        job.pair(true)
+        assertTrue(job.paired)
+        job.observe(null)
+        job.observe { assertTrue(job.ambient) }
+        assertTrue(job.pick())
+        job.pair(false)
+        assertTrue(job.paired)
+        val bytes = ByteArrayOutputStream()
+        job.write { bytes }
+        assertTrue(control.state.filesBusy)
+        assertFalse(control.beginRemoval())
+        assertNull(control.begin(false))
+        deliver()
+        assertEquals(Stage.SAVED, job.stage)
+        assertEquals(3L, job.completed)
+        assertFalse(control.state.filesBusy)
+        val zip = ByteArrayInputStream(bytes.toByteArray())
+        ZipInputStream(zip).use { input ->
+            assertEquals("metadata.json", input.nextEntry.name)
+            val metadata = JSONObject(input.readBytes().decodeToString())
+            assertTrue(metadata.has("pair_tag"))
+            assertNotEquals(saved.sessionId, metadata.getString("session_id"))
+            assertEquals("light.csv", input.nextEntry.name)
+            assertEquals("end.json", input.nextEntry.name)
+            assertNull(input.nextEntry)
+        }
+        job.observe(null)
+        job.dismiss()
+        confirmAmbient(saved)
+        assertTrue(job.pick())
+        job.dismiss()
+        job.write { error("Dismissed picker") }
+        pick(saved)
+        job.pair(true)
+        assertFalse(job.paired)
+        assertFalse(job.ambient)
+        assertNull(job.ambientPlan)
+    }
+
+    @Test fun ambientExportRechecksSourceBeforeOpeningAndReleasesOnFailure() {
+        val saved = ambientRecording()
+        confirmAmbient(saved)
+        assertTrue(job.pick())
+        File(saved.dir, "ambient/light.csv").appendText("torn")
+        var opened = false
+        job.write { opened = true; ByteArrayOutputStream() }
+        deliver()
+        assertFalse(opened)
+        assertEquals(Stage.CHANGED, job.stage)
+        assertFalse(control.state.filesBusy)
+        job.dismiss()
+        confirmAmbient(saved)
+        assertTrue(job.ambientPlan!!.partial)
+        assertTrue(job.pick())
+        job.write { throw IOException() }
+        deliver()
+        assertEquals(Stage.FAILED, job.stage)
+        assertFalse(control.state.filesBusy)
+        job.dismiss()
+        confirmAmbient(saved)
+        assertTrue(job.pick())
+        job.write { opened = true; ByteArrayOutputStream() }
+        job.stop()
+        deliver()
+        assertFalse(opened)
+        assertEquals(Stage.CANCELLED, job.stage)
+        assertFalse(control.state.filesBusy)
+    }
+
+    @Test fun missingIdentityAllowsStandaloneOnlyAndAChangedControlAborts() {
+        val saved = ambientRecording()
+        assertTrue(File(saved.dir, "metadata.json").delete())
+        confirmAmbient(SavedSession.read(saved.dir))
+        job.pair(true)
+        assertFalse(job.canPair)
+        assertFalse(job.paired)
+        assertTrue(job.pick())
+        assertTrue(control.beginRemoval())
+        job.write { error("Already removing") }
+        assertEquals(Stage.CHANGED, job.stage)
+        assertTrue(tasks.isEmpty())
+        assertTrue(control.state.filesBusy)
+    }
+
+    @Test fun staleAmbientPreviewCannotReplaceAMotionPlan() {
+        val saved = ambientRecording()
+        job.inspect(saved, sensors = true)
+        job.dismiss()
+        job.inspect(saved)
+        deliver()
+        assertEquals(Stage.CHECKING, job.stage)
+        deliver()
+        assertEquals(Stage.CONFIRM, job.stage)
+        assertFalse(job.ambient)
+        assertNotNull(job.plan)
+        job.dismiss()
+        job.inspect(recording(), sensors = true)
+        deliver()
+        assertEquals(Stage.UNAVAILABLE, job.stage)
+        assertNull(job.ambientPlan)
     }
 
     private fun deliver() {

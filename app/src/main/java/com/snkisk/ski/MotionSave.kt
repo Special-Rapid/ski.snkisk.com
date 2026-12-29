@@ -16,13 +16,31 @@ internal class MotionSave(
 
     var stage = Stage.IDLE
         private set
-    var plan: MotionOnlyPlan? = null
+    private sealed interface Preview {
+        val session: SavedSession
+        data class Motion(val result: MotionOnlyPlan) : Preview {
+            override val session get() = result.session
+        }
+        data class Ambient(override val session: SavedSession, val result: AmbientPlan) : Preview
+    }
+
+    private var preview: Preview? = null
+    val plan get() = (preview as? Preview.Motion)?.result
+    val ambientPlan get() = (preview as? Preview.Ambient)?.result
+    val session get() = preview?.session
+    var ambient = false
         private set
+    var paired = false
+        private set
+    val canPair get() = session?.editable == true && ambientPlan?.originalId == session?.sessionId
+    fun pair(allowed: Boolean) {
+        if (stage == Stage.CONFIRM && canPair) paired = allowed
+    }
     var completed = 0L
         private set
     val externalPending get() = stage in setOf(Stage.PICKING, Stage.WRITING, Stage.STOPPING)
     private var listener: (() -> Unit)? = null
-    private var next = 0
+    @Volatile private var next = 0
     private var initial: RecordingState? = null
     @Volatile private var cancelled = false
 
@@ -36,18 +54,24 @@ internal class MotionSave(
         listener?.invoke()
     }
 
-    fun inspect(saved: SavedSession) {
+    fun inspect(saved: SavedSession, sensors: Boolean = false) {
         if (stage != Stage.IDLE || control.state.active || control.state.filesBusy) return
+        ambient = sensors
+        paired = false
         initial = control.state
         val ticket = ++next
         show(Stage.CHECKING)
         io.execute {
-            val result = runCatching { MotionOnlyPlan.inspect(saved.dir) }.getOrNull()
+            val result = runCatching {
+                if (sensors) Preview.Ambient(SavedSession.read(saved.dir),
+                    AmbientPlan.inspect(saved.dir) { ticket != next })
+                else Preview.Motion(MotionOnlyPlan.inspect(saved.dir))
+            }.getOrNull()
             main.execute {
                 if (next == ticket && stage == Stage.CHECKING) {
                     if (result?.session != saved || control.state !== initial) show(Stage.UNAVAILABLE)
                     else {
-                        plan = result
+                        preview = result
                         show(Stage.CONFIRM)
                     }
                 }
@@ -77,7 +101,9 @@ internal class MotionSave(
         if (stage == Stage.WRITING || stage == Stage.STOPPING) return
         ++next
         initial = null
-        plan = null
+        preview = null
+        ambient = false
+        paired = false
         show(Stage.IDLE)
     }
 
@@ -89,7 +115,8 @@ internal class MotionSave(
 
     fun write(open: () -> OutputStream) {
         if (stage != Stage.PICKING) return
-        val confirmed = requireNotNull(plan)
+        val confirmed = requireNotNull(preview)
+        val includeTag = paired && canPair
         if (control.state !== initial || !control.beginMotionSave()) {
             show(Stage.CHANGED)
             return
@@ -103,18 +130,31 @@ internal class MotionSave(
             val result = try {
                 // Do not open a provider in truncate mode until the confirmed source is rechecked.
                 if (cancelled) throw CancellationException()
-                require(MotionOnlyPlan.inspect(confirmed.session.dir) == confirmed)
+                val dir = confirmed.session.dir
+                when (confirmed) {
+                    is Preview.Motion -> require(MotionOnlyPlan.inspect(dir) == confirmed.result)
+                    is Preview.Ambient -> {
+                        require(SavedSession.read(dir) == confirmed.session)
+                        require(AmbientPlan.inspect(dir) { cancelled } == confirmed.result)
+                    }
+                }
                 if (cancelled) throw CancellationException()
                 opened = true
                 open().use { out ->
-                    MotionOnlyZip.write(confirmed, out, progress = { n ->
+                    fun progress(n: Long) {
                         main.execute {
                             if (next == ticket && stage == Stage.WRITING) {
                                 completed = n
                                 listener?.invoke()
                             }
                         }
-                    }, cancelled = { cancelled })
+                    }
+                    when (confirmed) {
+                        is Preview.Motion -> MotionOnlyZip.write(confirmed.result, out,
+                            progress = ::progress, cancelled = { cancelled })
+                        is Preview.Ambient -> AmbientZip.write(confirmed.result, out, includeTag,
+                            progress = { progress(it.toLong()) }, cancelled = { cancelled })
+                    }
                 }
                 Stage.SAVED
             } catch (_: CancellationException) {

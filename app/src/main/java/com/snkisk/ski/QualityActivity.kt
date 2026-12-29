@@ -97,7 +97,10 @@ class QualityActivity : Activity() {
     override fun onRetainNonConfigurationInstance(): Any = transfer
 
     override fun onDestroy() {
-        if (!isChangingConfigurations) transfer.stop()
+        if (!isChangingConfigurations) {
+            if (transfer.stage == MotionSave.Stage.CHECKING) transfer.dismiss()
+            else transfer.stop()
+        }
         super.onDestroy()
     }
 
@@ -230,7 +233,13 @@ class QualityActivity : Activity() {
             label("標準のZIPにGPSは含まれません。")
         }
         if (report.ambientSize?.count != 0) {
-            label("照度・近接 ${amount(report.ambientSize)}（端末内のみ）")
+            label("照度・近接 ${amount(report.ambientSize)}（標準のZIPには含まれません）")
+            if (report.ambientSize != null) {
+                page.addView(save.action(report.session, ambient = true), LinearLayout.LayoutParams(-1, -2).apply {
+                    topMargin = dp(6)
+                    bottomMargin = dp(6)
+                })
+            }
         }
         label("タイトル、メモ、滑走条件は端末内にだけ残ります。")
 

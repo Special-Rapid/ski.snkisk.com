@@ -20,12 +20,12 @@ internal class MotionSaveDialog(private val activity: QualityActivity, private v
     private var dialog: AlertDialog? = null
     private var shown: Stage? = null
 
-    fun action(saved: SavedSession) = Button(activity).apply {
-        setText(R.string.motion_export)
+    fun action(saved: SavedSession, ambient: Boolean = false) = Button(activity).apply {
+        setText(if (ambient) R.string.ambient_export else R.string.motion_export)
         setTextColor(0xff00665f.toInt())
         setBackgroundColor(0xffd9eeec.toInt())
         minHeight = (48 * resources.displayMetrics.density).toInt()
-        setOnClickListener { job.inspect(saved) }
+        setOnClickListener { job.inspect(saved, ambient) }
     }
 
     fun start() { job.observe(::render) }
@@ -56,9 +56,10 @@ internal class MotionSaveDialog(private val activity: QualityActivity, private v
     }
 
     private fun progress(): String {
-        val total = requireNotNull(job.plan).samples
+        val total = job.ambientPlan?.totalRows?.toLong() ?: requireNotNull(job.plan).samples
         if (job.completed == total) return "保存先への書き込みを終えています。"
-        return String.format(Locale.JAPAN, "変換済み　%,d / %,d 件\n\n中止すると、保存先に不完全なファイルが残ることがあります。",
+        val unit = if (job.ambient) "行" else "件"
+        return String.format(Locale.JAPAN, "変換済み　%,d / %,d $unit\n\n中止すると、保存先に不完全なファイルが残ることがあります。",
             job.completed, total)
     }
 
@@ -73,26 +74,40 @@ internal class MotionSaveDialog(private val activity: QualityActivity, private v
         dialog?.dismiss()
         dialog = null
         val builder = AlertDialog.Builder(activity)
+        val sensors = job.ambientPlan?.files?.keys?.joinToString("・") { it.label } ?: "照度・近接"
+        val name = if (job.ambient) "${sensors}のZIP" else "動きのZIP"
         val partial = "元の記録は端末に残っています。保存先に不完全なファイルが残っていないか確認してください。"
         when (stage) {
             Stage.IDLE, Stage.PICKING -> return
             Stage.CHECKING -> builder.setTitle("記録を確認中")
                 .setNegativeButton("キャンセル") { _, _ -> job.dismiss() }
-            Stage.CONFIRM -> builder.setTitle("保存する動きのデータ")
-                .setMessage(details(requireNotNull(job.plan)))
-                .setNegativeButton("キャンセル") { _, _ -> job.dismiss() }
-                .setPositiveButton("保存先を選ぶ") { _, _ -> choose() }
-            Stage.WRITING -> builder.setTitle("動きのZIPを保存中").setMessage(progress())
+            Stage.CONFIRM -> {
+                if (job.ambient) builder.setTitle("保存する${sensors}のデータ")
+                    .setView(ambientConfirmation(activity, job))
+                else builder.setTitle("保存する動きのデータ").setMessage(details(requireNotNull(job.plan)))
+                builder.setNegativeButton("キャンセル") { _, _ -> job.dismiss() }
+                    .setPositiveButton("保存先を選ぶ") { _, _ -> choose() }
+            }
+            Stage.WRITING -> builder.setTitle("${name}を保存中").setMessage(progress())
                 .setCancelable(false).setNegativeButton("保存を中止") { _, _ -> job.stop() }
             Stage.STOPPING -> builder.setTitle("保存を中止しています").setCancelable(false)
-            Stage.SAVED -> builder.setTitle("動きのZIPを保存しました")
-                .setMessage("元の記録は端末に残っています。記録日時や区間も保管するには、履歴から標準のZIPを保存してください。")
+            Stage.SAVED -> {
+                val partialData = job.ambientPlan?.partial == true
+                builder.setTitle(if (partialData) "確認できた部分を保存しました" else "${name}を保存しました")
+                val details = when {
+                    !job.ambient -> "記録日時や区間も保管するには、履歴から標準のZIPを保存してください。"
+                    job.paired -> "同じ記録の標準ZIPとPCで照合できます。"
+                    else -> "標準ZIPとの照合情報は含めていません。"
+                }
+                builder.setMessage("元の記録は端末に残っています。$details")
+            }
             Stage.CANCELLED -> builder.setTitle("保存を中止しました").setMessage(partial)
-            Stage.UNAVAILABLE -> builder.setTitle("動きのZIPを作れません")
-                .setMessage("記録の終了状態、件数、時刻を確認できませんでした。履歴で記録を確認し、必要なら標準のZIPを保存してください。")
+            Stage.UNAVAILABLE -> builder.setTitle("${name}を作れません").setMessage(
+                if (job.ambient) "保存できる照度・近接のデータが見つかりません。履歴から記録を選び直してください。"
+                else "記録の終了状態、件数、時刻を確認できませんでした。履歴で記録を確認し、必要なら標準のZIPを保存してください。")
             Stage.CHANGED -> builder.setTitle("記録を再確認できませんでした")
                 .setMessage("書き込みを始める前に中止しました。保存先に空のファイルが残っていないか確認し、履歴から記録を選び直してください。")
-            Stage.FAILED -> builder.setTitle("動きのZIPを保存できませんでした")
+            Stage.FAILED -> builder.setTitle("${name}を保存できませんでした")
                 .setMessage("記録の内容と保存先の空き容量を確認してください。\n\n$partial")
             Stage.INTERRUPTED -> builder.setTitle("保存結果を確認できません").setMessage(partial)
         }
@@ -107,7 +122,8 @@ internal class MotionSaveDialog(private val activity: QualityActivity, private v
     private fun choose() {
         if (!job.pick()) return
         try {
-            val filename = "ski-motion-" + UUID.randomUUID() + ".zip"
+            val prefix = if (job.ambient) "ski-ambient-" else "ski-motion-"
+            val filename = prefix + UUID.randomUUID() + ".zip"
             activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
                 .putExtra(Intent.EXTRA_TITLE, filename), REQUEST)

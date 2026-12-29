@@ -112,6 +112,10 @@ Each selected sensor uses its own file, `ambient/light.csv` ([light in lx](https
 - A callback for a measurement older than the current registration leaves only a `stale` receipt. Paused and closed streams ignore callbacks. Each file stops independently after 100,000 callbacks including stale receipts. A malformed payload, registration failure, overload or write failure affects only its own sensor. A missing final row can indicate an interrupted write.
 - File sizes and removal include these files. Standard, GPS-inclusive and motion-only exports exclude them. Older builds that do not recognize the directory cannot remove the recording. Use a compatible build for removal.
 
+In 記録品質を見る, choose 照度・近接のZIPを確認して保存 if these files are present. Check the time, included sensors, reading counts and any partial or abnormal endings. Select 標準ZIPと照合できるようにする only if you intend to match a separate standard export. This option starts off on every new request. It is available for a completed recording with a known ID and motion samples. Rotate the screen without losing the current selection. Cancelling and reopening the dialog clears it.
+
+Tap 保存先を選ぶ and select a private destination. The system picker suggests a new random name. A provider may keep the file's creation date. A cancelled, interrupted or failed write can leave an empty or partial document there. Check the destination before retrying. The phone keeps the original. The app checks the source again before opening the destination and blocks recording and removal while writing.
+
 [AmbientZip](src/main/java/com/snkisk/ski/AmbientZip.kt) writes just these streams as a separate schema 10 ZIP. [AmbientPlan](src/main/java/com/snkisk/ski/AmbientPlan.kt) checks each file up to 48 MiB and 110,000 rows, including up to 100,000 callbacks per stream. When a row or file ending is invalid it keeps only the verified prefix and marks that stream as partial. It checks the plan again before copying and before adding the end marker. A cancelled or failed export leaves the source files in place.
 
 Every export uses a new ID, fixed member names and a fixed ZIP timestamp. The export omits the original ID, wall clock, device details, motion, GPS, labels, annotations and notes. A caller can opt in to a [recording match](../analysis/README.md#android-light-and-proximity) when the original ID is available. The readings and their relative times may still reveal patterns of use. Keep the ZIP private.
@@ -146,7 +150,7 @@ New summaries add `reversals` and `duplicates` for consecutive measurement times
 
 The quality screen also shows the recording app version and build, screen-off setting and reported placement saved in the selected session. Settings that were not recorded stay unknown. An explicit unspecified placement remains distinct from unavailable information.
 
-The byte counts cover **uncompressed files currently stored** for the standard export and optional GPS files separately. Only the selected session is measured, using file attributes on the history queue. These counts exclude local notes, unrelated files, generated recovery markers and ZIP overhead. A missing GPS folder is normal. An unreadable or invalid member leaves its group's size unknown. A size alone does not confirm that a recording is complete or that a ZIP can be saved.
+The byte counts cover **uncompressed files currently stored** for the standard export, optional GPS files and optional light and proximity files separately. Only the selected session is measured, using file attributes on the history queue. These counts exclude local notes, unrelated files, generated recovery markers and ZIP overhead. A missing GPS folder is normal. An unreadable or invalid member leaves its group's size unknown. A size alone does not confirm that a recording is complete or that a ZIP can be saved.
 
 ### Inspect a saved waveform
 
@@ -180,7 +184,7 @@ If a recording is incomplete or its counts, times or rows disagree, keep a stand
 
 ## Removing a recording
 
-Open 記録品質を見る for one saved session and tap この記録を端末から削除. Check the title, time, estimated size and affected data. Confirm only after saving the data you need elsewhere. Standard ZIPs omit GPS, and neither ZIP includes local titles, notes or markers. Removing a recording permanently deletes its files, including any travel and label history, and its local notes and markers. Existing exported ZIPs stay in their chosen locations.
+Open 記録品質を見る for one saved session and tap この記録を端末から削除. Check the title, time, estimated size and affected data. Confirm only after saving the data you need elsewhere. Standard ZIPs omit GPS, light and proximity. All ZIPs omit local titles, notes and markers. Removing a recording permanently deletes its files, including any travel and label history, and its local notes and markers. Existing exported ZIPs stay in their chosen locations.
 
 The app reserves the idle recorder during removal. It checks the session ID, header, directory and file snapshot again on the history queue. This serializes removal with edits and exports. An active waveform read finishes before removal. A changed or unrecognized source is left alone. An atomic rename to `.ski-removing-<id>` commits the request without copying the recording. Cleanup removes matching local files and recording members, then the header and directory. Reloading history retries unfinished cleanup and shows a warning if files remain. It never schedules ordinary recordings for deletion.
 
@@ -192,7 +196,7 @@ Open 滑走条件を追加 or 滑走条件を編集 to enter a ski area, trail a
 
 The [condition codes](src/main/java/com/snkisk/ski/SkiConditions.kt) are stable across label and ordering changes. Notes use schema 2 when any condition is set. Clearing all conditions and saving returns the file to schema 1 with a new revision. Do this before reverting to an app that can only read schema 1. The reader rejects unsupported versions or condition codes. The file limit is 16 KiB after JSON encoding.
 
-The history queue stores one JSON file per session ID under `noBackupFilesDir/session-notes`, outside the recording directory. The standard, travel and motion-only ZIPs omit these files. Their names never use the text. Edits check the saved revision, sync a temporary file and atomically replace the previous version. Deletion keeps only empty fields and the new revision so an old draft cannot restore deleted text. An unreadable note does not block access to the recording. No note history is kept.
+The history queue stores one JSON file per session ID under `noBackupFilesDir/session-notes`, outside the recording directory. The standard, travel, light and proximity, and motion-only ZIPs omit these files. Their names never use the text. Edits check the saved revision, sync a temporary file and atomically replace the previous version. Deletion keeps only empty fields and the new revision so an old draft cannot restore deleted text. An unreadable note does not block access to the recording. No note history is kept.
 
 ### Local time markers
 
