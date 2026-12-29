@@ -64,6 +64,8 @@ def aggregate(scores):
         "direction": evaluation.directions(matrix), "detector_abstention": withheld,
         "by_activity": groups, "unreviewed_fraction": evaluation.fraction(unknown, unknown + reviewed),
         "transition_error": errors("transition_error"), "interval_error": errors("interval_error"),
+        "confirmation_offset": dict(errors("confirmation_offset"), outside_window=sum(
+            score["confirmation_offset"]["outside_window"] for score in scores)),
     }
 
 

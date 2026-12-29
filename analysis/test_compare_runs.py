@@ -179,7 +179,7 @@ class Runs(unittest.TestCase):
                       for r in (first, second)]
         for key in ("attitude", "gravity_rate"):
             score = combined[key]["score"]
-            for metric in ("transition_error", "interval_error"):
+            for metric in ("transition_error", "interval_error", "confirmation_offset"):
                 self.assertNotIn("signed_sum_ns", score[metric])
                 summaries = [r[key]["score"][metric] for r in individual]
                 count = sum(s["count"] for s in summaries)
@@ -187,6 +187,18 @@ class Runs(unittest.TestCase):
                 for kind in ("absolute", "signed"):
                     total = sum(s[kind + "_sum_ns"] for s in summaries)
                     self.assertEqual(total / count, score[metric]["mean_" + kind + "_ns"])
+
+    def test_outside_window_confirmations_stay_separate_across_runs(self):
+        first = self.run_input(recording(), windows="0,0.7,turns,1\n0.7,1,safety,\n1,2,turns,1\n")
+        second = self.run_input(short_recording(), windows="0,0.7,turns,1\n", marks="0.6,right\n")
+        together = self.invoke(first, second)
+        for method in ("attitude", "gravity_rate"):
+            score = together[method]["score"]
+            self.assertEqual(score["detection"]["tp"], 3)
+            result = score["confirmation_offset"]
+            self.assertEqual((result["count"], result["outside_window"]), (1, 2))
+            self.assertEqual(result["mean_signed_ns"], result["max_absolute_ns"])
+            self.assertNotIn("signed_sum_ns", result)
 
     def test_same_readings_with_other_id_and_reversed_quaternion_signs(self):
         first = self.run_input(recording())

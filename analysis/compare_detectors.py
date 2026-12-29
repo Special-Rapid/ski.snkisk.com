@@ -27,6 +27,7 @@ def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=Fals
     result = evaluate_turns.compare(
         verified / "windows.csv", verified / "reference.csv", output / "predictions.csv",
         settings["algorithm"], tolerance_ms, output / "unavailable.csv", keep_sums=keep_sums,
+        confirmations=[(event.time_ns, event.direction, event.confirmed_ns) for event in candidates],
     )
     require(settings["duration_ns"] == result["duration_ns"])
     return {"detector": settings, "score": result}

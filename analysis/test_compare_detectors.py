@@ -86,6 +86,10 @@ class DetectorComparison(unittest.TestCase):
                         verified / "windows.csv", verified / "reference.csv", output / "predictions.csv",
                         raw[0]["algorithm"], 150, output / "unavailable.csv",
                     )
+                    self.assertNotIn("confirmation_offset", expected)
+                    offsets = [event.confirmed_ns - reference * MS
+                               for event, reference in zip(raw[1], (600, 1200))]
+                    expected["confirmation_offset"] = dict(evaluate_turns.errors(offsets), outside_window=0)
                     self.assertEqual(result[name], {"detector": raw[0], "score": expected})
                     self.assertEqual(expected["detection"]["tp"], 2)
                     self.assertEqual(expected["reviewed_ns"], 1700 * MS)
