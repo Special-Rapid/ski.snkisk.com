@@ -1,6 +1,6 @@
 """Offline candidates for changes in the phone's rotation about the vertical."""
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import io
 import json
 import math
@@ -110,6 +110,7 @@ class Transition:
     rotation_rad: float
     threshold_ns: int = None
     method: str = "threshold"
+    last_receipt_ns: int = None
 
 
 class Detector:
@@ -186,6 +187,7 @@ def detect(source, stream, timing="threshold"):
     check_directory(source, deadline)
     detector = Detector(crossing)
     transitions, unavailable = [], []
+    last_receipt = 0
     early = missing = gaps = jumps = count = 0
     previous = None
 
@@ -204,6 +206,9 @@ def detect(source, stream, timing="threshold"):
         if rows % 1024 == 0:
             limit(time.monotonic() <= deadline)
         now = sample.measured_ns
+        # Cover the entire measured-order prefix, including gravity on a tie.
+        # Ignore any future row peeked by the merge iterator.
+        last_receipt = max(last_receipt, sample.received_ns)
         early += int(sample.received_ns < now)
         missing += sample.missing
         if sample.stream == "gravity":
@@ -235,7 +240,7 @@ def detect(source, stream, timing="threshold"):
             else:
                 event = detector.add(before, now, step)
                 if event is not None:
-                    transitions.append(event)
+                    transitions.append(replace(event, last_receipt_ns=last_receipt))
                     limit(len(transitions) <= MAX_EVENTS)
         previous = sample
 

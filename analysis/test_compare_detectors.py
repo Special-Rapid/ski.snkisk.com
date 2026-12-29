@@ -12,6 +12,7 @@ import compare_detectors as paired
 import evaluate_turns
 import prepare_review
 from replay import TimelineError
+from test_android_motion import motion_zip
 from test_gravity_turns import UP, rows, signed
 from test_replay import make, MS, PRIVATE
 from test_turn_candidates import STREAM, data, relative_ios
@@ -90,6 +91,8 @@ class DetectorComparison(unittest.TestCase):
                     offsets = [event.confirmed_ns - reference * MS
                                for event, reference in zip(raw[1], (600, 1200))]
                     expected["confirmation_offset"] = dict(evaluate_turns.errors(offsets), outside_window=0)
+                    expected["receipt_offset"] = dict(expected["confirmation_offset"], before_confirmation=0)
+                    expected["receipt_delay"] = evaluate_turns.errors([0, 0])
                     self.assertEqual(result[name], {"detector": raw[0], "score": expected})
                     self.assertEqual(expected["detection"]["tp"], 2)
                     self.assertEqual(expected["reviewed_ns"], 1700 * MS)
@@ -99,9 +102,83 @@ class DetectorComparison(unittest.TestCase):
         self.setup_record(recording())
         self.match_standalone(STREAM, "gyroscope")
 
+    def test_motion_only_receipts_match_standard_across_a_pause_and_rate_change(self):
+        times = list(range(0, 1600, 20)) + list(range(1800, 2000, 40))
+        channels = {STREAM: data(times), "gravity": rows(times, lambda _: UP),
+                    "gyroscope": rows(times, lambda t: (0, 0, signed(t)))}
+        samples = {name: [(t // MS, t // MS + 4, " ".join(map(str, values))) for t, _, values in series]
+                   for name, series in channels.items()}
+        events = ("session_elapsed_ns,event\n1600000000,pause\n1800000000,resume\n"
+                  "1800000000,rate_25hz\n")
+        projection = motion_zip(samples=samples, events=events, end={"elapsed_ns": "2000000000"})
+        self.setup_record(projection)
+        standard = make({name: [(t, t + 4 * MS, values) for t, _, values in series]
+                         for name, series in channels.items()})
+        with ZipFile(standard, "a") as files:
+            files.writestr("events.csv", events)
+        original, labels = self.root / "standard.zip", self.root / "standard-review"
+        original.write_bytes(standard.getvalue())
+        with original.open("rb") as source:
+            prepare_review.prepare(source, labels)
+        for name in ("intervals.csv", "marks.csv"):
+            (labels / name).write_bytes((self.review / name).read_bytes())
+        with self.assertRaises(prepare_review.ReviewError):
+            paired.compare(original, self.review, STREAM, "threshold", 150)
+        for timing in ("threshold", "zero-crossing"):
+            result = self.invoke(timing=timing)
+            self.assertEqual(result, paired.compare(original, labels, STREAM, timing, 150))
+            for method in ("attitude", "gravity_rate"):
+                self.assertEqual(result[method]["score"]["receipt_delay"], evaluate_turns.errors([4 * MS] * 2))
+
     def test_verified_iphone_fixture(self):
         self.setup_record(recording(ios=True))
         self.match_standalone("attitude", "rotation-rate")
+
+    def test_equal_time_gravity_and_later_gyro_delivery_without_future_lookahead(self):
+        times = list(range(0, 2000, 20))
+        gravity = [(t, t if t < 840 * MS else 34840 * MS, v) for t, _, v in rows(times, lambda _: UP)]
+        rates = [(t, t if t <= 840 * MS else 36000 * MS, v)
+                 for t, _, v in rows(times, lambda ms: (0, 0, signed(ms)))]
+        attitude = [(t, t + 7 * MS, q) for t, _, q in data(times)]
+        self.setup_record(make({STREAM: attitude, "gravity": gravity, "gyroscope": rates},
+                               duration_ns=40000 * MS), intervals="0,40,turns,2\n")
+        for timing in ("threshold", "zero-crossing"):
+            # The 40 s recording ends with over 38 s without measurements.
+            result = self.invoke(1, timing=timing)
+            for key, delays in (("attitude", [7, 7]), ("gravity_rate", [34000, 34560])):
+                self.assertEqual(result[key]["detector"]["gaps"], 1)
+                score = result[key]["score"]
+                self.assertEqual(score["detection"]["tp"], 2)
+                self.assertEqual(score["confirmation_offset"]["mean_signed_ns"], 240 * MS)
+                self.assertEqual(score["receipt_delay"], evaluate_turns.errors([x * MS for x in delays]))
+                self.assertEqual(score["receipt_offset"], dict(
+                    evaluate_turns.errors([(x + 240) * MS for x in delays]), outside_window=0, before_confirmation=0))
+
+    def test_late_gravity_does_not_move_a_match_to_the_safety_stop(self):
+        times = list(range(0, 2000, 20))
+        gravity = [(t, max(t, 1500 * MS), v) for t, _, v in rows(times, lambda _: UP)]
+        self.setup_record(make({STREAM: data(times), "gravity": gravity,
+                                "gyroscope": rows(times, lambda t: (0, 0, signed(t)))}))
+        result = self.invoke()
+        score = result["gravity_rate"]["score"]
+        self.assertEqual(score["confirmation_offset"]["count"], 2)
+        self.assertEqual(score["receipt_offset"], dict(evaluate_turns.errors([]),
+                                                      outside_window=2, before_confirmation=0))
+        self.assertEqual(score["receipt_delay"], evaluate_turns.errors([]))
+        self.assertEqual(result["attitude"]["score"]["receipt_offset"]["count"], 2)
+
+    def test_early_attitude_receipt_preserves_the_detector_warning_and_matched_score(self):
+        times = list(range(0, 2000, 20))
+        attitude = [(t, max(0, t - MS), q) for t, _, q in data(times)]
+        self.setup_record(make({STREAM: attitude, "gravity": rows(times, lambda _: UP),
+                                "gyroscope": rows(times, lambda t: (0, 0, signed(t)))}))
+        report = self.invoke(1)["attitude"]
+        self.assertEqual(report["detector"]["early_receipts"], 99)
+        score = report["score"]
+        self.assertEqual(score["detection"]["tp"], 2)
+        self.assertEqual(score["receipt_offset"], dict(evaluate_turns.errors([]),
+                                                      outside_window=0, before_confirmation=2))
+        self.assertEqual(score["receipt_delay"], evaluate_turns.errors([]))
 
     def test_gap_keeps_reference_events_in_both_denominators(self):
         self.setup_record(recording(sparse=True))
@@ -113,6 +190,7 @@ class DetectorComparison(unittest.TestCase):
         self.assertEqual(b["detector_abstention"]["reviewed_ns"], 540 * MS)
         self.assertEqual(b["detector_abstention"]["reference_events_inside"], 1)
         self.assertEqual(b["detection"]["fn"], 1)
+        self.assertEqual((a["receipt_delay"]["count"], b["receipt_delay"]["count"]), (2, 1))
 
     def test_negatives_exclusions_and_no_reference_events(self):
         self.setup_record(recording(pause=True), "0,1,walking,\n1,1.6,safety,\n", "")
@@ -124,6 +202,8 @@ class DetectorComparison(unittest.TestCase):
             self.assertEqual(score["by_activity"]["walking"]["predictions"], 1)
             self.assertEqual(score["detection"]["fp"], 1)
             self.assertIsNone(score["detection"]["recall"])
+            self.assertEqual(score["receipt_delay"], evaluate_turns.errors([]))
+            self.assertEqual(score["receipt_offset"]["outside_window"], 0)
 
     def test_unknown_iphone_attitude_and_unavailable_rate_input(self):
         self.setup_record(recording(ios=True, direction="unknown"))

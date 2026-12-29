@@ -67,9 +67,43 @@ class EvaluationTests(unittest.TestCase):
         return scoring.compare(self.windows, self.reference, self.predictions, "synthetic-v1",
                                tolerance, withheld)
 
-    def confirmed(self, entries, tolerance=0):
+    def confirmed(self, entries, tolerance=0, receipts=None):
         return scoring.compare(self.windows, self.reference, self.predictions, "synthetic-v1",
-                               tolerance, confirmations=entries)
+                               tolerance, confirmations=entries, receipts=receipts)
+
+    def test_receipt_offsets_keep_original_pairs_and_allow_tied_receipts(self):
+        self.prepare("0,100,turns\n", "25,left\n50,right\n", "1,right\n20,left\n30,left\n")
+        confirmations = [(1, "right", 5), (20, "left", 21), (30, "left", 32)]
+        result = self.confirmed(confirmations, 1, [(5, 10), (21, 35), (32, 35)])
+        self.assertEqual(result.pop("receipt_offset"), dict(scoring.errors([10, -15]),
+                                                          outside_window=0, before_confirmation=0))
+        self.assertEqual(result.pop("receipt_delay"), scoring.errors([14, 3]))
+        self.assertEqual(result, self.confirmed(confirmations, 1))
+
+    def test_receipt_at_or_beyond_window_end_is_excluded_once(self):
+        for kind in ("pause", "safety", "unknown", "turns", "stationary"):
+            self.prepare(f"0,50,turns\n50,80,{kind}\n80,100,turns\n",
+                         "10,left\n30,right\n83,left\n", "10,left\n30,right\n83,left\n")
+            result = self.confirmed([(10, "left", 19), (30, "right", 50), (83, "left", 90)],
+                                    receipts=[(19, 50), (50, 79), (90, 89)])
+            self.assertEqual(result["detection"]["tp"], 3)
+            self.assertEqual(result["confirmation_offset"]["count"], 2)
+            self.assertEqual(result["receipt_offset"], dict(scoring.errors([]),
+                                                           outside_window=2, before_confirmation=1))
+            self.assertEqual(result["receipt_delay"], scoring.errors([]))
+
+    def test_reject_invalid_receipts_even_when_nothing_matches(self):
+        self.prepare("0,100,turns\n", "", "10,left\n20,right\n")
+        entries = [(10, "left", 26), (20, "right", 40)]
+        first, second = (26, 30), (40, 50)
+        for invalid in ([first], [first, second, second], [second, first], [first, first],
+                        [(26, -1), second], [(26.0, 30), second], [first, (40, 29)],
+                        [first, (40, 101)], [first, (40, 50.0)], [(26, False), second]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.confirmed(entries, receipts=invalid)
+        with self.assertRaises(ValueError):
+            self.confirmed(None, receipts=[first, second])
+        self.assertNotIn("receipt_delay", self.score())
 
     def test_measurement_offset_keeps_the_match_despite_wrong_direction_and_late_confirmation(self):
         self.prepare("0,900000000,turns\n", "120000000,left\n", "120000000,right\n")

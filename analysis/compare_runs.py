@@ -66,6 +66,10 @@ def aggregate(scores):
         "transition_error": errors("transition_error"), "interval_error": errors("interval_error"),
         "confirmation_offset": dict(errors("confirmation_offset"), outside_window=sum(
             score["confirmation_offset"]["outside_window"] for score in scores)),
+        "receipt_offset": dict(errors("receipt_offset"), **{
+            key: sum(score["receipt_offset"][key] for score in scores)
+            for key in ("before_confirmation", "outside_window")}),
+        "receipt_delay": errors("receipt_delay"),
     }
 
 
