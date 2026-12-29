@@ -192,13 +192,7 @@ struct SavedSession: Identifiable, Sendable {
         }
         if requestedTravel, let bytes = try? read("travel.json"),
            let item = try? JSONDecoder().decode(TravelSummary.self, from: bytes),
-           item.schema == 1, item.sessionID == header.session_id, item.source == "Core Location",
-           (0...TravelSummary.rowLimit).contains(item.rows), item.beforeStart >= 0, (0...item.rows).contains(item.held),
-           item.status != .limitReached || item.rows == TravelSummary.rowLimit,
-           (0...(item.rows - item.held)).contains(item.speeds), (0...(item.rows - item.held)).contains(item.courses),
-           ![.waiting, .receiving].contains(item.status),
-           item.status != .finished || item.speeds + item.courses > 0,
-           item.status != .notStarted || item.rows == 0,
+           item.consistent(with: header.session_id),
            item.rows == 0 || hasTravelRows() {
             travel = item
         } else {

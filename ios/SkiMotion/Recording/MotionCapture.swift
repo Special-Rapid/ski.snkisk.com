@@ -1,5 +1,8 @@
 import Dispatch
 import Foundation
+#if canImport(SkiMotionArchive)
+import SkiMotionArchive
+#endif
 
 struct MotionTime: Sendable {
     let uptime: Double

@@ -10,7 +10,8 @@ let choices: [String: SessionArchive.Sensor] = [
 let extra = arguments.last.flatMap { choices[$0] }
 let recovery = arguments.last == "--recovery"
 let reported = arguments.last == "--reported"
-let count = arguments.count - (extra == nil && !recovery && !reported ? 0 : 1)
+let travel = arguments.last == "--travel"
+let count = arguments.count - (extra == nil && !recovery && !reported && !travel ? 0 : 1)
 guard (3...4).contains(count) else { exit(2) }
 let session = URL(fileURLWithPath: arguments[1], isDirectory: true)
 let output = URL(fileURLWithPath: arguments[2], isDirectory: true)
@@ -23,7 +24,11 @@ do {
         return step == cancelAt
     }
     let archive: URL
-    if reported {
+    if travel {
+        let file = session.appendingPathComponent("travel.json")
+        let summary = try JSONDecoder().decode(TravelSummary.self, from: Data(contentsOf: file))
+        archive = try SessionArchive.writeTravel(session: session, in: output, confirmed: summary, cancelled: cancelled)
+    } else if reported {
         let log = try IntervalLog.read(in: session)
         archive = try SessionArchive.writeReported(session: session, in: output, confirmed: log, cancelled: cancelled)
     } else if recovery {

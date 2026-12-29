@@ -12,6 +12,7 @@ from zipfile import BadZipFile, ZipFile
 import zlib
 
 import iphone_recovery
+import iphone_travel
 from iphone_channel import gap_limit, independent_rows
 import session_quality as quality
 from check_attitude import FLAGS
@@ -213,6 +214,12 @@ def recording(source, progress, report, *, include_android_quality=False):
         report["archive"] = {"status": "crc_checked", "members": len(names), "expanded_bytes": total}
         meta = read_json(archive, "metadata.json")
         platform = meta["source"]
+        if platform == iphone_travel.SOURCE:
+            report["platform"] = "ios"
+            info = iphone_travel.inspect(archive, names, meta, progress.deadline)
+            return {"status": "counts_match", "reason": info["reason"], "motion_rows": 0,
+                    "travel_rows": info["samples"], "travel_status": info["terminal"],
+                    "quality_warnings": info["issues"]}
         require(platform in (ANDROID, IOS))
         report["platform"] = "android" if platform == ANDROID else "ios"
         progress.motion(0)

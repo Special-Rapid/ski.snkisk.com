@@ -44,7 +44,7 @@ extension CaptureTests {
         return summary
     }
 
-    static func verifyTravel(_ parent: URL) throws {
+    static func verifyTravel(_ parent: URL) throws -> URL {
         let source = TestTravel()
         let test = try Fixture(parent, travel: source)
         source.wait()
@@ -88,6 +88,7 @@ extension CaptureTests {
         precondition(test.results.snapshot()[0].elapsed >= 7.1)
         try travelStops(parent)
         try travelDisk(parent)
+        return path
     }
 
     private static func travelStops(_ parent: URL) throws {

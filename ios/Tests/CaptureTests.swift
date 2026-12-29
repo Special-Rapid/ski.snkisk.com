@@ -618,7 +618,7 @@ struct CaptureTests {
         let acceleration = try verifyAcceleration(extra)
         let sensors = try verifySensors(parent)
         let altitude = try verifyAltitude(parent)
-        try verifyTravel(parent)
+        let travel = try verifyTravel(parent)
         try verifyDeliveryClocks(parent)
         try verifyStorage(parent)
         try verifyDevice(parent)
@@ -698,5 +698,6 @@ struct CaptureTests {
         print(extra.lastPathComponent + "/" + acceleration.lastPathComponent)
         print(sensors.lastPathComponent)
         print(altitude.lastPathComponent)
+        print(travel.lastPathComponent)
     }
 }

@@ -362,3 +362,66 @@ public enum SessionArchive {
         }
     }
 }
+
+extension SessionArchive {
+    private struct TravelSelection: Decodable {
+        let start_utc: String
+        let record_travel: Bool
+    }
+
+    /// Speed and course only. No UTC timestamps, positions, motion channels or
+    /// identifiers shared with other exports of this recording.
+    public static func writeTravel(session: URL, in parent: URL, confirmed: TravelSummary,
+                                   cancelled: () -> Bool = { Task.isCancelled }) throws -> URL {
+        let fm = FileManager.default
+        let root = parent.resolvingSymlinksInPath().standardizedFileURL
+        let source = session.resolvingSymlinksInPath().standardizedFileURL
+        guard root.path != source.path, !root.path.hasPrefix(source.path + "/") else {
+            throw ArchiveFailure.invalidDestination
+        }
+        func check() throws {
+            if cancelled() { throw CancellationError() }
+        }
+        try check()
+        let (fields, _) = try header(source)
+        let end = try load(End.self, "end", from: source)
+        let selection = try load(TravelSelection.self, "metadata", from: source)
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard selection.record_travel, let start = formatter.date(from: selection.start_utc),
+              ["stopped", "time_limit"].contains(end.reason),
+              let duration = Int64(end.elapsed_ns), (1...10_800_000_000_000).contains(duration),
+              (1...2_000_000).contains(end.frames), end.samples == end.frames * channels.count,
+              (0...end.frames).contains(end.timing_warnings),
+              confirmed.canExport, confirmed.sessionID == fields.session_id,
+              try load(TravelSummary.self, "travel", from: source) == confirmed else {
+            throw ArchiveFailure.incompleteSession
+        }
+
+        let token = UUID().uuidString
+        let work = root.appendingPathComponent(".export-" + token, isDirectory: true)
+        try fm.createDirectory(at: work, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: work) }
+        let staged = work.appendingPathComponent("session.zip")
+        let destination = root.appendingPathComponent("SkiMotion-Travel-" + token + ".zip")
+        let id = UUID().uuidString.lowercased()
+        try TravelProjection.convert(session: source, work: work, summary: confirmed, id: id,
+                                     startUTC: start.timeIntervalSince1970, duration: duration, check: check)
+        try writeJSON("metadata", in: work, fields: [
+            "schema": 9, "source": "iOS Core Location", "clock": "sessionElapsed",
+            "session_id": id, "start_ns": "0"
+        ])
+        try writeJSON("end", in: work, fields: [
+            "reason": end.reason, "elapsed_ns": String(duration), "samples": confirmed.rows,
+            "travel_status": confirmed.status.rawValue, "held": confirmed.held,
+            "valid_speed": confirmed.speeds, "valid_course": confirmed.courses
+        ])
+        try pack(members: ["metadata.json", "end.json", "travel.csv"], in: work, to: staged, check: check)
+        try check()
+        guard try load(TravelSummary.self, "travel", from: source) == confirmed else {
+            throw ArchiveFailure.inconsistentData
+        }
+        try fm.moveItem(at: staged, to: destination)
+        return destination
+    }
+}

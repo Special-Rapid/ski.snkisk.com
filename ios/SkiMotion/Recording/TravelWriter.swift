@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(SkiMotionArchive)
+import SkiMotionArchive
+#endif
 
 /// Values selected at the callback. No coordinate, place name or platform object crosses this boundary.
 struct TravelFix: Sendable {
@@ -6,12 +9,6 @@ struct TravelFix: Sendable {
     let receipt: MotionTime
     let speed, speedAccuracy, course, courseAccuracy, horizontalAccuracy: Double
     let simulated, accessory: Bool?
-}
-
-enum TravelStatus: String, Codable, Sendable {
-    case waiting, receiving, finished, notStarted, silent
-    case notAuthorized, reducedAccuracy, unavailable, sensorError
-    case overloaded, lowStorage, writeFailed, clockChanged, limitReached
 }
 
 enum TravelEvent: Sendable {
@@ -22,28 +19,6 @@ enum TravelEvent: Sendable {
 protocol TravelSource: AnyObject, Sendable {
     func startTravel(_ receive: @escaping @Sendable (TravelEvent) -> Void)
     func stopTravel()
-}
-
-struct TravelSample: Codable, Sendable {
-    enum Timing: String, Codable { case estimated, future, stale, duplicate, reversed }
-    let sessionID: String
-    let sequence: Int
-    let measuredUTC, receivedUTC: Double
-    let receivedNs: Int64
-    let timing: Timing
-    let estimatedNs: Int64?
-    let speed, speedAccuracy, course, courseAccuracy, horizontalAccuracy: Double
-    let speedValid, courseValid: Bool
-    let simulated, accessory: Bool?
-}
-
-struct TravelSummary: Codable, Sendable {
-    static let rowLimit = 100_000
-    let schema: Int
-    let sessionID: String
-    let source: String
-    let status: TravelStatus
-    let rows, beforeStart, held, speeds, courses: Int
 }
 
 /// A location timestamp is a wall-clock date. Estimate elapsed time at receipt only
@@ -57,7 +32,7 @@ final class TravelWriter {
     private var handle: FileHandle?
     private var lastReceipt: Int64 = 0
     private var lastSave: Int64 = 0
-    private var latest: (date: Double, estimate: Int64)?
+    private var timeline = TravelTimeline()
     private var rows = 0, beforeStart = 0, held = 0, speeds = 0, courses = 0
     private(set) var failure: TravelStatus?
 
@@ -66,20 +41,6 @@ final class TravelWriter {
         session = writer.id
         start = writer.start
         startUTC = initial.utc.timeIntervalSince1970
-    }
-
-    private func classify(_ measured: Double, received: Double, offset: Int64) -> (TravelSample.Timing, Int64?) {
-        let age = received - measured
-        guard age >= 0 else { return (.future, nil) }
-        guard age <= 5 else { return (.stale, nil) }
-        let estimate = offset - Int64((age * 1e9).rounded())
-        guard estimate >= 0 else { return (.stale, nil) }
-        if let latest {
-            if measured == latest.date || estimate == latest.estimate { return (.duplicate, nil) }
-            if measured < latest.date || estimate < latest.estimate { return (.reversed, nil) }
-        }
-        latest = (measured, estimate)
-        return (.estimated, estimate)
     }
 
     /// Returns the receipt time of a fresh, usable observation for the live indicator.
@@ -102,17 +63,11 @@ final class TravelWriter {
         lastReceipt = offset
         guard measured >= startUTC else { beforeStart += 1; return nil }
         guard rows < TravelSummary.rowLimit else { failure = .limitReached; return nil }
-        let (timing, estimate) = classify(measured, received: received, offset: offset)
-        let validFix = estimate != nil && fix.horizontalAccuracy >= 0
-        let speedValid = validFix && fix.speed >= 0 && fix.speedAccuracy >= 0
-        let courseValid = validFix && (0..<360).contains(fix.course) && fix.courseAccuracy >= 0
-        let row = TravelSample(sessionID: session, sequence: rows + 1,
-                               measuredUTC: measured, receivedUTC: received, receivedNs: offset,
-                               timing: timing, estimatedNs: estimate, speed: fix.speed,
-                               speedAccuracy: fix.speedAccuracy, course: fix.course,
-                               courseAccuracy: fix.courseAccuracy, horizontalAccuracy: fix.horizontalAccuracy,
-                               speedValid: speedValid, courseValid: courseValid,
-                               simulated: fix.simulated, accessory: fix.accessory)
+        let row = timeline.sample(session: session, sequence: rows + 1,
+                                  measured: measured, received: received, offset: offset,
+                                  speed: fix.speed, speedAccuracy: fix.speedAccuracy, course: fix.course,
+                                  courseAccuracy: fix.courseAccuracy, horizontalAccuracy: fix.horizontalAccuracy,
+                                  simulated: fix.simulated, accessory: fix.accessory)
         do {
             if handle == nil {
                 let file = directory.appendingPathComponent("travel.jsonl")
@@ -127,10 +82,10 @@ final class TravelWriter {
                 lastSave = offset
             }
             rows += 1
-            if estimate == nil { held += 1 }
-            if speedValid { speeds += 1 }
-            if courseValid { courses += 1 }
-            return speedValid || courseValid ? fix.receipt.uptime : nil
+            if row.estimatedNs == nil { held += 1 }
+            if row.speedValid { speeds += 1 }
+            if row.courseValid { courses += 1 }
+            return row.speedValid || row.courseValid ? fix.receipt.uptime : nil
         } catch {
             failure = .writeFailed
             return nil
@@ -145,7 +100,7 @@ final class TravelWriter {
             failure = .writeFailed
         }
         let status = failure ?? state
-        let summary = TravelSummary(schema: 1, sessionID: session, source: "Core Location", status: status,
+        let summary = TravelSummary(sessionID: session, status: status,
                                     rows: rows, beforeStart: beforeStart, held: held, speeds: speeds, courses: courses)
         do {
             let url = directory.appendingPathComponent("travel.json")

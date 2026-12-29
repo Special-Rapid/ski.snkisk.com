@@ -138,6 +138,21 @@ python3 -B analysis/travel_quality.py session-gps.zip
 
 Exit 0 means no issues reported, including a standard export with neither optional file. Exit 1 calls for reviewing the issues. Exit 2 indicates unreadable or unsupported input, inconsistent events or a processing limit. With both files present, use a completed Android recording of up to three hours. Each travel file is limited to 32 MiB and 100,000 rows. The command allows 60 seconds of processing, a ZIP of up to 2 GiB with at most 64 entries and a 64 KiB directory. It performs no full archive or motion quality check.
 
+## iPhone speed and course
+
+A schema 9 ZIP is a separate export of the optional Core Location observations. It can reveal movement patterns. Keep it private. Its ID is unique to the export. This ZIP cannot establish that another motion ZIP came from the same recording.
+
+```sh
+python3 -B analysis/verify_backup.py SkiMotion-Travel-example.zip --copy /Volumes/Backup/SkiMotion-Travel-example.zip
+python3 -B analysis/travel_quality.py SkiMotion-Travel-example.zip
+```
+
+The first command checks the transfer, including the ZIP CRC, exact members, ID, sequence, elapsed times, independent validity flags and counts. The second reports counts and timing only. It returns 0 for no detected issue, 1 for review and 2 for unreadable or inconsistent input. A matching copy can still need review.
+
+- Monotonic receipt offsets can be equal for a batch. Estimated measurement offsets must increase and be no more than five seconds before receipt. Held rows have empty estimates. The report includes the largest interval between estimates and the recording boundaries. Intervals of 30 seconds or more require review.
+- Speeds use m/s and course uses degrees. Both require nonnegative horizontal accuracy in meters. Speed and course each require a valid accuracy in their own unit. Negative values are unavailable. A speed of zero and a course of zero are both valid. Simulated and accessory flags can be unknown.
+- Partial data retains its terminal reason. Check for lost permission, reduced accuracy, stale fixes, clock corrections and simulation. UTC is absent, so the PC cannot independently reconstruct the device's wall-clock checks or verify field accuracy.
+
 ## Replay and comparison
 
 Use Python 3.9 or later. Only data from a normal stop or time limit is replayed. For Android, check the archive first with the quality CLI above. Replay checks the selected streams and does not establish archive completeness, valid skiing movements or real phone alignment.
