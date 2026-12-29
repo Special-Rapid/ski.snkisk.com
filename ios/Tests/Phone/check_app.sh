@@ -27,7 +27,9 @@ if any(key.startswith("NSLocationAlways") for key in info) or "location" in info
     raise SystemExit("Unexpected location permission")
 PY
 plutil -lint "$app/PrivacyInfo.xcprivacy"
-python3 - "$app/PrivacyInfo.xcprivacy" <<'PY'
+zip_manifest="$app/ZIPFoundation_ZIPFoundation.bundle/PrivacyInfo.xcprivacy"
+plutil -lint "$zip_manifest"
+python3 - "$app/PrivacyInfo.xcprivacy" "$zip_manifest" <<'PY'
 import plistlib
 import sys
 with open(sys.argv[1], "rb") as manifest:
@@ -36,6 +38,10 @@ declared = {e["NSPrivacyAccessedAPIType"]: e["NSPrivacyAccessedAPITypeReasons"] 
 for category, reason in [("SystemBootTime", "35F9.1"), ("DiskSpace", "E174.1"), ("DiskSpace", "85F4.1")]:
     if reason not in declared["NSPrivacyAccessedAPICategory" + category]:
         raise SystemExit("Missing privacy reason for " + category)
+with open(sys.argv[2], "rb") as stream:
+    zip_entries = plistlib.load(stream).get("NSPrivacyAccessedAPITypes")
+if not isinstance(zip_entries, list) or not zip_entries:
+    raise SystemExit("Missing ZIPFoundation privacy declarations")
 PY
 test -s "$app/ThirdPartyNotices.txt"
 test -s "$app/Assets.car"
@@ -45,10 +51,11 @@ if [[ "$platform" == iphoneos ]]; then
     test ! -e "$app/_CodeSignature"
     python3 - "$app/SkiMotion" <<'PY'
 from pathlib import Path
+import re
 import sys
 
 binary = Path(sys.argv[1]).read_bytes()
-if any(flag in binary for flag in (b"-ski-synthetic-fixture", b"-ski-large-fixture", b"-ski-recovery-fixture")):
+if re.search(rb"-ski-[a-z0-9-]+-fixture", binary):
     raise SystemExit("Found a simulator fixture flag in the device executable")
 PY
 fi
