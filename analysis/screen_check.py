@@ -9,7 +9,7 @@ from zipfile import ZipFile
 
 import device_report
 from private_args import PrivateParser
-from session_quality import SECOND, instant, number, read_csv, read_json, require, timeline
+from session_quality import SECOND, excess_ms, instant, number, read_csv, read_json, require, timeline
 from verify_backup import (MAX_BYTES, READ_ERRORS, Progress, compare, identity,
                            recording, snapshot)
 from waveform import LimitError, limit
@@ -101,6 +101,7 @@ def stream_detail(item, requested):
         "sample_span_ns": span, "fraction_of_request": ratio,
         "receipt_delay": item.get("screen_receipt_delay"),
         "whole_session_early_receipts": item["early_receipts"],
+        "whole_session_outside_times": item["outside_times"],
         "whole_session_issues": item["issues"],
     }
 
@@ -265,6 +266,26 @@ def show_clock(changes):
           f"（進み{changes['forward']}件、遅れ{changes['backward']}件）{detail}　{status}")
 
 
+def show_outside_times(outside):
+    missing_end = outside["after_end"] is None
+    if not outside["rows"] and not missing_end:
+        return
+    if missing_end:
+        print("　記録全体　終了時刻が不明のため、開始前の行だけを確認しました。")
+    else:
+        print(f"　記録全体の範囲外　{outside['rows']}行")
+    for key, label in (("before_start", "開始前"), ("after_end", "終了後")):
+        side = outside[key]
+        if side is None or (not missing_end and not any(v["count"] for v in side.values())):
+            continue
+        parts = [f"{outside['rows']}行"] if missing_end else []
+        for kind, title in (("measurement", "測定"), ("receipt", "受信")):
+            entry = side[kind]
+            maximum = f"（最大{excess_ms(entry['max_ns'])} ms）" if entry["count"] else ""
+            parts.append(f"{title}{entry['count']}件{maximum}")
+        print(f"　　{label}　" + "　".join(parts))
+
+
 def show(report):
     attention = "、".join(SECTIONS[key] for key in report["needs_review"])
     print(f"要確認　{attention}" if attention else "集計上の要確認項目はありません")
@@ -312,6 +333,7 @@ def show(report):
                 reference = delay["reference_ns"] // 1_000_000
                 print(f"　消灯中の受信遅れ（参考）　最大 {maximum}　{reference} ms超 {delay['above_reference']}件"
                       f"　受信先行 {delay['early']}件")
+            show_outside_times(item["whole_session_outside_times"])
         for name, state in screen["inactive"].items():
             print(name, "非対応" if state == "unsupported" else "登録失敗")
         for name in screen["unknown_rate"]:

@@ -189,6 +189,48 @@ class QualityTests(unittest.TestCase):
                     self.assertEqual(stream["measured_hz"] is None, outside)
                     self.assertEqual(stream["count"], 2)
 
+    def test_measurement_and_receipt_can_exceed_both_bounds_in_one_row(self):
+        def edit(rows, files):
+            end = int(files["end.json"]["elapsed_ns"])
+            pairs = [(-1, -3), (0, 0), (end, end), (end + 1, end),
+                     (end, end + 1), (end + 7, end + 4), (-5, end + 2)]
+            for row, (measured, received) in zip(rows, pairs):
+                row.update(session_elapsed_ns=measured, native_timestamp_ns=ANCHOR + measured,
+                           received_elapsed_ns=received)
+
+        data = quality.inspect(session(times=range(7), change=edit))
+        item = data["streams"][NAME]
+        self.assertIsNone(item["measured_hz"])
+        self.assertIn("outside_session", item["issues"])
+        self.assertEqual(item["outside_times"], {
+            "rows": 5,
+            "before_start": {"measurement": {"count": 2, "max_ns": 5}, "receipt": {"count": 1, "max_ns": 3}},
+            "after_end": {"measurement": {"count": 2, "max_ns": 7}, "receipt": {"count": 3, "max_ns": 4}},
+        })
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            quality.display(data)
+        self.assertIn("Rows outside known session bounds: 5", out.getvalue())
+        self.assertIn("measurement 2 (max 0.000007 ms)", out.getvalue())
+        self.assertNotIn(PRIVATE, out.getvalue())
+
+    def test_unknown_duration_preserves_start_check_without_inferring_an_end(self):
+        data = quality.inspect(session([-2, 0, 900], events=None, change=lambda rows, files: files.pop("end.json")))
+        bounds = data["streams"][NAME]["outside_times"]
+        self.assertEqual(bounds["rows"], 1)
+        self.assertEqual(bounds["before_start"]["measurement"], {"count": 1, "max_ns": 2_000_000})
+        self.assertIsNone(bounds["after_end"])
+        self.assertIn("incomplete_session", data["issues"])
+
+    def test_closed_session_bounds_are_inclusive(self):
+        data = quality.inspect(session([0, 100], duration=100, events=None))
+        item = data["streams"][NAME]
+        self.assertEqual(item["outside_times"]["rows"], 0)
+        for key in ("before_start", "after_end"):
+            for kind in ("measurement", "receipt"):
+                self.assertEqual(item["outside_times"][key][kind], {"count": 0, "max_ns": None})
+        self.assertNotIn("outside_session", item["issues"])
+
     def test_clock_shifts_and_early_delivery_preserve_frequency(self):
         def adjust(rows, files):
             rows[1]["received_utc"] = utc(90_000_000_000)
