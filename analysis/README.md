@@ -313,7 +313,7 @@ python3 -B analysis/check_quarter_turn.py second.zip --direction counterclockwis
 - `vertical-quarter-v1` projects the [Android gyroscope](https://developer.android.com/reference/android/hardware/SensorEvent) or [iPhone processed rotation rate](https://developer.apple.com/documentation/coremotion/cmdevicemotion/rotationrate) onto the up vector from the [coordinate contract](#coordinate-contract). Android uses the latest gravity measurement at or before each rate, at most 50 ms old. iPhone uses the same frame. A leading unpaired stationary rate can be skipped. The calculation uses measured time and trapezoidal integration. Counterclockwise is positive. The iPhone attitude convention is not needed.
 - Exit 0 (`consistent`) means the recording fits this one test. Check the signed angle, absolute error, motion opposite the requested direction, integrated magnitude perpendicular to the vertical, maximum change in tilt from the first gravity vector and peak rotation speed in the first and last half second. The provisional limits are 15° of error, 8° of reverse motion, 15° of off-axis motion, 10° of tilt change and 0.12 rad/s at the ends. At least 60° must come from motion in the requested direction between those two half seconds. Both ends of each counted interval must exceed 0.12 rad/s along that axis. This rules out slow drift and isolated spikes. Limits use unrounded values.
 - Exit 1 means repeat the test. `review` gives the reasons and measurements. `insufficient` withholds angles for incomplete coverage, pauses, timing or accuracy warnings, unreliable gravity, excessive rates or missing pairs. Use at least three seconds of paired readings with no more than half a second uncovered at either end. Intervals over 100 ms, delivery delays above 250 ms and early delivery need attention.
-- Exit 2 means no result could be verified. Use a new, uninterrupted recording. The limits are 30 seconds of recording, 24,000 selected samples, 32 MiB compressed, 64 MiB expanded and 30 seconds of processing. The command leaves the ZIP unchanged and prints only aggregates. Keep them private.
+- Exit 2 means no result could be verified. Use a new, uninterrupted recording. Without a window, the limits are 30 seconds of recording, 24,000 selected samples, 32 MiB compressed, 64 MiB expanded and 30 seconds of processing. The command leaves the ZIP unchanged and prints only aggregates. Keep them private.
 
 The result tests consistency with the direction you supplied. It cannot calibrate the device, verify the physical action, identify the skier's orientation or establish turn-detection accuracy.
 
@@ -327,6 +327,17 @@ python3 -B analysis/check_quarter_turn.py iphone.zip --direction clockwise --sug
 Only a `consistent` result with one consecutive run of qualifying intervals includes `anchor_candidate`. Its `elapsed_s` is the estimated time in seconds when half the active angle has accumulated. The estimate assumes the vertical rate varies linearly between measurements. `left_ns` and `right_ns` bracket it in elapsed nanoseconds. `interval_ns` is the sample spacing. The decimal places allow lossless input to the comparison command. Actual timing accuracy depends on sampling, threshold crossings and sensor filtering. No candidate is available for a split rotation. The angle check and exit code are unchanged.
 
 Inspect both waveforms and confirm the same physical rotation before passing those seconds as `--android-at` and `--iphone-at`. Choose a window that fits both files. Compare the rate differences as well as the number of matched samples. For example, two ideal 50 Hz recordings starting 300 ms apart can match every timestamp even with the wrong anchors. Their rate changes then appear 15 samples apart. A single anchor cannot measure drift. In a longer trial, repeat an identifiable motion near the end and inspect the timing difference independently without resetting the first offset.
+
+#### Check one part of a longer recording
+
+Use `--window START_S END_S` to isolate one known turn with still time at both ends. Specify closed bounds in elapsed seconds, up to nine decimal places. Choose a window of at most 30 seconds. The candidate, if requested, stays on the original session clock. Do not add the start time again.
+
+```sh
+python3 -B analysis/check_quarter_turn.py session.zip --window 0 4 --direction clockwise --suggest-anchor
+python3 -B analysis/check_quarter_turn.py session.zip --window 3596 3600 --direction counterclockwise --suggest-anchor
+```
+
+Both selected channels are checked through their last row, including their counts and timeline. The calculation does not borrow gravity, rates or stillness from outside the chosen interval. A pause touching the interval blocks a candidate. Reported session-wide timing warnings on iPhone still need review. The result describes only that window. Always check the full ZIP separately. With `--window`, the limits are 3 hours of recording, 2 GiB compressed, 4 GiB expanded, 4 million rows across the two channels, 24,000 rows inside the window and 240 seconds of processing.
 
 ### Compare a short Android and iPhone recording
 
