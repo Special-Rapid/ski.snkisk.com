@@ -313,7 +313,7 @@ python3 -B analysis/check_quarter_turn.py second.zip --direction counterclockwis
 - `vertical-quarter-v1` projects the [Android gyroscope](https://developer.android.com/reference/android/hardware/SensorEvent) or [iPhone processed rotation rate](https://developer.apple.com/documentation/coremotion/cmdevicemotion/rotationrate) onto the up vector from the [coordinate contract](#coordinate-contract). Android uses the latest gravity measurement at or before each rate, at most 50 ms old. iPhone uses the same frame. A leading unpaired stationary rate can be skipped. The calculation uses measured time and trapezoidal integration. Counterclockwise is positive. The iPhone attitude convention is not needed.
 - Exit 0 (`consistent`) means the recording fits this one test. Check the signed angle, absolute error, motion opposite the requested direction, integrated magnitude perpendicular to the vertical, maximum change in tilt from the first gravity vector and peak rotation speed in the first and last half second. The provisional limits are 15° of error, 8° of reverse motion, 15° of off-axis motion, 10° of tilt change and 0.12 rad/s at the ends. At least 60° must come from motion in the requested direction between those two half seconds. Both ends of each counted interval must exceed 0.12 rad/s along that axis. This rules out slow drift and isolated spikes. Limits use unrounded values.
 - Exit 1 means repeat the test. `review` gives the reasons and measurements. `insufficient` withholds angles for incomplete coverage, pauses, timing or accuracy warnings, unreliable gravity, excessive rates or missing pairs. Use at least three seconds of paired readings with no more than half a second uncovered at either end. Intervals over 100 ms, delivery delays above 250 ms and early delivery need attention.
-- Exit 2 means no result could be verified. Use a new, uninterrupted recording. The limits are 30 seconds of recording, 24,000 selected samples, 32 MiB compressed, 64 MiB expanded and 30 seconds of processing. The command leaves the ZIP unchanged and prints only aggregates. Keep them private.
+- Exit 2 means no result could be verified. Use a new, uninterrupted recording. Without a window, the limits are 30 seconds of recording, 24,000 selected samples, 32 MiB compressed, 64 MiB expanded and 30 seconds of processing. The command leaves the ZIP unchanged and prints only aggregates. Keep them private.
 
 The result tests consistency with the direction you supplied. It cannot calibrate the device, verify the physical action, identify the skier's orientation or establish turn-detection accuracy.
 
@@ -327,6 +327,17 @@ python3 -B analysis/check_quarter_turn.py iphone.zip --direction clockwise --sug
 Only a `consistent` result with one consecutive run of qualifying intervals includes `anchor_candidate`. Its `elapsed_s` is the estimated time in seconds when half the active angle has accumulated. The estimate assumes the vertical rate varies linearly between measurements. `left_ns` and `right_ns` bracket it in elapsed nanoseconds. `interval_ns` is the sample spacing. The decimal places allow lossless input to the comparison command. Actual timing accuracy depends on sampling, threshold crossings and sensor filtering. No candidate is available for a split rotation. The angle check and exit code are unchanged.
 
 Inspect both waveforms and confirm the same physical rotation before passing those seconds as `--android-at` and `--iphone-at`. Choose a window that fits both files. Compare the rate differences as well as the number of matched samples. For example, two ideal 50 Hz recordings starting 300 ms apart can match every timestamp even with the wrong anchors. Their rate changes then appear 15 samples apart. A single anchor cannot measure drift. In a longer trial, repeat an identifiable motion near the end and inspect the timing difference independently without resetting the first offset.
+
+#### Check one part of a longer recording
+
+Use `--window START_S END_S` to isolate one known turn with still time at both ends. Specify closed bounds in elapsed seconds, up to nine decimal places. Choose a window of at most 30 seconds. The candidate, if requested, stays on the original session clock. Do not add the start time again.
+
+```sh
+python3 -B analysis/check_quarter_turn.py session.zip --window 0 4 --direction clockwise --suggest-anchor
+python3 -B analysis/check_quarter_turn.py session.zip --window 3596 3600 --direction counterclockwise --suggest-anchor
+```
+
+Both selected channels are checked through their last row, including their counts and timeline. The calculation does not borrow gravity, rates or stillness from outside the chosen interval. A pause touching the interval blocks a candidate. Reported session-wide timing warnings on iPhone still need review. The result describes only that window. Always check the full ZIP separately. With `--window`, the limits are 3 hours of recording, 2 GiB compressed, 4 GiB expanded, 4 million rows across the two channels, 24,000 rows inside the window and 240 seconds of processing.
 
 ### Compare a short Android and iPhone recording
 
@@ -344,6 +355,20 @@ The anchors set a constant offset. Times accept up to nine decimal places. Pick 
 - It matches measured times within tolerance in order, without reuse. First it maximizes the count, then minimizes total absolute time difference. There is no interpolation, automatic alignment, axis adjustment or clock drift correction. The absolute time differences are for matched pairs after subtracting the anchors. The 95th percentile uses the nearest rank.
 - Per axis, the mean is signed Android minus iPhone and RMSE is the root mean square of the same differences. Both are null as a group with fewer than two pairs. Check unmatched fractions, time offsets and timing warnings first. Different rates can leave many unmatched measurements. Missing sequence counts refer to the number skipped immediately before each included row. The longest interval includes both window edges. Small differences do not establish measurement accuracy.
 - Exit 0 means at least two matches, no unmatched rows and no timing warnings. Exit 1 asks for review, including intervals over 250 ms, skipped sequences, early receipts or insufficient matches. Exit 2 means invalid or unsupported input, a paused window or an exceeded limit. Each ZIP may contain up to 64 entries with a 64 KiB directory in 2 GiB. Scan up to 2 million rows and 512 MiB for each selected stream, keeping up to 20,000 per window with 250,000 candidate pairs, three hours of recording and 120 seconds of processing. Keep these aggregate results private.
+
+#### Check elapsed time at a second event
+
+If both phones captured the same **later** physical action, add its Android and iPhone times in that order. Keep the first anchors and comparison window unchanged.
+
+```sh
+python3 -B analysis/compare_motion.py android.zip iphone.zip \
+  --stream gyroscope --aligned-axes --android-at 4.502 --iphone-at 3.905 \
+  --before 2 --after 3 --tolerance-ms 5 --check-at 904.502 903.917
+```
+
+Each side's `event_span` contains its elapsed duration and observation counts between the events. The example covers 900 s on Android and 900.012 s on iPhone. Its `iphone_minus_android_elapsed_ns` is +12,000,000. This difference does not change the sample matches, offset or timing tolerance. It can include event selection error or movement between the phones. Two events cannot reveal every shift in between. No difference, including zero, establishes clock accuracy or passes a timing threshold.
+
+Use two distinct actions in the same uninterrupted segment. Each endpoint needs a measurement at that instant or adjacent measurements bracketing it with no missing sequence or gap over 250 ms. At least two measurements must fall in the closed span. Unsupported endpoints, reversed order and crossing a pause stop the comparison. Longer gaps, sequence skips, early receipts and native warnings in the span can still produce a report with exit 1. Check the list of issues. The longest interval includes the full intervals bracketing the endpoints. Receipt and native warnings count only measurements inside the closed span. An Android row from a segment where its channel failed to register invalidates the input. The second event can lie outside the short comparison window. Only the short window is matched sample by sample.
 
 ### Compare iPhone attitude conventions
 

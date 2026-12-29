@@ -30,6 +30,121 @@ def iphone(times, vectors=None, name="rotation-rate"):
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_second_event_reports_signed_intervals_without_changing_matches(self):
+        def compare(offset, extra):
+            a = android(list(range(400, 1300, 50)))
+            b = iphone([700, 750, 800, 850, 900, 975, 1020, 1101, 1200, 1350, 1500 + offset])
+            return pair.compare(a, b, RATE, WINDOW, **extra)
+
+        for delta in (-57, 0, 23):
+            original = compare(delta, {})
+            report = compare(delta, {"check_at": (1200 * MS, (1500 + delta) * MS)})
+            self.assertEqual(delta * MS, report.pop("iphone_minus_android_elapsed_ns"))
+            for side, interval in [("android", 700), ("iphone", 700 + delta)]:
+                details = report[side].pop("event_span")
+                self.assertEqual(interval * MS, details["duration_ns"])
+            self.assertEqual(original, report)
+            self.assertEqual([], report["issues"])
+
+    def test_interpolated_event_times_need_coverage_without_inventing_samples(self):
+        a = android([400, 490, 510, 600, 710, 890, 990, 1010])
+        b = iphone([700, 790, 810, 900, 1010, 1190, 1290, 1310])
+        report = pair.compare(a, b, RATE, WINDOW, check_at=(1000 * MS + 2, 1300 * MS + 1))
+        self.assertEqual(-1, report["iphone_minus_android_elapsed_ns"])
+        self.assertEqual(5, report["android"]["event_span"]["measurements"])
+        self.assertEqual([], report["issues"])
+
+    def test_receipt_after_second_event_is_only_used_for_coverage(self):
+        raw = [(t * MS, (t - int(t >= 1020)) * MS, AXIS)
+               for t in (400, 500, 600, 800, 1000, 1020)]
+        for end, expected in ((1010, 0), (1020, 1)):
+            result = pair.compare(make({RATE: raw}), iphone([700, 800, 900, 1100, 1300, 1320]),
+                                  RATE, WINDOW, check_at=(end * MS, (end + 300) * MS))
+            self.assertEqual(expected, result["android"]["event_span"]["early_receipts"])
+            self.assertEqual(["android_event_span_timing"] if expected else [], result["issues"])
+
+    def test_no_samples_after_failed_channel_registration(self):
+        def compare(failed):
+            def metadata(rows, files):
+                files["metadata.json"]["source"] = ANDROID
+                files["sensor-capabilities.json"]["gravity"] = "active"
+                files["recording-quality.json"]["gravity"] = {"count": 1}
+                files["end.json"]["samples"] += 1
+                first = dict(rows[0], stream_id="gravity")
+                files["gravity.csv"] = ",".join(first) + "\n" + ",".join(map(str, first.values())) + "\n"
+            source = session(times=(100, 400, 500, 600, 700), duration=800, stream=RATE,
+                             events=((200, "pause"), (300, "resume"), (300, "resume_failed_" + failed)),
+                             change=metadata)
+            return pair.compare(source, iphone([700, 800, 900, 1000]), RATE, WINDOW,
+                                check_at=(700 * MS, 1000 * MS))
+        with self.assertRaises(ValueError):
+            compare(RATE)
+        self.assertEqual([], compare("gravity")["issues"])
+
+    def test_no_second_check_across_a_pause_or_using_a_sample_from_before_it(self):
+        def paused():
+            def metadata(rows, files):
+                files["metadata.json"]["source"] = ANDROID
+            return session(times=(300, 400, 560, 580, 600, 700), duration=800, stream=RATE,
+                           events=((450, "pause"), (550, "resume")), change=metadata)
+
+        for start in (300, 550):
+            window = pair.Window(start * MS, 700 * MS, 0, 50 * MS, 0)
+            with self.assertRaises(ValueError):
+                pair.compare(paused(), iphone([700, 720, 760]), RATE, window,
+                             check_at=(600 * MS, 760 * MS))
+        valid = pair.Window(560 * MS, 700 * MS, 0, 40 * MS, 0)
+        self.assertEqual([], pair.compare(paused(), iphone([700, 720, 740]), RATE, valid,
+                                          check_at=(600 * MS, 740 * MS))["issues"])
+
+    def test_reject_out_of_range_repeated_reversed_and_unsupported_events(self):
+        for second in [(500, 801), (501, 800), (499, 899), (600, 700), (600, 2100),
+                       (600, 1200), (601, 900), (510, 810)]:
+            with self.assertRaises(ValueError):
+                pair.compare(android([400, 500, 600]), iphone([700, 800, 900, 1400]), RATE, WINDOW,
+                             check_at=tuple(t * MS for t in second))
+        for invalid in [(900 * MS,), (None, 901 * MS), (True, 901 * MS)]:
+            with self.assertRaises(ValueError):
+                pair.compare(android([400, 500, 600]), iphone([700, 800, 900]), RATE, WINDOW,
+                             check_at=invalid)
+
+    def test_anomaly_between_events_keeps_original_warning_and_interval(self):
+        raw = [(v * MS, (v - (v == 1000)) * MS, AXIS, i + int(v >= 1000))
+               for i, v in enumerate([400, 500, 600, 1000, 1100], 1)]
+        result = pair.compare(make({RATE: raw}), iphone([700, 801, 900, 1100, 1300, 1400]),
+                              RATE, WINDOW, check_at=(1100 * MS, 1400 * MS))
+        self.assertEqual(0, result["iphone_minus_android_elapsed_ns"])
+        self.assertEqual(["android_event_span_timing"], result["issues"])
+        span = result["android"]["event_span"]
+        self.assertEqual((400 * MS, 1, 1), (span["longest_interval_ns"], span["early_receipts"],
+                                           span["missing_sequences"]))
+
+    def test_check_at_cli_rejects_changed_files_and_does_not_print_the_anchors(self):
+        with TemporaryDirectory() as temp:
+            a, b = Path(temp) / "trip-a.zip", Path(temp) / "trip-b.zip"
+            a.write_bytes(android([400, 500, 600, 700, 900]).getvalue())
+            b.write_bytes(iphone([700, 800, 900, 1000, 1200]).getvalue())
+            args = [str(a), str(b), "--stream", RATE, "--android-at", "0.5", "--iphone-at", "0.8",
+                    "--before", "0.1", "--after", "0.1", "--aligned-axes", "--tolerance-ms", "0",
+                    "--check-at", "0.84213579", "1.14213579"]
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(0, pair.main(args))
+            self.assertEqual(0, json.loads(out.getvalue())["iphone_minus_android_elapsed_ns"])
+            actual = pair.compare
+
+            def changed(*args, **kwargs):
+                result = actual(*args, **kwargs)
+                a.write_bytes(b"changed")
+                return result
+            with patch.object(pair, "compare", side_effect=changed):
+                failed = io.StringIO()
+                with contextlib.redirect_stdout(failed), contextlib.redirect_stderr(err):
+                    self.assertEqual(2, pair.main(args))
+            self.assertFalse(failed.getvalue())
+            for private in (temp, PRIVATE, "trip-a", "trip-b", "84213579", "114213579"):
+                self.assertNotIn(private, out.getvalue() + err.getvalue())
+
     def test_manual_offset_and_inclusive_edges(self):
         report = pair.compare(android([399, 400, 500, 600, 601]), iphone([700, 805, 900]), RATE, WINDOW)
         self.assertEqual(report["matched"], 3)

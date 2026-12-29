@@ -61,19 +61,114 @@ def android(data=None, *, change=None, **end):
     return rewrite(make(native, duration_ns=END * MS), fill)
 
 
-def iphone(data, **end):
+def iphone(data, *, times=TIMES, duration_ms=END, **end):
     groups = {"gravity": [tuple(-v / G for v in xyz) for _, _, xyz in data["gravity"]],
               "rotation-rate": [xyz for _, _, xyz in data["gyroscope"]]}
-    rows = [(t * MS, t * MS, (0, 0, 0, 1)) for t in TIMES]
+    rows = [(t * MS, t * MS, (0, 0, 0, 1)) for t in times]
 
     def extend(files):
         final = json.loads(files["end.json"])
-        files["end.json"] = json.dumps(dict(final, elapsed_ns=str(END * MS), **end))
+        files["end.json"] = json.dumps(dict(final, elapsed_ns=str(duration_ms * MS), **end))
 
     return rewrite(relative_ios(rows, "unknown", groups), extend)
 
 
 class QuarterTurnTests(unittest.TestCase):
+    def test_later_window_keeps_the_session_clock_on_both_platforms(self):
+        first, second = vectors(angle=-90), vectors()
+        ticks = list(TIMES) + [t + 60_000 for t in TIMES]
+        data = {name: first[name] + [(t + 60_000, r + 60_000, values)
+                                     for t, r, values in second[name]] for name in first}
+
+        for source in (android(data, elapsed_ns=str(64_000 * MS)), iphone(data, times=ticks, duration_ms=64_000)):
+            with self.assertRaises(ValueError):
+                turn.inspect(source, CW)
+            early = turn.inspect(source, CW, window=(0, 4000 * MS), suggest_anchor=True)
+            late = turn.inspect(source, CCW, window=(60_000 * MS, 64_000 * MS), suggest_anchor=True)
+            wrong = turn.inspect(source, CW, window=(60_000 * MS, 64_000 * MS), suggest_anchor=True)
+            self.assertEqual("1.990000000", early["anchor_candidate"]["elapsed_s"])
+            self.assertEqual("61.990000000", late["anchor_candidate"]["elapsed_s"])
+            self.assertEqual(len(TIMES), late["paired_rates"])
+            self.assertEqual("review", wrong["status"])
+            self.assertNotIn("anchor_candidate", wrong)
+            empty = turn.inspect(source, CCW, window=(20_000 * MS, 24_000 * MS), suggest_anchor=True)
+            self.assertEqual("insufficient", empty["status"])
+            self.assertNotIn("anchor_candidate", empty)
+
+    def test_two_window_hints_preserve_elapsed_difference_after_initial_alignment(self):
+        ticks = range(0, 64_001, 40)
+
+        def channels(first, second):
+            return {
+                "gravity": [(t, t, (0, 0, G)) for t in ticks],
+                "gyroscope": [(t, t, (0, 0, math.pi / 4 if first <= t < first + 2000
+                                       or second <= t < second + 2000 else 0)) for t in ticks],
+            }
+
+        a = android(channels(1000, 61_000), elapsed_ns=str(64_000 * MS))
+        b = iphone(channels(1120, 61_160), times=ticks, duration_ms=64_000)
+
+        def anchors(start):
+            window = (start * MS, (start + 4000) * MS)
+            reports = [turn.inspect(source, CCW, window=window, suggest_anchor=True) for source in (a, b)]
+            return tuple(pair.seconds(report["anchor_candidate"]["elapsed_s"]) for report in reports)
+
+        first, second = anchors(0), anchors(60_000)
+        self.assertEqual(first[1] - first[0], 120 * MS)
+        self.assertEqual(second[1] - second[0], 160 * MS)
+        window = pair.Window(*first, 1500 * MS, 1500 * MS, 5 * MS)
+        report = pair.compare(a, b, "gyroscope", window, check_at=second)
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["matched"], 76)
+        self.assertEqual(report["android_minus_iphone"]["z"]["rmse"], 0)
+        self.assertEqual(report["iphone_minus_android_elapsed_ns"], 40 * MS)
+
+    def test_registered_rows_must_agree_with_the_resume_result(self):
+        data = {name: rows + [(t + 6000, r + 6000, v) for t, r, v in rows]
+                for name, rows in vectors().items()}
+        for channel in ("gravity", "gyroscope"):
+            def failed(files):
+                files["events.csv"] += ("5000000000,pause\n6000000000,resume\n"
+                                         f"6000000000,resume_failed_{channel}\n")
+            for start in (0, 6000):
+                source = android(data, change=failed, elapsed_ns=str(10_000 * MS), pause_count=1,
+                                 paused_ns=str(1000 * MS))
+                with self.assertRaises(ValueError):
+                    turn.inspect(source, CCW, window=(start * MS, (start + 4000) * MS), suggest_anchor=True)
+
+    def test_only_valid_uninterrupted_windows_supply_a_candidate(self):
+        def paused(files):
+            files["events.csv"] += "5000000000,pause\n6000000000,resume\n"
+        recording = android(change=paused, elapsed_ns=str(7000 * MS), pause_count=1,
+                            paused_ns=str(1000 * MS))
+        result = turn.inspect(recording, CCW, window=(0, 4000 * MS), suggest_anchor=True)
+        self.assertIn("anchor_candidate", result)
+        for start, stop in [(0, 5000), (0, 6100), (5100, 5700), (1100, 4000), (0, 2760)]:
+            failed = turn.inspect(recording, CCW, window=(start * MS, stop * MS), suggest_anchor=True)
+            self.assertNotIn("anchor_candidate", failed)
+            if stop >= 5000:
+                self.assertIn("paused", failed["reasons"])
+        for bounds in [(-1, 2), (0, 0), (10, 8), (0, 30_001 * MS), (0, True)]:
+            with self.assertRaises(ValueError):
+                turn.inspect(android(elapsed_ns=str(60_000 * MS)), CCW, window=bounds)
+        with self.assertRaises(ValueError):
+            turn.inspect(recording, CCW, window=(0, 7001 * MS))
+
+    def test_no_coverage_from_outside_and_no_invalid_tail(self):
+        data = vectors()
+        data["gravity"] = [row for row in data["gravity"] if row[0] < 100 or row[0] > 3900]
+        report = turn.inspect(android(data), CCW, window=(100 * MS, 3900 * MS), suggest_anchor=True)
+        self.assertEqual(0, report["paired_rates"])
+        self.assertNotIn("anchor_candidate", report)
+        data = vectors()
+        data["gyroscope"].append((5000, 5000, (0, float("nan"), 0)))
+        with self.assertRaises(ValueError):
+            turn.inspect(android(data, elapsed_ns=str(6000 * MS)), CCW, window=(0, 4000 * MS))
+        with patch.object(turn, "MAX_SOURCE_ROWS", 401), self.assertRaises(ValueError):
+            turn.inspect(android(), CCW, window=(0, 3500 * MS))
+        with patch.object(turn, "MAX_ROWS", 401), self.assertRaises(ValueError):
+            turn.inspect(android(), CCW, window=(0, 4000 * MS))
+
     def test_both_directions_and_tilted_mount_on_both_platforms(self):
         for up in (UP, (0, -1, 0), (0.6, 0, 0.8), (0, 0, -1)):
             for angle, expected in [(90, CCW), (-90, CW)]:

@@ -8,14 +8,15 @@ from zipfile import ZipFile
 
 from private_args import PrivateParser
 from replay import ANDROID, IOS, checked_session, replay
-from session_quality import SECOND, read_csv, read_json, recording_plan, require, timeline
+from session_quality import SECOND, number, read_csv, read_json, recording_plan, require, timeline
 from turn_candidates import GravityProjection, GYRO_STREAMS
 from verify_backup import READ_ERRORS, identity, snapshot
-from waveform import check_directory, limit
+from waveform import MAX_SPAN, check_directory, limit, seconds
 
 
 DIRECTIONS = {"clockwise": -1, "counterclockwise": 1}
 MAX_ROWS = 24_000
+MAX_SOURCE_ROWS = 4_000_000
 MAX_GAP = SECOND // 10
 MAX_DELAY = SECOND // 4
 STILL = SECOND // 2
@@ -27,13 +28,17 @@ MAX_RETURN_DEG = 8
 MAX_SIDE_DEG = 15
 
 
-def check_record(archive, deadline):
-    limit(sum(item.file_size for item in archive.infolist()) <= 64 * 1024**2)
+def check_record(archive, deadline, window=None):
+    ceiling = 4 * 1024**3 if window is not None else 64 * 1024**2
+    limit(sum(item.file_size for item in archive.infolist()) <= ceiling)
     meta, end, duration, active, frames = checked_session(archive)
     platform = meta["source"]
     require((platform == ANDROID and meta["schema"] in (1, 4)) or
             (platform == IOS and meta["schema"] in (2, 8)))
-    require(duration is not None and 0 < duration <= 30 * SECOND)
+    require(duration is not None and 0 < duration <= MAX_SPAN)
+    start, stop = (0, duration) if window is None else window
+    require(type(start) is int and type(stop) is int)
+    require(0 <= start < stop <= duration and stop - start <= 30 * SECOND)
     names = ("gravity", GYRO_STREAMS[platform])
     require(set(names) <= active)
     warnings = set()
@@ -43,7 +48,8 @@ def check_record(archive, deadline):
         _, pauses = timeline(archive, end, issues)
         require(recording_plan(pauses, duration, meta["requested_hz"], active, end, issues,
                                projected=meta["schema"] == 4))
-        if pauses.starts:
+        segment = pauses.segment(start, start)
+        if segment is None or segment != pauses.segment(stop, stop):
             warnings.add("paused")
         if meta["schema"] == 1:
             quality = read_json(archive, "recording-quality.json")
@@ -56,33 +62,46 @@ def check_record(archive, deadline):
         counts = {name: frames for name in names}
         if end.get("timing_warnings") or end.get("excluded_before_start"):
             warnings.add("reported_timing")
-    limit(sum(counts[name] for name in names) <= MAX_ROWS)
+    limit(sum(counts[name] for name in names) <= (MAX_SOURCE_ROWS if window is not None else MAX_ROWS))
+    selected = 0
     for name in names:
         rows = 0
         columns = {"status", "accuracy"} if platform == ANDROID else {"status"}
+        columns.add("session_elapsed_ns")
         for rows, row in enumerate(read_csv(archive, name + ".csv", columns), 1):
             require(rows <= counts[name])
             if rows % 512 == 0:
                 limit(time.monotonic() <= deadline)
+            if not start <= number(row["session_elapsed_ns"]) <= stop:
+                continue
+            selected += 1
+            limit(selected <= MAX_ROWS)
             if row["status"] != "ok":
                 warnings.add("reported_timing")
             if platform == ANDROID and row["accuracy"] not in {"1", "2", "3"}:
                 warnings.add("sensor_accuracy")
         require(rows == counts[name] and rows > 0)
-    return platform, names, duration, warnings
+    return platform, names, (start, stop), warnings
 
 
-def motion(source, names, duration, platform, deadline, warnings):
+def motion(source, names, bounds, platform, deadline, warnings):
+    start, stop = bounds
     projection = GravityProjection(platform)
     previous = {}
     start_up = None
     tilt = 0.0
     pairs = []
-    for i, sample in enumerate(replay(source, names), 1):
-        limit(i <= MAX_ROWS)
+    # Validate both channels through EOF but never carry a projection across the window edges.
+    selected = 0
+    for i, sample in enumerate(replay(source, names, checkpoint=lambda: limit(time.monotonic() <= deadline)), 1):
+        limit(i <= MAX_SOURCE_ROWS)
         if i % 512 == 0:
             limit(time.monotonic() <= deadline)
         t = sample.measured_ns
+        if not start <= t <= stop:
+            continue
+        selected += 1
+        limit(selected <= MAX_ROWS)
         interval = None if sample.stream not in previous else t - previous[sample.stream]
         if sample.missing or (interval is not None and interval > MAX_GAP):
             warnings.add("missing_or_sparse")
@@ -111,7 +130,7 @@ def motion(source, names, duration, platform, deadline, warnings):
         vertical, speed = projection.previous
         lateral = math.sqrt(max(0, speed * speed - vertical * vertical))
         pairs.append((t, vertical, speed, lateral))
-    if (len(pairs) < 2 or pairs[0][0] > STILL or duration - pairs[-1][0] > STILL or
+    if (len(pairs) < 2 or pairs[0][0] - start > STILL or stop - pairs[-1][0] > STILL or
             pairs[-1][0] - pairs[0][0] < 3 * SECOND):
         warnings.add("short_coverage")
     return pairs, tilt
@@ -180,16 +199,18 @@ def summarize(pairs, tilt, sign, suggest_anchor=False):
     return result
 
 
-def inspect(source, direction, *, suggest_anchor=False):
+def inspect(source, direction, *, suggest_anchor=False, window=None):
     require(direction in DIRECTIONS)
-    deadline = time.monotonic() + 30
-    check_directory(source, deadline, max_bytes=32 * 1024**2)
+    deadline = time.monotonic() + (240 if window is not None else 30)
+    check_directory(source, deadline, max_bytes=2 * 1024**3 if window is not None else 32 * 1024**2)
     with ZipFile(source) as archive:
-        platform, names, duration, warnings = check_record(archive, deadline)
-    pairs, tilt = motion(source, names, duration, platform, deadline, warnings)
+        platform, names, bounds, warnings = check_record(archive, deadline, window)
+    pairs, tilt = motion(source, names, bounds, platform, deadline, warnings)
     limit(time.monotonic() <= deadline)
     result = {"method": "vertical-quarter-v1", "rate": names[1], "expected": direction,
               "paired_rates": len(pairs)}
+    if window is not None:
+        result["window_duration_ns"] = bounds[1] - bounds[0]
     if warnings:
         return dict(result, status="insufficient", reasons=sorted(warnings))
     return {**result, **summarize(pairs, tilt, DIRECTIONS[direction], suggest_anchor)}
@@ -199,6 +220,8 @@ def main(argv=None):
     parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--direction", required=True, choices=DIRECTIONS)
+    parser.add_argument("--window", nargs=2, type=seconds, metavar=("START_S", "END_S"),
+                        help="Check a closed interval up to 30 s long using elapsed session seconds.")
     parser.add_argument("--suggest-anchor", action="store_true",
                         help="Show a possible elapsed time for comparing one continuous turn manually.")
     args = parser.parse_args(argv)
@@ -206,12 +229,12 @@ def main(argv=None):
         require(args.archive.is_file())
         with args.archive.open("rb") as source:
             before = identity(snapshot(args.archive, source))
-            result = inspect(source, args.direction, suggest_anchor=args.suggest_anchor)
+            result = inspect(source, args.direction, suggest_anchor=args.suggest_anchor, window=args.window)
             require(before == identity(snapshot(args.archive, source)))
         print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
         return 0 if result["status"] == "consistent" else 1
     except READ_ERRORS:
-        print("Cannot check this recording. Use a short, completed motion ZIP.", file=sys.stderr)
+        print("Cannot check this recording. Check the completed ZIP and the selected interval.", file=sys.stderr)
         return 2
 
 
