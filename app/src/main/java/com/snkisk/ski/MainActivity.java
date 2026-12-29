@@ -594,19 +594,9 @@ public final class MainActivity extends Activity {
         }
         Button export = button(actions, getString(R.string.export_action), v -> {
             if (selected != null || control.getState().getActive()) return;
-            if (!session.getHasTravel()) {
-                chooseDestination(name, false);
-                return;
-            }
-            exportChoice = new android.app.AlertDialog.Builder(this)
-                    .setTitle("ZIPに含めるデータ")
-                    .setMessage("標準のZIPにはモーションや記録時刻、区間の履歴が入ります。"
-                            + "GPSを追加すると速度・移動方向・精度・経過時間と測位状態も含みます。"
-                            + "緯度と経度は含みません。信頼できる場所に保存してください。")
-                    .setNegativeButton("キャンセル", null)
-                    .setNeutralButton("GPSも追加", (dialog, which) -> chooseDestination(name, true))
-                    .setPositiveButton("標準で保存", (dialog, which) -> chooseDestination(name, false))
-                    .show();
+            if (exportChoice != null && exportChoice.isShowing()) return;
+            String record = stamp + "\n" + state + duration;
+            exportChoice = StandardExportDialog.show(this, session, record, gps -> chooseDestination(name, gps));
         });
         export.setContentDescription(stamp + "　" + getString(R.string.export_action));
         if (!stack && edit != null) pair(edit, export);
@@ -623,7 +613,7 @@ public final class MainActivity extends Activity {
         } catch (RuntimeException unavailable) {
             selected = null;
             includeTravel = false;
-            reportExport(control.getState(), getString(R.string.export_failed), RED);
+            reportExport(control.getState(), getString(R.string.export_unavailable), RED);
         }
     }
 

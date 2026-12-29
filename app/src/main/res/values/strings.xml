@@ -9,7 +9,8 @@
     <string name="export_available">履歴からZIPを保存できます</string>
     <string name="export_writing">ZIPを書き出しています</string>
     <string name="export_saved">ZIPを保存しました</string>
-    <string name="export_failed">ZIP保存失敗。元の記録は端末に残っています</string>
+    <string name="export_unavailable">保存先の選択画面を開けませんでした。</string>
+    <string name="export_failed">ZIPを保存できませんでした。履歴と保存先を確認してください。</string>
     <string name="early_recording">測定時刻より早い受信があります。記録は続いています。</string>
     <string name="early_finished">受信時刻が測定時刻より早い記録です。履歴で記録品質を確認できます。</string>
     <string name="outside_recording">開始より前の時刻を検出しました。記録は続いています。</string>

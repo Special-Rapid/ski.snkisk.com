@@ -130,7 +130,11 @@ The writer checks free space on the volume containing the private recordings. Be
 
 ## Files
 
-Schema 1 remains readable with or without the additional status and quality files. Files are stored locally. The app uses the system document picker and only writes a ZIP to a writable content document. An export failure keeps the original. The user's chosen document provider may sync files off-device.
+Tap ZIPを保存 in history to check the recording time, status and duration (when available) before choosing a destination. 標準で保存 includes the available measurements, timestamps, session ID, device status, any reported placement and the full interval history, including previous and deleted intervals. Older or interrupted recordings can lack some of these fields. GPSも追加 appears only for recordings with travel files and applies to this export alone. Neither option includes local titles, notes, skiing conditions, markers, light or proximity readings. To export motion alone for an eligible recording, cancel and open 記録品質を見る.
+
+Schema 1 remains readable with or without the additional status and quality files. Files are stored locally. The app uses the system document picker and only writes a ZIP to a writable content document. The user's chosen document provider may sync files off-device.
+
+Export never removes the original. If saving fails, check the recording in history and the destination before retrying. The recording could have been removed while the picker was open, and the provider may leave an empty or partial file. The app does not delete provider documents.
 
 - The optional `app_version` string and `app_build` integer in `metadata.json` identify the app at recording time. An export copies this file as recorded. Missing fields in older logs mean unknown.
 - `metadata.json` stores a random session ID, monotonic start in ns, UTC anchor, initial requested frequency and screen-off mode. New sessions add `profile` (economy, standard or high) and `placement` with `source: self_reported`. Its optional choices are `position` (chest, waist, thigh, backpack), `top_edge` (up, down, left, right) and `attachment` (fixed, loose). Unspecified values are `unknown`. A placement is a user report and does not change coordinates. Older sessions may omit these additions.
@@ -163,7 +167,7 @@ From 記録品質を見る, choose 動きの波形を見る. This option appears
 
 ## Standard ZIP contents
 
-The [standard export](src/main/java/com/snkisk/ski/MotionArchive.kt) copies only the twelve supported sensor streams present in the recording and the recording files described above, including saved annotations. It omits unknown files and subdirectories, even for an interrupted session. An absent end marker produces an `unclean` marker in the ZIP only. A recognized entry that is not a regular file fails the export so it can be retried. The originals remain on the device.
+The [standard export](src/main/java/com/snkisk/ski/MotionArchive.kt) copies only the twelve supported sensor streams present in the recording and the recording files described above, including saved annotations. It omits unknown files and subdirectories, even for an interrupted session. An absent end marker produces an `unclean` marker in the ZIP only. A recognized entry that is not a regular file fails the export so it can be retried.
 
 This archive contains precise motion, session identifiers, original clock readings, device status and any annotation history. Keep it private. Any future optional source needs a separate file and an explicit review of what can be shared.
 
