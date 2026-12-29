@@ -1,5 +1,6 @@
 package com.snkisk.ski
 
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -46,6 +47,41 @@ class MotionArchiveTest {
         assertEquals(MotionArchive.StoredFiles(12, 2), MotionArchive.travelSize(dir.toPath()))
         val full = export(dir, withTravel = true)
         assertEquals(22L, full.filterKeys { it != "end.json" }.values.sumOf { it.encodeToByteArray().size.toLong() })
+    }
+
+    @Test fun deletedIntervalsStayInStandardHistoryAndTravelRequiresAChoiceEachTime() {
+        val log = Session(folder.root.toPath(), 0, Instant.EPOCH, true, CaptureProfile())
+        log.configure(mapOf("gravity" to "active"))
+        log.sample("gravity", 0, 0, Instant.EPOCH, 3, floatArrayOf(1f))
+        log.finish("stopped", 2_000_000_000L, Instant.EPOCH.plusSeconds(2))
+        val dir = log.dir.toFile()
+        val saved = SavedSession.read(dir)
+        fun revise(id: Int?, value: Interval?) =
+            IntervalStore.save(saved, IntervalStore.read(saved), id, value)
+        val first = Interval(0, 1_000_000_000L, IntervalKind.WALKING, Confidence.MEDIUM)
+        revise(null, first)
+        revise(1, first.copy(kind = IntervalKind.STOPPED))
+        revise(1, null)
+        val expected = dir.listFiles()!!.associate { it.name to it.readText() }
+        val gps = File(dir, TravelLog.SUBDIRECTORY).apply { mkdir() }
+        val optional = mapOf("travel.csv" to "speed", "travel-events.csv" to "status")
+        optional.forEach { (name, value) -> File(gps, name).writeText(value) }
+        File(dir, "notes.json").writeText("private")
+        File(dir, "markers.json").writeText("private")
+        File(dir, "ambient").mkdir()
+        File(dir, "ambient/light.csv").writeText("private")
+
+        val standard = export(dir)
+        assertEquals(expected, standard)
+        val document = JSONObject(standard.getValue("annotations.json"))
+        assertEquals(0, document.getJSONArray("current").length())
+        val history = document.getJSONArray("history")
+        assertEquals(listOf("create", "update", "delete"),
+            (0 until history.length()).map { history.getJSONObject(it).getString("action") })
+        assertEquals("walking", history.getJSONObject(0).getString("kind"))
+        assertEquals("stopped", history.getJSONObject(1).getString("kind"))
+        assertEquals(standard + optional, export(dir, withTravel = true))
+        assertEquals(standard, export(dir))
     }
 
     @Test fun optionalLightAndProximityAreMeasuredSeparatelyAndNeitherArchiveCopiesThem() {

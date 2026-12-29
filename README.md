@@ -29,7 +29,7 @@ Choose a recording mode, tap 記録を開始 and compare the measured rates with
 - With notifications off, start in screen-only mode. Leaving the screen interrupts the session.
 - When stationary, tap 一時停止 to suspend sensors and any selected GPS. While paused, choose 25, 50 or 100 Hz for the next interval and tap 記録を再開 to continue. Ending while paused discards an unused choice. An active GPS subscription resumes only if still permitted and available. You can also end while paused. See 記録品質を見る for pause duration and measurement rates.
 - The app will not start a recording below 128 MiB of free space. If it detects less than 64 MiB while recording, it interrupts the session. Check history to see what was saved.
-- Both modes have a two-hour limit from the start, including pauses. If the phone sleeps while paused, the app checks the limit on wake. Choose 記録を終了 to stop earlier, then ZIPを保存 in history. Keep exported files private. Uninstalling removes internal history.
+- Both modes have a two-hour limit from the start, including pauses. If the phone sleeps while paused, the app checks the limit on wake. Choose 記録を終了 to stop earlier. In history, tap ZIPを保存, check the recording and its contents, then choose 標準で保存 for a ZIP without GPS. It includes recording times and any interval history, even after you edit or delete intervals. Keep exported files private. Uninstalling removes internal history.
 
 If the phone supplies pressure, check the estimated height change only while stationary in a safe place. A plus sign indicates a rise since the displayed reference time. The reference resets at least every five minutes and after pauses or gaps. Wind and weather can affect the estimate.
 
