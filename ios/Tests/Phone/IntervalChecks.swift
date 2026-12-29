@@ -165,6 +165,7 @@ extension PhoneTests {
         model.reviewReports(original)
         precondition(!model.busy && !original.hasIntervalFile)
         let row = model.sessions!.first!
+        try await addSkiFields(row, in: store)
         precondition(row.hasIntervalFile && row.canReport && row.id == original.id)
         func preview() async throws -> IntervalSharePlan {
             model.reviewReports(row)
@@ -213,6 +214,7 @@ extension PhoneTests {
         try fm.copyItem(at: shared.id, to: copy)
         model.closeShare()
         precondition(!model.busy && !fm.fileExists(atPath: shared.id.path) && SessionUse(store) != nil)
+        try checkNoConditions(copy)
         let report = try Archive(url: copy, accessMode: .read)
         precondition(report["reported-intervals.json"] != nil && report.map(\.path).count == 8)
         let normal = try store.export(row)

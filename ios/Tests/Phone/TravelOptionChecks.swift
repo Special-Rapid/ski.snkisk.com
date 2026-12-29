@@ -123,6 +123,7 @@ extension PhoneTests {
         precondition(row.requestedTravel && row.travel?.speeds == 1 && row.travel?.courses == 0 && row.canShare)
         try render(SavedTravel(summary: row.travel).padding().background(PhonePalette(.light).background),
                    "travel-history", width: 320)
+        try await addSkiFields(row, in: store)
         try await checkTravelShare(row, store)
         let summary = row.id.appendingPathComponent("travel.json")
         let bytes = try Data(contentsOf: summary)
@@ -276,6 +277,7 @@ extension PhoneTests {
         try fm.copyItem(at: file.id, to: copy)
         model.closeShare()
         precondition(!fm.fileExists(atPath: file.id.path) && SessionUse(store) != nil)
+        try checkNoConditions(copy)
         let archive = try Archive(url: copy, accessMode: .read)
         precondition(archive["travel.csv"] != nil && archive["gravity.csv"] == nil && archive.map(\.path).count == 3)
         let after = try folders()

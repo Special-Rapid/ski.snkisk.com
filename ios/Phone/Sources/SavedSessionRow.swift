@@ -80,6 +80,9 @@ struct SavedSessionRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("noteHeading")
             }
+            if note?.text.conditions != nil {
+                Text("滑走条件あり").font(.subheadline).accessibilityIdentifier("hasConditions")
+            }
             if let date = session.date {
                 Text(date.formatted(date: .abbreviated, time: .standard))
                     .font(.headline).accessibilityAddTraits(.isHeader)
@@ -181,14 +184,14 @@ struct SavedSessionRow: View {
                 .disabled(busy)
             }
             if session.canEditNote, let editNote {
-                if let note {
+                if note != nil {
                     Button(action: editNote) {
-                        Label(note.text == NoteText() ? "メモを追加" : "メモを編集", systemImage: "square.and.pencil")
+                        Label("メモ・滑走条件", systemImage: "square.and.pencil")
                             .font(.headline).frame(minHeight: 44)
                     }.buttonStyle(.plain).foregroundStyle(colors.teal).disabled(busy)
                         .accessibilityIdentifier("editNote")
                 } else {
-                    Text("メモを読み込めませんでした。").foregroundStyle(colors.warning)
+                    Text("メモと滑走条件を読み込めませんでした。").foregroundStyle(colors.warning)
                 }
             }
             if preparing {

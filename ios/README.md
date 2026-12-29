@@ -140,9 +140,13 @@ The same actor serializes edits and removal. It checks the saved recording, mark
 
 ## Local titles and notes
 
-Open メモを追加 or メモを編集 in history after a normal or time-limit stop. Enter a single-line title (up to 60 UTF-16 code units), a memo (up to 1,500) or both. Only the title appears in the list. Saving trims surrounding whitespace. Closing with changes offers to discard them. Clearing both fields requires confirmation and leaves the recording intact. A failed save leaves the editor open.
+After a normal or time-limit stop, open メモ・滑走条件 in history. You can enter a single-line title (up to 60 UTF-16 code units), a memo (up to 1,500) and the conditions for the session. Every field is optional. History shows the title and whether conditions are present. Saving trims surrounding whitespace. Closing with edits offers to discard them. A failed save leaves the editor open.
 
-The app stores notes under `notes/<session UUID>.json` in the backup-excluded private records directory, outside each recording. The shared ZIP and its filename contain neither field. A single actor checks the session and previous revision, replaces the file atomically and reads it back. Clearing retains an empty entry with a newer revision. A missing entry starts blank. An unreadable entry blocks editing for that session only. Deleting the app removes these notes.
+Use 滑走条件を追加 or 滑走条件を編集 to enter a ski area, trail and skis (up to 60 UTF-16 code units each). Difficulty, snow surface, weather and crowd level start at 未指定. Their [stored codes](Phone/Sources/SkiConditions.swift) match the Android choices. Use the memo for changes during the day. 滑走条件の入力を消す clears only the seven condition fields in the draft. Save to apply. Clearing the whole note asks for confirmation and leaves the recording intact.
+
+The app uses schema 2 only when conditions are present. Removing all conditions and saving returns the note to schema 1 with a new revision. Do this before rolling back to a build that can only read schema 1. The reader rejects unsupported formats or choices. Each file is limited to 16 KiB after JSON encoding.
+
+The app stores notes under `notes/<session UUID>.json` in the backup-excluded private records directory, outside each recording. All shared ZIPs and their filenames omit the title, memo and conditions. A single actor checks the session and previous revision, replaces the file atomically and reads it back. Clearing retains an empty entry with a newer revision. A missing entry starts blank. An unreadable entry blocks editing for that session only. Deleting the app removes these notes.
 
 ## Removing one recording
 

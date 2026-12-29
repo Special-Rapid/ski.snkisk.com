@@ -63,7 +63,7 @@ After a normal or time-limit stop, open 区間を編集 in 履歴 to label a tim
 
 To share all current intervals with the full motion recording, choose 動きと区間の共有内容を確認. Review the activity, start, end and confidence for each interval. 区間付きZIPを作成 prepares the ZIP and opens the system share sheet. Memos and edit history stay private. Cancel the preview to leave without creating a file.
 
-Open 履歴 and choose 記録品質を見る to inspect the measured rate, long intervals and receipt delays. After a normal or time-limit stop, メモを追加 saves a local title and memo. Only the title appears in the list. Uninstalling removes these notes. ZIPを共有 exports motion and elapsed times without the notes. Share only with trusted recipients.
+Open 履歴 and choose 記録品質を見る to inspect the measured rate, long intervals and receipt delays. After a normal or time-limit stop, use メモ・滑走条件 to add a local title, memo and [skiing conditions](ios/README.md#local-titles-and-notes). The list shows the title and whether conditions are present. Uninstalling removes these details. ZIPを共有 exports motion and elapsed times. All ZIPs exclude the title, memo and conditions. Share only with trusted recipients.
 
 Under 今回だけ追加する測定, choose any available [accelerometer](analysis/README.md#separate-iphone-accelerometer-export), [gyroscope or magnetic field](analysis/README.md#independent-iphone-gyroscope-or-magnetic-field) readings for this recording. They start off each time and use extra battery and storage. The five-second check covers only the four processed channels. Magnetic readings can reveal information about the surroundings.
 
@@ -73,7 +73,7 @@ History shows counts, measured frequency and warnings for each selected sensor. 
 
 If a recording lacks its end marker, choose 回収できる範囲を確認 when available. Review the last observed time and frame count before choosing 回収用ZIPを共有. The [recovered portion](analysis/README.md#check-a-recovered-iphone-prefix) is incomplete. Keep the original. 共有せずに閉じる discards the temporary ZIP.
 
-In history, open 容量と削除 to check one recording’s size before compression. Save what you need first. Confirming permanently removes the recording, all its additional sensor data and its local title and notes. Copies already saved elsewhere remain available.
+In history, open 容量と削除 to check one recording’s size before compression. Save what you need first. Confirming permanently removes the recording, all its additional sensor data, title, notes and skiing conditions. Copies already saved elsewhere remain available.
 
 ## Indoor checks on physical phones
 

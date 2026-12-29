@@ -120,6 +120,7 @@ extension PhoneTests {
         precondition(independent.notes[clean.id]?.revision == 3 && independent.notes[clean.id]?.text == NoteText())
         let cleared = try await notes.read(clean, in: store)
         precondition(cleared.revision == 3 && cleared.text == NoteText())
+        try await checkConditions(second, store: store, initial: secondNote)
         print("Verified local notes, failed writes, reload, stale edits, clearing and ZIP exclusion.")
     }
 
