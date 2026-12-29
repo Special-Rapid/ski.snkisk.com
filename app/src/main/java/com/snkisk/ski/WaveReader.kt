@@ -111,6 +111,7 @@ internal class WaveIndex private constructor(
     private val file: File,
     private val modified: Long,
     private val offsets: LongArray,
+    private val leading: Array<WaveBoundary?>,
     private val parser: SensorRow,
     private val width: Int
 ) {
@@ -134,7 +135,7 @@ internal class WaveIndex private constructor(
             row.read(line)
             trace.add(row.measured, row.received, row.sequence, row.xyz)
         }
-        return trace.finish()
+        return trace.finish().copy(leading = leading[number])
     }
 
     companion object {
@@ -159,14 +160,20 @@ internal class WaveIndex private constructor(
             val trace = WaveBuilder(0, duration, width, readPauses(report))
             val pages = ((duration + PAGE_NS - 1) / PAGE_NS).toInt()
             val offsets = LongArray(pages + 1) { length }
+            val leading = arrayOfNulls<WaveBoundary>(pages)
             var next = 0
             readRecordingLines(file, 0, length) { offset, line ->
                 if (offset == 0L) {
                     require(line == RECORDING_HEADER)
                 } else {
                     parser.read(line)
-                    trace.add(parser.measured, parser.received, parser.sequence, parser.xyz)
-                    while (next < pages && parser.measured >= next * PAGE_NS) offsets[next++] = offset
+                    val warning = trace.add(parser.measured, parser.received, parser.sequence, parser.xyz)
+                    val page = minOf((parser.measured / PAGE_NS).toInt(), pages - 1)
+                    if (next <= page) {
+                        // Only the page containing this row owns the warning. Page zero counts it locally.
+                        if (page > 0) leading[page] = warning
+                        while (next <= page) offsets[next++] = offset
+                    }
                 }
             }
             require(parser.sequence.toLong() == expected && file.lastModified() == modified && file.length() == length)
@@ -175,7 +182,7 @@ internal class WaveIndex private constructor(
             val extra = duration - RecordingWindow.LIMIT_MS * 1_000_000L
             val mergeTail = saved.reason == "time_limit" && extra in 1L..GAP_NS && offsets[pages - 1] == length
             val positions = if (mergeTail) offsets.copyOf(pages) else offsets
-            return WaveIndex(trace.finish(), file, modified, positions, parser, width)
+            return WaveIndex(trace.finish(), file, modified, positions, leading, parser, width)
         }
     }
 }

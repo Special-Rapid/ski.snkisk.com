@@ -9,9 +9,11 @@ internal data class WavePoint(val ns: Long, val value: Float)
 internal data class WaveRun(val points: List<WavePoint>, val startsRun: Boolean)
 internal data class AxisTrace(val minimum: Float, val maximum: Float, val columns: List<WaveRun>)
 internal data class TimeSpan(val start: Long, val end: Long, val resumed: Boolean = true)
+internal data class WaveBoundary(val firstInRecording: Boolean, val gap: Boolean, val missing: Int)
 internal data class Wave(
     val start: Long, val end: Long, val samples: Int, val axes: List<AxisTrace>,
-    val breaks: Int, val missing: Int, val early: Int, val gaps: Int, val pauses: List<TimeSpan>
+    val breaks: Int, val missing: Int, val early: Int, val gaps: Int, val pauses: List<TimeSpan>,
+    val leading: WaveBoundary? = null
 ) {
     val pausedNs: Long get() = pauses.sumOf { minOf(it.end, end) - maxOf(it.start, start) }
 }
@@ -60,7 +62,8 @@ internal class WaveBuilder(
         require(start >= 0 && start < end && end <= 10_800_000_000_000L && width in 1..2048)
     }
 
-    fun add(t: Long, receipt: Long, seq: Int, xyz: FloatArray) {
+    // Only the overview sees the previous sample when a page begins.
+    fun add(t: Long, receipt: Long, seq: Int, xyz: FloatArray): WaveBoundary? {
         require(seq > sequence)
         if (t !in start..end || t <= previous || receipt < lastReceipt) throw WaveTiming()
         // Preserve the elapsed clock. Reject rows whose delivery straddles either edge of a pause.
@@ -91,10 +94,12 @@ internal class WaveBuilder(
                 last.add(t, xyz[i])
             }
         }
+        val warning = if (gap || skipped > 0) WaveBoundary(previous < 0, gap, skipped) else null
         previous = t
         lastReceipt = receipt
         sequence = seq
         samples++
+        return warning
     }
 
     fun finish(): Wave {
