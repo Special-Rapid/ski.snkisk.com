@@ -167,6 +167,81 @@ class ScreenCheckTests(unittest.TestCase):
             plain = quality.inspect(source)["streams"]["accelerometer"]["screen_off"][0]
             self.assertNotIn("sample_span_ns", plain)
 
+    def test_outside_times_are_for_the_entire_session_and_never_change_the_transfer(self):
+        def late(rows, files):
+            rows[-1]["session_elapsed_ns"] += 9_501_967
+            rows[-1]["native_timestamp_ns"] += 9_501_967
+
+        self.path.write_bytes(trial(extra=late, events=[(0, "screen_off"), (1000, "screen_on")]))
+        report = json.loads(self.run_check("--json"))
+        self.assertEqual(report["recording"], "counts_match")
+        self.assertIn("outside_session", report["timing_warnings"])
+        for item in report["screen_off"]["streams"].values():
+            outside = item["whole_session_outside_times"]
+            self.assertEqual(outside["rows"], 1)
+            self.assertEqual(outside["after_end"]["measurement"], {"count": 1, "max_ns": 9_501_967})
+            self.assertEqual(outside["after_end"]["receipt"], {"count": 0, "max_ns": None})
+            self.assertEqual(item["receipt_delay"]["early"], 0)
+            self.assertIsNone(item["fraction_of_request"])
+        text = self.run_check()
+        self.assertIn("記録全体の範囲外　1行", text)
+        self.assertIn("終了後　測定1件（最大9.501967 ms）　受信0件", text)
+
+    def test_outside_times_distinguish_a_missing_end_from_no_excess(self):
+        self.assertNotIn("範囲外", self.run_check())
+
+        def old(rows, files):
+            del files["end.json"]["elapsed_ns"]
+            rows[0]["received_elapsed_ns"] = -1
+
+        self.path.write_bytes(trial(extra=old))
+        report = json.loads(self.run_check("--json"))
+        self.assertIn("missing_evidence", report["recording_problems"])
+        for item in report["screen_off"]["streams"].values():
+            outside = item["whole_session_outside_times"]
+            self.assertIsNone(outside["after_end"])
+            self.assertEqual(outside["before_start"]["receipt"], {"count": 1, "max_ns": 1})
+        text = self.run_check()
+        self.assertIn("終了時刻が不明", text)
+        self.assertIn("開始前　1行　測定0件　受信1件（最大0.000001 ms）", text)
+
+    def test_late_measurements_stay_with_their_stream_across_both_reports(self):
+        counts = {"accelerometer": 0, "gyroscope": 0, "rotation-vector": 4, "game-rotation-vector": 4,
+                  "gravity": 4, "linear-acceleration": 4, "magnetometer": 2, "pressure": 3}
+
+        def add_streams(rows, files):
+            end = int(files["end.json"]["elapsed_ns"])
+            files["end.json"]["samples"] = len(rows) * len(counts)
+            for name, late in counts.items():
+                if name == "accelerometer":
+                    continue
+                files["sensor-capabilities.json"][name] = "active"
+                files["recording-quality.json"][name] = {"count": len(rows)}
+                table = io.StringIO()
+                writer = csv.DictWriter(table, fieldnames=sorted(quality.COLUMNS))
+                writer.writeheader()
+                for index, source in enumerate(rows):
+                    row = dict(source, stream_id=name)
+                    excess = index + late + 1 - len(rows)
+                    if excess > 0:
+                        row["native_timestamp_ns"] += end + excess - row["session_elapsed_ns"]
+                        row["session_elapsed_ns"] = end + excess
+                    writer.writerow(row)
+                files[name + ".csv"] = table.getvalue()
+
+        self.path.write_bytes(android(add_streams).getvalue())
+        with self.path.open("rb") as source:
+            streams = quality.inspect(source)["streams"]
+        screen = json.loads(self.run_check("--json"))
+        self.assertEqual(screen["recording"], "counts_match")
+        self.assertEqual(sum(s["outside_times"]["rows"] for s in streams.values()), 21)
+        for name, late in counts.items():
+            outside = streams[name]["outside_times"]
+            self.assertEqual(outside, screen["screen_off"]["streams"][name]["whole_session_outside_times"])
+            self.assertEqual(outside["rows"], late)
+            self.assertEqual(outside["after_end"]["measurement"], {"count": late, "max_ns": late or None})
+            self.assertEqual(outside["after_end"]["receipt"], {"count": 0, "max_ns": None})
+
     @patch.object(check, "MIN_DURATION", 2 * quality.SECOND)
     def test_delivery_reference_is_strict_and_does_not_change_coverage_or_exit(self):
         def batch(rows, files):

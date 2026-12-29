@@ -343,6 +343,18 @@ class RecordingInterval:
                 "max_gap_including_edges_ns": None if invalid else metrics["max_gap_including_edges_ns"]}
 
 
+def boundary_counts():
+    return {kind: {"count": 0, "max_ns": None} for kind in ("measurement", "receipt")}
+
+
+def count_excess(boundary, measured, received):
+    for kind, excess in (("measurement", measured), ("receipt", received)):
+        if excess > 0:
+            item = boundary[kind]
+            item["count"] += 1
+            item["max_ns"] = max(item["max_ns"] or 0, excess)
+
+
 def measure(archive, name, metadata, windows, duration, pauses, plan, progress=None, *, include_span=False):
     recording = [RecordingInterval(item, name) for item in plan]
     intervals = [Interval(start, end) for start, end in windows]
@@ -357,6 +369,9 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
     anchor_elapsed = 0
     count = duplicates = reversals = gaps = breaks = 0
     early = clock_shifts = 0
+    outside_rows = 0
+    before_start = boundary_counts()
+    after_end = boundary_counts() if duration is not None else None
     min_delay = None
     expected = 1
     last = max_delay = max_interval = None
@@ -381,8 +396,14 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         if abs(wall_delta - (received - anchor_elapsed) / SECOND) > 1:
             clock_shifts += 1
             anchor_utc, anchor_elapsed = utc, received
-        if min(t, received) < 0 or (duration is not None and max(t, received) > duration):
-            issues.add("outside_session")
+        before = t < 0 or received < 0
+        after = duration is not None and (t > duration or received > duration)
+        if before or after:
+            outside_rows += 1
+            if before:
+                count_excess(before_start, -t, -received)
+            if after:
+                count_excess(after_end, t - duration, received - duration)
         if not row["values_native"].strip() or not all(
                 math.isfinite(float(v)) for v in row["values_native"].split()):
             issues.add("invalid_values")
@@ -441,6 +462,8 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         issues.add("resume_registration_failed")
     if early:
         issues.add("negative_receipt_delay")
+    if outside_rows:
+        issues.add("outside_session")
     if clock_shifts:
         issues.add("utc_clock_shift")
     if not count:
@@ -454,6 +477,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         "duplicates": duplicates, "reversals": reversals, "gaps": gaps,
         "max_interval_ns": max_interval, "max_delay_ns": max_delay, "min_delay_ns": min_delay,
         "early_receipts": early, "clock_shifts": clock_shifts,
+        "outside_times": {"rows": outside_rows, "before_start": before_start, "after_end": after_end},
         "measured_hz": (rate(pairs + 1, 0, elapsed) if not duplicates and not reversals
                         and not {"outside_session", "sample_during_pause"} & issues else None),
         "segments": segments,
@@ -571,6 +595,27 @@ def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=
     }
 
 
+def excess_ms(ns):
+    whole, part = divmod(ns, 1_000_000)
+    return f"{whole}.{part:06d}".rstrip("0").rstrip(".")
+
+
+def display_outside_times(outside):
+    if not outside["rows"] and outside["after_end"] is not None:
+        return
+    print(f"  Rows outside known session bounds: {outside['rows']}")
+    for key, label in (("before_start", "Before start"), ("after_end", "After end")):
+        side = outside[key]
+        if side is None:
+            print("    After end unknown (no duration)")
+        elif any(v["count"] for v in side.values()):
+            parts = []
+            for kind, entry in side.items():
+                maximum = f" (max {excess_ms(entry['max_ns'])} ms)" if entry["count"] else ""
+                parts.append(f"{kind} {entry['count']}{maximum}")
+            print(f"    {label}  " + ", ".join(parts))
+
+
 def display(report, segments=False):
     print("End:", report["end_reason"], "| Initial requested Hz:", report["requested_hz"] or "unknown")
     if report["pause_count"]:
@@ -591,6 +636,7 @@ def display(report, segments=False):
             print("  Review:", ", ".join(item["issues"]),
                   "| early receipts:", item["early_receipts"], "| min lag (ms):", ms(item["min_delay_ns"]),
                   "| UTC shifts:", item["clock_shifts"])
+        display_outside_times(item["outside_times"])
         if segments:
             for part in item["segments"]:
                 hz = part["measured_hz"]
