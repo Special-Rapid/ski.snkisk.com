@@ -1,0 +1,191 @@
+"""Compare two fixed detectors across independently reviewed recordings, one at a time."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+import sys
+import time
+from zipfile import ZipFile
+
+import compare_detectors
+import evaluate_turns as evaluation
+from private_args import PrivateParser
+from replay import ATTITUDES, checked_session, replay
+from session_quality import require
+from turn_candidates import GYRO_STREAMS
+from verify_backup import READ_ERRORS, identity, snapshot
+import waveform
+
+
+MAX_RECORDINGS = 24
+MAX_COMPRESSED = 2 * 1024**3
+MAX_EXPANDED = 4 * 1024**3
+MAX_ROWS = 16_000_000
+MAX_SECONDS = 900
+
+
+def aggregate(scores):
+    """Add independent counts and integer error totals. Never join adjacent recordings."""
+    def total(field):
+        return sum(score[field] for score in scores)
+
+    def matches(group):
+        return evaluation.detection(*(sum(score[group][name] for score in scores)
+                                      for name in ("tp", "fp", "fn")))
+
+    def errors(field):
+        rows = [score[field] for score in scores]
+        maximum = max((row["max_absolute_ns"] for row in rows if row["count"]), default=None)
+        return evaluation.error_summary(sum(row["count"] for row in rows),
+                                        sum(row["signed_sum_ns"] for row in rows),
+                                        sum(row["absolute_sum_ns"] for row in rows), maximum)
+
+    groups = {}
+    for name in evaluation.KINDS:
+        group = {key: sum(score["by_activity"][name][key] for score in scores)
+                 for key in ("duration_ns", "windows", "predictions")}
+        if name in evaluation.NEGATIVES:
+            group["false_positives_per_minute"] = evaluation.fraction(
+                evaluation.MINUTE * group["predictions"], group["duration_ns"])
+        groups[name] = group
+    matrices = [score["direction"]["matched_by_reference_then_prediction"] for score in scores]
+    matrix = {ref: {pred: sum(m[ref][pred] for m in matrices) for pred in evaluation.DIRECTIONS}
+              for ref in evaluation.DIRECTIONS}
+    withheld = {key: sum(score["detector_abstention"][key] for score in scores)
+                for key in ("reviewed_ns", "reference_events_inside")}
+    reviewed = total("reviewed_ns")
+    withheld["fraction_of_reviewed"] = evaluation.fraction(withheld["reviewed_ns"], reviewed)
+    unknown = groups["unknown"]["duration_ns"]
+    return {
+        "duration_ns": total("duration_ns"), "reviewed_ns": reviewed,
+        "reference_events": total("reference_events"), "predicted_events": total("predicted_events"),
+        "detection": matches("detection"), "turn_windows_only": matches("turn_windows_only"),
+        "direction": evaluation.directions(matrix), "detector_abstention": withheld,
+        "by_activity": groups, "unreviewed_fraction": evaluation.fraction(unknown, unknown + reviewed),
+        "transition_error": errors("transition_error"), "interval_error": errors("interval_error"),
+    }
+
+
+def combine(results, key):
+    detectors = [result[key]["detector"] for result in results]
+    scores = [result[key]["score"] for result in results]
+    settings = {name: detectors[0][name] for name in ("platform", "algorithm", "stream", "parameters")}
+    require(all(all(item[k] == v for k, v in settings.items()) for item in detectors))
+    version = scores[0]["evaluation_version"]
+    require(all(score["evaluation_version"] == version for score in scores))
+    return {"detector": settings, "evaluation_version": version,
+            "recordings_needing_review": sum(item["review"] for item in detectors),
+            "score": aggregate(scores)}
+
+
+def fingerprint(source, attitude, platform, remaining, deadline):
+    """Match replay inputs across new archive IDs and annotations. Retain no raw readings."""
+    names = (attitude, "gravity", GYRO_STREAMS[platform])
+    streams = {name: hashlib.sha256() for name in names}
+    count = 0
+    for count, row in enumerate(replay(source, names), 1):
+        waveform.limit(count <= remaining)
+        if count % 1024 == 0:
+            waveform.limit(time.monotonic() <= deadline)
+        # Ignore receipt time, signed zeros and equivalent quaternion signs.
+        sign = 1
+        if row.stream == attitude and next(v for v in row.values if v) < 0:
+            sign = -1
+        values = [sign * v if v else 0.0 for v in row.values]
+        streams[row.stream].update(struct.pack(">Q" + "d" * len(values), row.measured_ns, *values))
+    return tuple(streams[key].digest() for key in names), count
+
+
+def file_state(path, review):
+    require(path.is_file())
+    return identity(path.stat()), compare_detectors.review_state(review) if review else None
+
+
+def compare(runs, tuning, attitude, timing, tolerance_ms):
+    """A local run key groups captures of the same descent, even from different devices."""
+    require(attitude in ATTITUDES and timing in ("threshold", "zero-crossing"))
+    require(type(tolerance_ms) is int and 0 <= tolerance_ms <= 5000)
+    require(runs)
+    waveform.limit(len(runs) + len(tuning) <= MAX_RECORDINGS)
+    deadline = time.monotonic() + MAX_SECONDS
+    sources = [(key, Path(path), None) for key, path in tuning]
+    sources.extend((key, Path(path), Path(review)) for key, path, review in runs)
+    keys = set()
+    initial = []
+    compressed = 0
+    for key, path, review in sources:
+        require(re.fullmatch("[a-z0-9][a-z0-9_-]{0,31}", key) and key not in keys)
+        keys.add(key)
+        state = file_state(path, review)
+        initial.append(state)
+        compressed += state[0][2]
+        waveform.limit(compressed <= MAX_COMPRESSED)
+
+    platform = None
+    seen_ids, seen_inputs = set(), set()
+    expanded = 0
+    remaining = MAX_ROWS
+    results = []
+    for (_, path, review), original in zip(sources, initial):
+        waveform.limit(time.monotonic() <= deadline)
+        with path.open("rb") as source:
+            require(identity(snapshot(path, source)) == original[0])
+            step_end = min(deadline, time.monotonic() + waveform.MAX_RUNTIME)
+            waveform.check_directory(source, step_end)
+            with ZipFile(source) as archive:
+                size = sum(item.file_size for item in archive.infolist())
+                expanded += size
+                waveform.limit(size <= waveform.MAX_EXPANDED and expanded <= MAX_EXPANDED)
+                metadata, _, duration, _, _ = checked_session(archive)
+                require(duration is not None and 0 < duration <= waveform.MAX_SPAN)
+                platform = platform or metadata["source"]
+                require(platform == metadata["source"])
+                key = metadata["session_id"]
+                require(key not in seen_ids)
+                seen_ids.add(key)
+            signature, count = fingerprint(source, attitude, platform, remaining, step_end)
+            remaining -= count
+            require(signature not in seen_inputs)
+            seen_inputs.add(signature)
+            require(identity(snapshot(path, source)) == original[0])
+            waveform.limit(time.monotonic() <= step_end)
+        if review:
+            require(file_state(path, review) == original)
+            results.append(compare_detectors.compare(path, review, attitude, timing, tolerance_ms,
+                                                       keep_sums=True))
+            waveform.limit(time.monotonic() <= deadline)
+
+    for (_, path, review), saved in zip(sources, initial):
+        require(file_state(path, review) == saved)
+    return {"format": 1, "recordings": len(results), "tuning_excluded": len(tuning),
+            "timing": timing, "tolerance_ms": tolerance_ms,
+            "attitude": combine(results, "attitude"), "gravity_rate": combine(results, "gravity_rate"),
+            "review": any(result["review"] for result in results)}
+
+
+def main(argv=None):
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--run", action="append", nargs=3, required=True, metavar=("RUN", "ZIP", "REVIEW"))
+    parser.add_argument("--tuning", action="append", nargs=2, default=[], metavar=("RUN", "ZIP"),
+                        help="Check overlap with this tuning recording without scoring it")
+    parser.add_argument("--attitude", required=True, choices=sorted(ATTITUDES))
+    parser.add_argument("--timing", default="threshold", choices=("threshold", "zero-crossing"))
+    parser.add_argument("--tolerance-ms", type=int, required=True)
+    args = parser.parse_args(argv)
+    try:
+        report = compare(args.run, args.tuning, args.attitude, args.timing, args.tolerance_ms)
+        print(json.dumps(report, sort_keys=True, allow_nan=False))
+        return int(report["review"])
+    except waveform.LimitError:
+        print("Combined recording comparison exceeds a processing limit.", file=sys.stderr)
+    except READ_ERRORS:
+        print("Check distinct runs, unchanged recordings, matching reviews and detector inputs.", file=sys.stderr)
+    except KeyboardInterrupt:
+        print("Comparison cancelled.", file=sys.stderr)
+        return 130
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -150,14 +150,22 @@ def fraction(numerator, denominator):
     return numerator / denominator if denominator else None
 
 
-def errors(values):
-    absolute = [abs(value) for value in values]
+def error_summary(count, signed, absolute, maximum):
     return {
-        "count": len(values),
-        "mean_signed_ns": fraction(sum(values), len(values)),
-        "mean_absolute_ns": fraction(sum(absolute), len(values)),
-        "max_absolute_ns": max(absolute, default=None),
+        "count": count,
+        "mean_signed_ns": fraction(signed, count),
+        "mean_absolute_ns": fraction(absolute, count),
+        "max_absolute_ns": maximum,
     }
+
+
+def errors(values, keep_sums=False):
+    absolute = [abs(value) for value in values]
+    total, magnitude = sum(values), sum(absolute)
+    result = error_summary(len(values), total, magnitude, max(absolute, default=None))
+    if keep_sums:
+        result.update(signed_sum_ns=total, absolute_sum_ns=magnitude)
+    return result
 
 
 def detection(tp, fp, fn):
@@ -184,7 +192,7 @@ def directions(matrix):
     }
 
 
-def evaluate(periods, reference, predicted, tolerance, withheld=()):
+def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums=False):
     """Score only within the independent review windows. No filtering by detector status."""
     reference_times = [e.time for e in reference]
     predicted_times = [e.time for e in predicted]
@@ -248,8 +256,8 @@ def evaluate(periods, reference, predicted, tolerance, withheld=()):
         "detection": detection(hits, extra + negative_count, missed),
         "turn_windows_only": detection(hits, extra, missed),
         "direction": directions(matrix),
-        "transition_error": errors(phase),
-        "interval_error": errors(intervals),
+        "transition_error": errors(phase, keep_sums),
+        "interval_error": errors(intervals, keep_sums),
         "detector_abstention": {
             "reviewed_ns": abstained_ns,
             "fraction_of_reviewed": fraction(abstained_ns, evaluated_ns),
@@ -258,7 +266,7 @@ def evaluate(periods, reference, predicted, tolerance, withheld=()):
     }
 
 
-def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable=None):
+def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable=None, *, keep_sums=False):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", algorithm):
         raise ValueError
     if type(tolerance_ms) is not int or not 0 <= tolerance_ms <= 5000:
@@ -268,7 +276,7 @@ def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable
     reference = events(expected, end)
     predicted = events(predictions, end)
     withheld = abstentions(unavailable, end, [e.time for e in predicted])
-    result = evaluate(periods, reference, predicted, tolerance_ms * MS, withheld)
+    result = evaluate(periods, reference, predicted, tolerance_ms * MS, withheld, keep_sums=keep_sums)
     if unavailable is None:
         result["detector_abstention"] = None
     unknown = result["by_activity"]["unknown"]["duration_ns"]

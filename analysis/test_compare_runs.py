@@ -1,0 +1,197 @@
+"""Multiple synthetic runs with local keys. No recorded personal data."""
+import contextlib
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from zipfile import ZIP_STORED, ZipFile
+
+import compare_detectors
+import compare_runs as batch
+import prepare_review
+from test_compare_detectors import recording
+from test_gravity_turns import UP, rows, signed
+from test_replay import make, MS, PRIVATE
+from test_turn_candidates import data, STREAM
+
+
+def short_recording():
+    ticks = list(range(0, 1000, 20))
+    return make({STREAM: data(ticks), "gravity": rows(ticks, lambda _: UP),
+                 "gyroscope": rows(ticks, lambda t: (0, 0, signed(t)))}, duration_ns=1000 * MS)
+
+
+class Runs(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.keys = []
+
+    def run_input(self, source, *, session=None, windows="0,2,turns,2\n", marks="0.6,right\n1.2,left\n"):
+        key = f"private_{len(self.keys)}"
+        self.keys.append(key)
+        path, review = self.root / (key + ".zip"), self.root / key
+        with ZipFile(source) as original, ZipFile(path, "x", compression=ZIP_STORED) as out:
+            for name in original.namelist():
+                out.writestr(name, original.read(name).replace(PRIVATE.encode(), (session or key).encode()))
+        with path.open("rb") as handle:
+            prepare_review.prepare(handle, review)
+        for name, text in [("intervals.csv", windows), ("marks.csv", marks)]:
+            with (review / name).open("a") as target:
+                target.write(text)
+        return key, path, review
+
+    def invoke(self, *runs, expected=0, tuning=(), attitude=STREAM, extra=()):
+        args = ["--attitude", attitude, "--timing", "zero-crossing", "--tolerance-ms", "150"]
+        for key, path, review in runs:
+            args += ["--run", key, str(path), str(review)]
+        for key, path in tuning:
+            args += ["--tuning", key, str(path)]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = batch.main(args + list(extra))
+        self.assertEqual(expected, status, err.getvalue())
+        for token in [PRIVATE, str(self.root), ".zip", "session_id", "source.txt", *self.keys]:
+            self.assertNotIn(token, out.getvalue() + err.getvalue())
+        if status > 1:
+            self.assertEqual("", out.getvalue())
+            self.assertNotEqual("", err.getvalue())
+            return
+        self.assertEqual("", err.getvalue())
+        return json.loads(out.getvalue())
+
+    def test_single_matches_detector_scores_including_withheld_and_unknown(self):
+        run = self.run_input(recording(sparse=True), marks="0.6,unknown\n1.2,left\n")
+        result = self.invoke(run, expected=1)
+        original = compare_detectors.compare(*run[1:], STREAM, "zero-crossing", 150)
+        for key in ("attitude", "gravity_rate"):
+            score = original[key]["score"]
+            for field in ("evaluation_version", "algorithm", "tolerance_ms"):
+                del score[field]
+            self.assertEqual(score, result[key]["score"])
+        self.assertEqual(1, result["gravity_rate"]["recordings_needing_review"])
+        self.assertEqual(0, result["attitude"]["recordings_needing_review"])
+
+    def test_weight_counts_not_session_percentages_and_do_not_bridge_runs(self):
+        first = self.run_input(recording())
+        second = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.1,unknown\n")
+        result = self.invoke(first, second)
+        self.assertEqual(result, self.invoke(second, first))
+        self.assertEqual(2, result["recordings"])
+        for method in ("attitude", "gravity_rate"):
+            score = result[method]["score"]
+            self.assertEqual(3_000 * MS, score["reviewed_ns"])
+            self.assertEqual(2 / 3, score["detection"]["recall"])
+            self.assertEqual(2 / 3, score["detection"]["precision"])
+            self.assertEqual(2, score["transition_error"]["count"])
+            self.assertEqual(1, score["interval_error"]["count"])
+            self.assertEqual(2, score["direction"]["known_pairs"])
+            self.assertEqual(1, score["detection"]["fn"])
+            self.assertIsNone(score["by_activity"]["lift"]["false_positives_per_minute"])
+
+    def test_activity_exposure_safety_and_empty_denominators(self):
+        first = self.run_input(recording(pause=True),
+                               windows="0,1.3,walking,\n1.3,1.6,safety,\n1.8,2,lift,\n", marks="")
+        second = self.run_input(short_recording(), windows="0,0.2,walking,\n0.2,1,safety,\n", marks="")
+        for key, result in self.invoke(first, second).items():
+            if key not in ("attitude", "gravity_rate"):
+                continue
+            score = result["score"]
+            self.assertEqual(1_700 * MS, score["reviewed_ns"])
+            self.assertEqual(2, score["detection"]["fp"])
+            self.assertEqual(80, score["by_activity"]["walking"]["false_positives_per_minute"])
+            self.assertEqual(1, score["by_activity"]["safety"]["predictions"])
+            self.assertEqual(200 * MS, score["by_activity"]["pause"]["duration_ns"])
+            self.assertIsNone(score["detection"]["recall"])
+            self.assertIsNone(score["direction"]["accuracy_including_withheld"])
+            self.assertIsNone(score["interval_error"]["mean_absolute_ns"])
+
+    def test_same_run_id_same_session_id_or_reexport_do_not_count_twice(self):
+        first = self.run_input(recording())
+        other = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.6,right\n")
+        duplicate = self.run_input(recording())
+        same_session = self.run_input(recording(sparse=True), session=first[0])
+        same_run = (first[0], *other[1:])
+        for repeated in (first, same_session, duplicate, same_run, ("other", *first[1:])):
+            self.invoke(first, repeated, expected=2)
+            self.invoke(first, expected=2, tuning=[repeated[:2]])
+        result = self.invoke(first, tuning=[other[:2]])
+        self.assertEqual(1, result["tuning_excluded"])
+        self.assertEqual(1, result["recordings"])
+        self.assertEqual(2, result["gravity_rate"]["score"]["reference_events"])
+
+    def test_reissued_iphone_id_is_not_an_independent_run(self):
+        first = self.run_input(recording(ios=True))
+        again = self.run_input(recording(ios=True))
+        unknown = self.run_input(recording(ios=True, direction="unknown"))
+        self.assertEqual(1, self.invoke(first, attitude="attitude")["recordings"])
+        self.invoke(first, again, attitude="attitude", expected=2)
+        self.invoke(unknown, attitude="attitude", expected=2)
+
+    def test_failure_of_one_input_or_changes_in_previous_inputs_cancel_the_batch(self):
+        first = self.run_input(recording())
+        second = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.6,right\n")
+        self.invoke(first, (second[0], second[1], first[2]), expected=2)
+        self.invoke(first, self.run_input(recording(missing=True)), expected=2)
+        original = compare_detectors.compare
+        for path in (first[2] / "marks.csv", first[1]):
+            saved = path.read_bytes()
+
+            def modify(*args, **kwargs):
+                result = original(*args, **kwargs)
+                if args[0] == second[1]:
+                    path.write_bytes(saved + b"\n")
+                return result
+
+            with patch.object(batch.compare_detectors, "compare", side_effect=modify):
+                self.invoke(first, second, expected=2)
+            path.write_bytes(saved)
+
+    def test_total_limits_and_invalid_keys(self):
+        first = self.run_input(recording())
+        second = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.6,right\n")
+        for kind, bound in [("MAX_RECORDINGS", 1), ("MAX_COMPRESSED", first[1].stat().st_size),
+                            ("MAX_EXPANDED", 1), ("MAX_ROWS", 300), ("MAX_SECONDS", -1)]:
+            with patch.object(batch, kind, bound):
+                self.invoke(first, second, expected=2)
+        self.invoke(("Bad!", *first[1:]), expected=2)
+        self.invoke(first, expected=2, extra=["--tolerance-ms", "5001"])
+        with patch.object(batch, "fingerprint", side_effect=KeyboardInterrupt):
+            self.invoke(first, expected=130)
+
+    def test_entire_window_withheld_counts_the_missed_reference(self):
+        trial = self.run_input(recording(sparse=True), windows="0.50,0.80,turns,1\n", marks="0.6,right\n")
+        score = self.invoke(trial, expected=1)["gravity_rate"]["score"]
+        self.assertEqual(1, score["detection"]["fn"])
+        self.assertEqual(0, score["detection"]["recall"])
+        self.assertEqual(1, score["detector_abstention"]["fraction_of_reviewed"])
+        self.assertEqual(1, score["detector_abstention"]["reference_events_inside"])
+        self.assertIsNone(score["transition_error"]["max_absolute_ns"])
+
+    def test_exact_timing_errors_use_matched_counts_and_only_adjacent_transitions(self):
+        first = self.run_input(recording(), marks="0.565,right\n1.25,left\n")
+        second = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.58,right\n")
+        combined = self.invoke(first, second)
+        individual = [compare_detectors.compare(*r[1:], STREAM, "zero-crossing", 150, keep_sums=True)
+                      for r in (first, second)]
+        for key in ("attitude", "gravity_rate"):
+            score = combined[key]["score"]
+            for metric in ("transition_error", "interval_error"):
+                self.assertNotIn("signed_sum_ns", score[metric])
+                summaries = [r[key]["score"][metric] for r in individual]
+                count = sum(s["count"] for s in summaries)
+                self.assertEqual(count, score[metric]["count"])
+                for kind in ("absolute", "signed"):
+                    total = sum(s[kind + "_sum_ns"] for s in summaries)
+                    self.assertEqual(total / count, score[metric]["mean_" + kind + "_ns"])
+
+    def test_same_readings_with_other_id_and_reversed_quaternion_signs(self):
+        first = self.run_input(recording())
+        ticks = list(range(0, 2000, 20))
+        changed = make({STREAM: data(ticks, flip=True), "gravity": rows(ticks, lambda _: UP),
+                        "gyroscope": rows(ticks, lambda t: (0, 0, signed(t)))})
+        again = self.run_input(changed)
+        self.invoke(first, again, expected=2)

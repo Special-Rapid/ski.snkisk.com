@@ -20,19 +20,19 @@ def review_state(directory):
     return tuple(identity(path.stat()) for path in files)
 
 
-def score(source, stream, timing, verified, output, tolerance_ms):
+def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=False):
     source.seek(0)
     settings, candidates, withheld = turn_candidates.detect(source, stream, timing)
     turn_candidates.save(output, settings, candidates, withheld)
     result = evaluate_turns.compare(
         verified / "windows.csv", verified / "reference.csv", output / "predictions.csv",
-        settings["algorithm"], tolerance_ms, output / "unavailable.csv",
+        settings["algorithm"], tolerance_ms, output / "unavailable.csv", keep_sums=keep_sums,
     )
     require(settings["duration_ns"] == result["duration_ns"])
     return {"detector": settings, "score": result}
 
 
-def compare(archive, review, attitude, timing, tolerance_ms):
+def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False):
     """Compile labels once and keep both sets of intermediate files private."""
     require(attitude in ATTITUDES and timing in ("threshold", "zero-crossing"))
     require(type(tolerance_ms) is int and 0 <= tolerance_ms <= 5000)
@@ -43,10 +43,10 @@ def compare(archive, review, attitude, timing, tolerance_ms):
         work = Path(directory)
         verified = work / "verified"
         labels = prepare_review.prepare(source, verified, review)
-        first = score(source, attitude, timing, verified, work / "attitude", tolerance_ms)
+        first = score(source, attitude, timing, verified, work / "attitude", tolerance_ms, keep_sums)
         platform = first["detector"]["platform"]
         stream = turn_candidates.GYRO_STREAMS[platform]
-        second = score(source, stream, timing, verified, work / "rate", tolerance_ms)
+        second = score(source, stream, timing, verified, work / "rate", tolerance_ms, keep_sums)
         require(second["detector"]["platform"] == platform)
         require(identity(snapshot(archive, source)) == saved and review_state(review) == original)
     return {
