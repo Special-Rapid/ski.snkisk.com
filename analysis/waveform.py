@@ -28,6 +28,7 @@ MAX_DIRECTORY = 64 * 1024
 # PKWARE APPNOTE 4.3.16, fixed part of the end of central directory record.
 FOOTER = struct.Struct("<4s4H2IH")
 MAX_ROWS = 5_000_000
+MAX_ANDROID_ROWS = 16_000_000
 MAX_RUNTIME = 180
 MAX_SPAN = 3 * 3600 * SECOND
 MAX_BREAKS = 2048
@@ -163,21 +164,23 @@ def check_directory(source, deadline, *, max_bytes=None):
 
 
 def select(source, requested, deadline):
-    """Keep the ordinary limits for callers such as the turn detector."""
-    return _selection(source, requested, deadline, False)[:4]
+    """Select an ordinary recording without opting into the larger file limits."""
+    return select_with_counts(source, requested, deadline, long_android=False)[:4]
 
 
 def long_counts(archive, active, names, end):
+    """Check all declared counts. Callers must verify the selected counts while reading."""
     require("events.csv" in archive.namelist())
     quality = read_json(archive, "recording-quality.json")
     counts = {name: quality[name]["count"] for name in active}
     require(all(type(n) is int and n >= 0 for n in counts.values()))
     require(type(end["samples"]) is int and sum(counts.values()) == end["samples"])
+    limit(end["samples"] <= MAX_ANDROID_ROWS)
     limit(sum(counts[name] for name in names) <= MAX_ROWS)
     return {name: counts[name] for name in names}
 
 
-def _selection(source, requested, deadline, long_android):
+def select_with_counts(source, requested, deadline, *, long_android):
     check_directory(source, deadline, max_bytes=LONG_ANDROID_BYTES if long_android else None)
     with ZipFile(source) as archive:
         limit(len(checked_members(archive)) <= MAX_FILES)
@@ -213,7 +216,8 @@ def analyze(source, streams=None, start=0, span=None, width=1000, *, long_androi
     deadline = time.monotonic() + MAX_RUNTIME
     require(0 <= start < MAX_SPAN and 1 <= width <= 2048)
     require(span is None or 0 < span <= MAX_SPAN)
-    platform, names, duration, windows, expected = _selection(source, streams, deadline, long_android)
+    platform, names, duration, windows, expected = select_with_counts(
+        source, streams, deadline, long_android=long_android)
     if span is None and duration is None:
         raise TimelineError("The recording has no duration. Provide --seconds.")
     end = duration if span is None else start + span

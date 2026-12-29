@@ -13,9 +13,9 @@ import zlib
 from private_args import PrivateParser
 from replay import ANDROID, ATTITUDES, G, IOS, TimelineError, attitude_samples, inverse, multiply, replay
 from reversal_time import CrossingClock
-from session_quality import GAP, SECOND, require
-from waveform import (MAX_ROWS, MAX_RUNTIME, MAX_SPAN, LimitError, check_directory,
-                      limit, save_report, select)
+from session_quality import GAP, SECOND, identity, require, snapshot
+from waveform import (LONG_ANDROID_BYTES, MAX_ROWS, MAX_RUNTIME, MAX_SPAN, LimitError, check_directory,
+                      limit, save_report, select_with_counts)
 
 
 VERSION = "vertical-v1"
@@ -174,17 +174,18 @@ def edge_gap(start, end, pauses):
     return end - start > GAP
 
 
-def detect(source, stream, timing="threshold"):
+def detect(source, stream, timing="threshold", *, long_android=False):
     require(timing in ("threshold", "zero-crossing"))
     crossing = timing == "zero-crossing"
     use_rate = stream in GYRO_STREAMS.values()
     require(use_rate or stream in ATTITUDES)
     deadline = time.monotonic() + MAX_RUNTIME
     names = ["gravity", stream] if use_rate else [stream]
-    platform, _, duration, pauses = select(source, names, deadline)
+    platform, _, duration, pauses, expected = select_with_counts(
+        source, names, deadline, long_android=long_android)
     require(not use_rate or stream == GYRO_STREAMS[platform])
     require(duration is not None and 0 < duration <= MAX_SPAN)
-    check_directory(source, deadline)
+    check_directory(source, deadline, max_bytes=LONG_ANDROID_BYTES if long_android else None)
     detector = Detector(crossing)
     transitions, unavailable = [], []
     last_receipt = 0
@@ -199,8 +200,13 @@ def detect(source, stream, timing="threshold"):
             limit(len(unavailable) <= MAX_EVENTS)
 
     projection = GravityProjection(platform) if use_rate else None
+
+    def checkpoint():
+        limit(time.monotonic() <= deadline)
+
     # Measured replay yields gravity first on ties for both supported rate streams.
-    samples = replay(source, names) if use_rate else attitude_samples(source, stream)
+    samples = (replay(source, names, checkpoint=checkpoint) if use_rate else
+               attitude_samples(source, stream, checkpoint=checkpoint))
     for rows, sample in enumerate(samples, 1):
         limit(rows <= MAX_ROWS)
         if rows % 1024 == 0:
@@ -245,6 +251,10 @@ def detect(source, stream, timing="threshold"):
         previous = sample
 
     require(previous is not None)
+    if long_android:
+        require(count == expected[stream])
+        if projection is not None:
+            require(projection.readings == expected["gravity"])
     skip(previous.measured_ns, duration)
     gaps += int(edge_gap(previous.measured_ns, duration, pauses))
     limit(time.monotonic() <= deadline)
@@ -307,10 +317,18 @@ def main(argv=None):
     parser.add_argument("--timing", choices=("threshold", "zero-crossing"), default="threshold",
                         help="Estimate a sign change or keep the start of sustained rotation (default)")
     parser.add_argument("--output", type=Path, required=True, help="New private directory")
+    parser.add_argument("--long-android", action="store_true", help="Allow a larger standard Android ZIP")
     args = parser.parse_args(argv)
     try:
+        if args.long_android:
+            require(args.archive.is_file())
         with args.archive.open("rb") as source:
-            report, transitions, unavailable = detect(source, args.stream, args.timing)
+            if args.long_android:
+                before = identity(snapshot(args.archive, source))
+            report, transitions, unavailable = detect(source, args.stream, args.timing,
+                                                       long_android=args.long_android)
+            if args.long_android:
+                require(identity(snapshot(args.archive, source)) == before)
         print(save(args.output, report, transitions, unavailable))
         return int(report["review"])
     except TimelineError as error:

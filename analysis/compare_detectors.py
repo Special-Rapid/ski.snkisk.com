@@ -20,9 +20,9 @@ def review_state(directory):
     return tuple(identity(path.stat()) for path in files)
 
 
-def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=False):
+def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=False, *, long_android=False):
     source.seek(0)
-    settings, candidates, withheld = turn_candidates.detect(source, stream, timing)
+    settings, candidates, withheld = turn_candidates.detect(source, stream, timing, long_android=long_android)
     turn_candidates.save(output, settings, candidates, withheld)
     result = evaluate_turns.compare(
         verified / "windows.csv", verified / "reference.csv", output / "predictions.csv",
@@ -34,7 +34,7 @@ def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=Fals
     return {"detector": settings, "score": result}
 
 
-def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False):
+def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False, long_android=False):
     """Compile labels once and keep both sets of intermediate files private."""
     require(attitude in ATTITUDES and timing in ("threshold", "zero-crossing"))
     require(type(tolerance_ms) is int and 0 <= tolerance_ms <= 5000)
@@ -44,11 +44,13 @@ def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False)
         saved = identity(snapshot(archive, source))
         work = Path(directory)
         verified = work / "verified"
-        labels = prepare_review.prepare(source, verified, review)
-        first = score(source, attitude, timing, verified, work / "attitude", tolerance_ms, keep_sums)
+        labels = prepare_review.prepare(source, verified, review, long_android=long_android)
+        first = score(source, attitude, timing, verified, work / "attitude", tolerance_ms, keep_sums,
+                      long_android=long_android)
         platform = first["detector"]["platform"]
         stream = turn_candidates.GYRO_STREAMS[platform]
-        second = score(source, stream, timing, verified, work / "rate", tolerance_ms, keep_sums)
+        second = score(source, stream, timing, verified, work / "rate", tolerance_ms, keep_sums,
+                       long_android=long_android)
         require(second["detector"]["platform"] == platform)
         require(identity(snapshot(archive, source)) == saved and review_state(review) == original)
     return {
@@ -65,9 +67,11 @@ def main(argv=None):
     parser.add_argument("--attitude", required=True, choices=sorted(ATTITUDES))
     parser.add_argument("--timing", choices=("threshold", "zero-crossing"), default="threshold")
     parser.add_argument("--tolerance-ms", required=True, type=int, help="One inclusive tolerance, 0 to 5000 ms")
+    parser.add_argument("--long-android", action="store_true", help="Allow a larger standard Android ZIP")
     args = parser.parse_args(argv)
     try:
-        result = compare(args.archive, args.review, args.attitude, args.timing, args.tolerance_ms)
+        result = compare(args.archive, args.review, args.attitude, args.timing, args.tolerance_ms,
+                         long_android=args.long_android)
         print(json.dumps(result, sort_keys=True, allow_nan=False))
         return int(result["review"])
     except prepare_review.ReviewError as error:

@@ -16,10 +16,10 @@ from private_args import PrivateParser
 from activity_hints import current_intervals, hints, iphone_intervals, seconds_text
 from evaluate_turns import DIRECTIONS, Event, MAX_NS, MAX_ROWS, NEGATIVES, rows, Window
 from replay import ANDROID, checked_session
-from session_quality import require, timeline
+from session_quality import identity, require, snapshot, timeline
 from turn_candidates import table
-from waveform import (MAX_BYTES, MAX_EXPANDED, MAX_FILES, MAX_RUNTIME, LimitError, check_directory,
-                      limit, save_report, seconds)
+from waveform import (LONG_ANDROID_BYTES, LONG_ANDROID_EXPANDED, MAX_BYTES, MAX_EXPANDED, MAX_FILES,
+                      MAX_RUNTIME, LimitError, check_directory, limit, long_counts, save_report, seconds)
 
 
 INTERVALS = ("start_s", "end_s", "kind", "turn_count")
@@ -32,14 +32,19 @@ class ReviewError(ValueError):
     """Only report fixed instructions and row numbers."""
 
 
-def recording(source, deadline):
-    check_directory(source, deadline)
+def recording(source, deadline, *, long_android=False):
+    check_directory(source, deadline, max_bytes=LONG_ANDROID_BYTES if long_android else None)
     with ZipFile(source) as archive:
         limit(len(archive.infolist()) <= MAX_FILES)
-        limit(sum(member.file_size for member in archive.infolist()) <= MAX_EXPANDED)
+        expanded = sum(member.file_size for member in archive.infolist())
+        limit(expanded <= (LONG_ANDROID_EXPANDED if long_android else MAX_EXPANDED))
         metadata, end, duration, active, _ = checked_session(archive)
         require(active and duration and duration <= MAX_NS)
         require(all(name + ".csv" in archive.namelist() for name in active))
+        if long_android:
+            require(metadata["source"] == ANDROID and metadata["schema"] == 1)
+            # Worksheets use the timeline and hints only. The detector reads the selected channels.
+            long_counts(archive, active, (), end)
         if metadata["schema"] == 8:
             entries = iphone_intervals(archive, metadata, duration)
             return duration, [], list(hints(entries, []))
@@ -54,7 +59,7 @@ def recording(source, deadline):
         return duration, spans, list(hints(entries, spans))
 
 
-def binding(source, deadline, review):
+def binding(source, deadline, review, *, long_android=False):
     """Catch accidental mixing of sessions, including different ZIPs of equal duration."""
     if review is None:
         salt = os.urandom(16)
@@ -72,7 +77,7 @@ def binding(source, deadline, review):
         if not block:
             break
         total += len(block)
-        limit(total <= MAX_BYTES and time.monotonic() <= deadline)
+        limit(total <= (LONG_ANDROID_BYTES if long_android else MAX_BYTES) and time.monotonic() <= deadline)
         digest.update(block)
     result = f"{salt.hex()} {digest.hexdigest()}\n"
     if review is not None and original != result.encode("ascii"):
@@ -139,10 +144,12 @@ def read_review(directory, duration):
     return intervals, marks
 
 
-def prepare(source, output, review=None):
+def prepare(source, output, review=None, *, long_android=False, archive_path=None):
     deadline = time.monotonic() + MAX_RUNTIME
-    duration, pauses, context = recording(source, deadline)
-    source_check = binding(source, deadline, review)
+    if long_android and archive_path is not None:
+        before = identity(snapshot(archive_path, source))
+    duration, pauses, context = recording(source, deadline, long_android=long_android)
+    source_check = binding(source, deadline, review, long_android=long_android)
     report = {"format": 1, "duration_ns": duration, "pause_ns": sum(w.end - w.start for w in pauses)}
     if review is None:
         periods = cover(duration, pauses, [])
@@ -165,6 +172,8 @@ def prepare(source, output, review=None):
         files = [("windows.csv", table(("start_ns", "end_ns", "kind"), windows)),
                  ("reference.csv", table(("time_ns", "direction"), events))]
     limit(time.monotonic() <= deadline)
+    if long_android and archive_path is not None:
+        require(identity(snapshot(archive_path, source)) == before)
     save_report(output, json.dumps(report, sort_keys=True), files)
     return report
 
@@ -174,10 +183,14 @@ def main(argv=None):
     parser.add_argument("archive", type=Path)
     parser.add_argument("--output", required=True, type=Path, help="New private directory")
     parser.add_argument("--review", type=Path, help="Compile an existing review with the same ZIP")
+    parser.add_argument("--long-android", action="store_true", help="Allow a larger standard Android ZIP")
     args = parser.parse_args(argv)
     try:
+        if args.long_android:
+            require(args.archive.is_file())
         with args.archive.open("rb") as source:
-            report = prepare(source, args.output, args.review)
+            report = prepare(source, args.output, args.review, long_android=args.long_android,
+                             archive_path=args.archive)
         print(json.dumps(report, sort_keys=True))
         return 0
     except ReviewError as error:
