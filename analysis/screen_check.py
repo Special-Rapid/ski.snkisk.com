@@ -1,13 +1,15 @@
 """Summarize a private Android screen-off trial and its optional second copy."""
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
+import re
 import sys
 import time
 from zipfile import ZipFile
 
 import device_report
 from private_args import PrivateParser
-from session_quality import SECOND, number, read_csv, read_json, require, timeline
+from session_quality import SECOND, instant, number, read_csv, read_json, require, timeline
 from verify_backup import (MAX_BYTES, READ_ERRORS, Progress, compare, identity,
                            recording, snapshot)
 from waveform import LimitError, limit
@@ -16,6 +18,71 @@ from waveform import LimitError, limit
 MIN_DURATION = 1800 * SECOND
 PRIMARY = ("accelerometer", "gyroscope")
 MIN_NUMERATOR, MIN_DENOMINATOR = 4, 5
+
+
+ANCHORS = "time-anchors.csv"
+CLOCK_HEADER = ("session_elapsed_ns", "received_utc", "shift_ms")
+MAX_ANCHORS = 10_000
+
+
+def utc_millis(value):
+    # Match Instant.toEpochMilli() before subtracting, even before the epoch.
+    require(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z", value))
+    return (instant(value) - datetime(1970, 1, 1)) // timedelta(milliseconds=1)
+
+
+def clock_changes(source, deadline):
+    """Check the logger's session-wide anchors separately from individual sensor intervals."""
+    try:
+        with ZipFile(source) as archive:
+            limit(time.monotonic() <= deadline)
+            if ANCHORS not in archive.namelist():
+                return {"status": "missing"}
+            size = archive.getinfo(ANCHORS).file_size
+            if not size:
+                return {"status": "empty"}
+            if size > 1024**2:
+                return {"status": "too_large"}
+            start = read_json(archive, "metadata.json")["start_utc"]
+            end = read_json(archive, "end.json")
+            duration = number(end["elapsed_ns"])
+            declared = end.get("clock_shifts")
+            if "clock_shifts" in end:
+                require(type(declared) is int and 0 <= declared < 2**31)
+            forward = backward = 0
+            largest = previous = None
+            for index, row in enumerate(read_csv(archive, ANCHORS, CLOCK_HEADER, exact=True)):
+                limit(time.monotonic() <= deadline)
+                if index >= MAX_ANCHORS:
+                    return {"status": "too_large"}
+                stamp = number(row["session_elapsed_ns"])
+                shift = number(row["shift_ms"])
+                require(0 <= stamp <= duration and str(stamp) == row["session_elapsed_ns"]
+                        and str(shift) == row["shift_ms"])
+                wall = utc_millis(row["received_utc"])
+                if index == 0:
+                    require(stamp == shift == 0 and row["received_utc"] == start)
+                else:
+                    require(stamp >= previous and abs(shift) > 1000)
+                    require(shift == wall - previous_wall - (stamp - previous) // 1_000_000)
+                    if shift > 0:
+                        forward += 1
+                    else:
+                        backward += 1
+                    if largest is None or abs(shift) > abs(largest):
+                        largest = shift
+                previous, previous_wall = stamp, wall
+            if previous is None:
+                return {"status": "empty"}
+            count = forward + backward
+            status = "counts_match" if count == declared else "count_mismatch"
+            return {"status": "undeclared" if declared is None else status,
+                    "count": count, "declared_count": declared, "forward": forward,
+                    "backward": backward, "largest_shift_ms": largest}
+    except LimitError:
+        raise
+    except READ_ERRORS:
+        return {"status": "invalid"}
 
 
 def stream_detail(item, requested):
@@ -130,6 +197,7 @@ def trial(path, copy=None, verbose=False):
         }
         if "quality" in captured:
             report["screen_off"] = screen_detail(captured["quality"])
+        report["clock_changes"] = clock_changes(source, progress.deadline)
         report["device"] = device_detail(source)
         if "screen_off" in report:
             screen = report["screen_off"]
@@ -177,6 +245,26 @@ THERMAL = {"none": "制限の報告なし", "unsupported": "非対応", "light":
 RECORDING = {"counts_match": "件数一致", "review": "件数や構成を要確認", "interrupted": "中断"}
 
 
+CLOCK_STATUS = {
+    "counts_match": "終了時の件数と一致", "count_mismatch": "終了時の件数と不一致",
+    "undeclared": "終了時の件数なし", "missing": "対応表なし", "empty": "基準行なし",
+    "invalid": "記録の形式または内容に不整合", "too_large": "集計上限を超過",
+}
+
+
+def show_clock(changes):
+    status = CLOCK_STATUS[changes["status"]]
+    if "count" not in changes:
+        print(f"端末時計のずれ（参考）　件数不明（{status}）")
+        return
+    largest = changes["largest_shift_ms"]
+    detail = f"　最大 {largest:+d} ms" if largest is not None else ""
+    if changes["status"] == "count_mismatch":
+        status += f"、終了時は{changes['declared_count']}件"
+    print(f"端末時計のずれ（参考）　全体で{changes['count']}件"
+          f"（進み{changes['forward']}件、遅れ{changes['backward']}件）{detail}　{status}")
+
+
 def show(report):
     attention = "、".join(SECTIONS[key] for key in report["needs_review"])
     print(f"要確認　{attention}" if attention else "集計上の要確認項目はありません")
@@ -185,6 +273,7 @@ def show(report):
         print("終了時の集計または確認用ファイルが不足しています。")
     if "utc_clock_shift" in report["timing_warnings"]:
         print("端末の時計と経過時間にずれがあります。")
+    show_clock(report["clock_changes"])
     copy = report["copy"]
     where = {"same": "同じファイルシステム", "different": "別のファイルシステム"}
     print("コピー　" + COPY_STATUS[copy["status"]], where.get(copy.get("filesystem"), ""))
