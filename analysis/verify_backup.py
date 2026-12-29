@@ -11,6 +11,7 @@ from typing import NamedTuple
 from zipfile import BadZipFile, ZipFile
 import zlib
 
+import ambient_archive
 import iphone_recovery
 import iphone_travel
 from iphone_channel import gap_limit, independent_rows
@@ -227,6 +228,8 @@ def recording(source, progress, report, *, include_android_quality=False):
             if meta["schema"] == 7:
                 return iphone_recovery.inspect(archive, names, meta, progress)
             return iphone(archive, progress)
+        if meta["schema"] == 10:
+            return ambient_archive.inspect(archive, names, meta, progress)
         if meta["schema"] == 4:
             return android_motion(archive, progress)
         end = read_json(archive, "end.json")

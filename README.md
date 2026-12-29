@@ -19,7 +19,7 @@ To reuse one setup, check 決定時に頻度とセンサーを保存 and tap 決
 
 Before recording, tap センサーを確認 then 5秒間試す. Keep the phone still to check each selected sensor's latest values and measured rate. This five-second test does not use GPS or save a session.
 
-Under 今回だけ記録する項目, optionally select light (照度) or proximity (近接) for this recording. These choices reset after the recording and stay out of presets. The [on-change readings](app/README.md#light-and-proximity-files) stay on the phone and are excluded from ZIPs.
+Under 今回だけ記録する項目, optionally select light (照度) or proximity (近接) for this recording. These choices reset after the recording and stay out of presets. You can [save those readings separately](app/README.md#light-and-proximity-files) from 記録品質を見る. Other ZIPs exclude them. Matching the standard recording is optional.
 
 Check センサーの保存量の目安 for 30-minute and two-hour storage estimates. Actual usage varies. Leave extra space for GPS and ZIP files.
 
