@@ -15,7 +15,7 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
-import java.util.function.Predicate
+import java.util.function.BiPredicate
 import kotlin.math.roundToInt
 
 /** Activity-owned dialog. A draft survives rotation without applying edits on cancel. */
@@ -27,6 +27,7 @@ class ProfileEditor(private val owner: Activity) {
     private val attachments = owner.resources.getStringArray(R.array.attachments)
     private val manager = owner.getSystemService(SensorManager::class.java)
     private var dialog: AlertDialog? = null
+    private var extra: (() -> AmbientSelection)? = null
     private var selection: (() -> CaptureProfile)? = null
 
     private fun dp(n: Int) = (n * owner.resources.displayMetrics.density).roundToInt()
@@ -109,11 +110,13 @@ class ProfileEditor(private val owner: Activity) {
     }
 
     private var options: PresetOptions? = null
+    fun ambientDraft(): AmbientSelection? = extra?.invoke()
     fun presetDraft(): Bundle? = options?.draft()
     fun draft(): CaptureProfile? = selection?.invoke()
     fun dismiss() { dialog?.dismiss() }
 
-    fun show(initial: CaptureProfile, restored: Bundle?, apply: Predicate<CaptureProfile>) {
+    fun show(initial: CaptureProfile, restored: Bundle?, ambient: AmbientSelection,
+             apply: BiPredicate<CaptureProfile, AmbientSelection>) {
         if (dialog != null) return
         val column = LinearLayout(owner).apply {
             orientation = LinearLayout.VERTICAL
@@ -183,6 +186,30 @@ class ProfileEditor(private val owner: Activity) {
                 column.addView(this, LinearLayout.LayoutParams(-1, -2))
             }
         }
+        heading(R.string.ambient_heading)
+        column.addView(TextView(owner).apply {
+            setText(R.string.ambient_hint)
+            textSize = 14f
+            setTextColor(ink)
+            setPadding(dp(4), dp(4), dp(4), dp(6))
+        })
+        fun ambientOption(kind: AmbientKind, enabled: Boolean): CheckBox {
+            val supported = try { manager.getDefaultSensor(kind.type) != null } catch (_: RuntimeException) { false }
+            return CheckBox(owner).apply {
+                text = if (supported) kind.label else owner.getString(R.string.ambient_unavailable, kind.label)
+                textSize = 16f
+                minHeight = dp(48)
+                setTextColor(ink)
+                buttonTintList = ColorStateList.valueOf(teal)
+                isEnabled = supported
+                isChecked = supported && enabled
+                column.addView(this, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        val light = ambientOption(AmbientKind.LIGHT, ambient.light)
+        val proximity = ambientOption(AmbientKind.PROXIMITY, ambient.proximity)
+        fun chosenAmbient() = AmbientSelection(light.isChecked, proximity.isChecked)
+        extra = ::chosenAmbient
         fun selectedSensors() = checks.filterValues { it.isChecked }.keys
         fun refreshChecks() {
             val chosen = selectedSensors()
@@ -211,12 +238,13 @@ class ProfileEditor(private val owner: Activity) {
             .setView(ScrollView(owner).apply { addView(column) })
             .setPositiveButton(R.string.profile_confirm) { _, _ ->
                 val profile = current()
-                if (canStart(profile) && apply.test(profile)) preset.confirm(profile)
+                if (canStart(profile) && apply.test(profile, chosenAmbient())) preset.confirm(profile)
             }
             .setNegativeButton(R.string.profile_cancel, null)
             .setOnDismissListener {
                 options = null
                 selection = null
+                extra = null
                 dialog = null
             }.show()
         refreshChecks()

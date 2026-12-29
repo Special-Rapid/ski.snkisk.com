@@ -30,7 +30,8 @@ public final class MainActivity extends Activity {
     private TravelOption travel;
     private TextView title, message, hint, historyTitle, sensorTitle;
     private Button profileButton, sensorCheck, marker;
-    private TextView markerInfo, height;
+    private TextView markerInfo, height, ambientStatus;
+    private AmbientSelection ambient = new AmbientSelection(), restoredAmbient;
     private SensorTrialDialog trial;
     private boolean resumed;
     private DeviceMonitor monitor;
@@ -81,6 +82,10 @@ public final class MainActivity extends Activity {
             waitingForGrant = CaptureProfile.decode(saved.getString("pendingProfile"));
             restoredDraft = CaptureProfile.decode(saved.getString("draftProfile"));
             if (restoredDraft != null) restoredPreset = saved.getBundle("draftPreset");
+        }
+        if (getLastNonConfigurationInstance() instanceof AmbientSelection[] choices) {
+            ambient = choices[0];
+            restoredAmbient = choices[1];
         }
         editor = new ProfileEditor(this);
         page = new LinearLayout(this);
@@ -142,6 +147,8 @@ public final class MainActivity extends Activity {
         markerInfo.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         height = label("", 15, INK);
         height.setVisibility(View.GONE);
+        ambientStatus = label("", 15, INK);
+        ambientStatus.setVisibility(View.GONE);
         editor.addResumeOptions(page, control);
         settings = button(page, "通知設定を開く", v -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -212,7 +219,7 @@ public final class MainActivity extends Activity {
             CaptureProfile requested = startAfterGrant;
             startAfterGrant = null;
             if (screenOff.isChecked() && RecordingService.notificationsEnabled(this))
-                RecordingService.start(this, true, requested, travel.consume());
+                RecordingService.start(this, true, requested, travel.consume(), takeAmbient());
         } else if (restoredDraft != null) {
             CaptureProfile draft = restoredDraft;
             restoredDraft = null;
@@ -220,15 +227,35 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // A configuration change can preserve this choice, but a saved preset or process restart cannot.
+    @Override public Object onRetainNonConfigurationInstance() {
+        return new AmbientSelection[] {ambient, editor.ambientDraft()};
+    }
+
+    private AmbientSelection takeAmbient() {
+        AmbientSelection choice = ambient;
+        ambient = new AmbientSelection();
+        return choice;
+    }
+
+    private String profileSummary(RecordingState state) {
+        AmbientSelection choice = state.getActive() ? state.getAmbient() : ambient;
+        String extra = choice.getSummary();
+        return editor.summary(profile, state) + (extra.isEmpty() ? "" : "\n今回のみ　" + extra);
+    }
+
     private void editProfile(CaptureProfile draft) {
         Bundle preset = restoredPreset;
         restoredPreset = null;
         if (control.getState().getActive() || waitingForGrant != null || startAfterGrant != null) return;
-        editor.show(draft, preset, applied -> {
+        AmbientSelection selection = restoredAmbient == null ? ambient : restoredAmbient;
+        restoredAmbient = null;
+        editor.show(draft, preset, selection, (applied, extras) -> {
             if (control.getState().getActive() || waitingForGrant != null || startAfterGrant != null) return false;
             profile = applied;
-            profileButton.setText(editor.summary(profile));
-            monitor.preview(profile);
+            ambient = extras;
+            profileButton.setText(profileSummary(control.getState()));
+            monitor.preview(profile, ambient);
             if (control.getState().getProgress().getStreams().isEmpty()) showSelectedSensors();
             return true;
         });
@@ -272,7 +299,7 @@ public final class MainActivity extends Activity {
             } else showDenied();
             return;
         }
-        RecordingService.start(this, screenOff.isChecked(), profile, travel.consume());
+        RecordingService.start(this, screenOff.isChecked(), profile, travel.consume(), takeAmbient());
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
@@ -346,6 +373,9 @@ public final class MainActivity extends Activity {
         boolean active = state.getActive();
         boolean recording = state.getPhase() == Phase.RECORDING;
         showHeight(recording, progress);
+        String ambientText = progress.getAmbientStatus();
+        ambientStatus.setVisibility(ambientText == null ? View.GONE : View.VISIBLE);
+        if (ambientText != null) ambientStatus.setText(active ? ambientText : "前回の記録\n" + ambientText);
         boolean paused = state.getPhase() == Phase.PAUSED;
         pause.setVisibility(active ? View.VISIBLE : View.GONE);
         pause.setText(paused || state.getPhase() == Phase.RESUMING ? "記録を再開" : "一時停止");
@@ -354,12 +384,14 @@ public final class MainActivity extends Activity {
         if (active) {
             trial.dismiss();
             profile = state.getProfile();
+            ambient = new AmbientSelection();
+            restoredAmbient = null;
             editor.dismiss();
         }
         profileButton.setEnabled(!active);
-        monitor.preview(active ? null : profile);
+        monitor.preview(active ? null : profile, ambient);
         editor.showResumeOptions(state);
-        String summary = editor.summary(profile, state);
+        String summary = profileSummary(state);
         if (!summary.contentEquals(profileButton.getText())) profileButton.setText(summary);
         screenOff.setEnabled(!active);
         if (active) screenOff.setChecked(state.getScreenOff());

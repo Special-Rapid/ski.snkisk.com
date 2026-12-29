@@ -55,4 +55,7 @@
         <item>固定</item>
         <item>固定なし</item>
     </string-array>
+    <string name="ambient_heading">今回だけ記録する項目</string>
+    <string name="ambient_hint">明るさや端末に物が近づいたときの変化を記録します。近接は2段階の端末もあります。\nこの選択は次回に引き継ぎません。データは端末内にだけ保存します。</string>
+    <string name="ambient_unavailable">%1$s（利用できません）</string>
 </resources>

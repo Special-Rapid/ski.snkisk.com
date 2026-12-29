@@ -31,8 +31,9 @@ class RecordingService : Service() {
                 manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
         }
 
-        @JvmStatic fun start(context: Context, screenOff: Boolean, profile: CaptureProfile, travelRequested: Boolean) {
-            val id = control.begin(screenOff, profile, travelRequested) ?: return
+        @JvmStatic fun start(context: Context, screenOff: Boolean, profile: CaptureProfile,
+                             travelRequested: Boolean, ambient: AmbientSelection) {
+            val id = control.begin(screenOff, profile, travelRequested, ambient) ?: return
             val intent = Intent(context, RecordingService::class.java).putExtra(RUN, id)
             try {
                 if (screenOff) context.startForegroundService(intent)
@@ -102,6 +103,7 @@ class RecordingService : Service() {
                 val useGps = state.travelRequested && state.phase == Phase.STARTING
                 val blocked = if (background) startVisibleRecording(useGps) else null
                 val engine = MotionCapture(this, background, state.profile, useGps, blocked,
+                    if (state.phase == Phase.STARTING) state.ambient else AmbientSelection(),
                     { progress -> main.post { publish(id, progress) } },
                     { reason, progress -> main.post { complete(id, reason, progress) } })
                 capture = engine

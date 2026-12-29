@@ -15,13 +15,15 @@ internal class DeviceMonitor(
     private val ink: Int, private val red: Int
 ) {
     private val sensors = view.context.getSystemService(SensorManager::class.java)
+    private var ambient = AmbientSelection()
     private var profile: CaptureProfile? = null
     private var availableMiB: Long? = null
     private val handler = Handler(Looper.getMainLooper())
     private var generation = 0
     private val refresh = Runnable { update() }
 
-    fun preview(next: CaptureProfile?) {
+    fun preview(next: CaptureProfile?, selection: AmbientSelection) {
+        ambient = selection
         profile = next
         showEstimate()
     }
@@ -30,7 +32,7 @@ internal class DeviceMonitor(
         val next = profile
         plan.visibility = if (next == null) View.GONE else View.VISIBLE
         if (next == null) return
-        val amount = RecordingEstimate.forProfile(next) { sensors.getDefaultSensor(it.type) != null }
+        val amount = RecordingEstimate.forProfile(next, ambient) { sensors.getDefaultSensor(it.type) != null }
         if (amount == null) {
             plan.setTextColor(red)
             plan.setText(R.string.sensors_unavailable)
@@ -43,7 +45,8 @@ internal class DeviceMonitor(
             null -> null
         }
         val estimate = plan.context.getString(R.string.capacity_estimate, amount.halfHourMiB, amount.twoHoursMiB)
-        plan.showStatus(estimate, warning)
+        val detail = if (ambient.kinds.isEmpty()) "" else "\n照度・近接は選んだ項目ごとに10万件分を見込んでいます。"
+        plan.showStatus(estimate + detail, warning)
     }
 
     private fun TextView.showStatus(summary: String, warning: String?) {
