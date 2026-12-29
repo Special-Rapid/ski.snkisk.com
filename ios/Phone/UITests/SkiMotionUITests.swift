@@ -200,7 +200,14 @@ final class SkiMotionUITests: XCTestCase {
     func testRecordStopAndInspectHistory() {
         let app = launch(synthetic: true)
         XCTAssertTrue(app.staticTexts["自動テスト用の合成データ"].exists)
+        func expectEstimate(_ text: String) {
+            let match = NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "recordingEstimate", text)
+            XCTAssertTrue(app.descendants(matching: .any).matching(match).firstMatch.waitForExistence(timeout: 8),
+                          app.debugDescription)
+        }
+        expectEstimate("約362 MiB")
         selectOption(app.buttons["rate-100"])
+        expectEstimate("約714 MiB")
         checkTrialBeforeRecording(in: app)
         let placement = app.buttons["placement"]
         placement.tap()

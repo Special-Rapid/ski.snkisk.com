@@ -86,6 +86,34 @@ final class PhoneModel: ObservableObject {
         supportedSensors = Set(RawSensor.allCases.filter { (source as? SensorSource)?.supports($0) == true })
     }
 
+    @Published private var plannedSpace = RecordingEstimate.Space.checking
+    private var spaceRequest: UUID?
+
+    var estimate: RecordingEstimate {
+        RecordingEstimate(hz: rate, sensors: selectedSensors, altimeter: selectedAltitude,
+                          travel: selectedTravel, space: plannedSpace)
+    }
+
+    func refreshSpace() async {
+        guard available, phase == .idle else { return }
+        let id = UUID()
+        spaceRequest = id
+        plannedSpace = .checking
+        let free = await Task.detached(priority: .utility) { [storage, records = store.records] in
+            // A first launch has no session directory yet. Stay on the same volume.
+            var directory = records
+            while !FileManager.default.fileExists(atPath: directory.path) {
+                let parent = directory.deletingLastPathComponent()
+                if parent.path == directory.path || parent.path.isEmpty { return Int64?.none }
+                directory = parent
+            }
+            return storage.available(directory)
+        }.value
+        guard !Task.isCancelled, spaceRequest == id, phase == .idle else { return }
+        if let free, free >= 0 { plannedSpace = .available(free / RecordingEstimate.mib) }
+        else { plannedSpace = .unknown }
+    }
+
     func select(_ hz: Int) {
         guard !testing, phase == .idle, [25, 50, 100].contains(hz) else { return }
         rate = hz

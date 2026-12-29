@@ -23,6 +23,6 @@ for artifact in "$modules"/{SkiMotionArchive,ZIPFoundation}.swiftmodule "${objec
 done
 swiftc -target "$(uname -m)-apple-macosx13.0" -parse-as-library -swift-version 6 \
     -I "$modules" ios/SkiMotion/Recording/{SessionWriter,DeviceStatus,SessionMarkers,MotionCapture,SensorCapture,AltitudeCapture,TravelWriter,TravelCapture}.swift \
-    ios/Phone/Sources/*.swift ios/Tests/Phone/{PhoneTests,NoteChecks,TrialChecks,AccelerationChecks,SensorOptionsChecks,AltitudeOptionChecks,TravelOptionChecks,DeviceChecks,RecoveryChecks,MarkerChecks,IntervalChecks,RemovalChecks}.swift \
+    ios/Phone/Sources/*.swift ios/Tests/Phone/{PhoneTests,EstimateChecks,NoteChecks,TrialChecks,AccelerationChecks,SensorOptionsChecks,AltitudeOptionChecks,TravelOptionChecks,DeviceChecks,RecoveryChecks,MarkerChecks,IntervalChecks,RemovalChecks}.swift \
     "${objects[@]}" -o "$scratch/check"
 "$scratch/check" "$@"

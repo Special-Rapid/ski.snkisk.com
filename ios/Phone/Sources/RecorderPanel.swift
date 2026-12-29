@@ -256,6 +256,8 @@ struct RecorderPanel: View {
                         sensorOptions
                         Divider()
                         displayOption
+                        Divider()
+                        RecordingEstimateView(estimate: model.estimate)
                     }
                 }
             } else {
