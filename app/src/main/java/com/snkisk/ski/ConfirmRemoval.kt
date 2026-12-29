@@ -56,6 +56,7 @@ internal class ConfirmRemoval(private val activity: QualityActivity, private val
         val included = buildList {
             add("センサー記録")
             if (saved.hasTravel) add("GPSの記録")
+            if (preview.hasAmbient) add("照度・近接の記録")
             if (preview.hasIntervals) add("区間と変更履歴")
             if (preview.hasNote) add(if (preview.note == null) "読み込めないメモ・滑走条件" else "タイトルとメモ")
             if (preview.hasConditions) add("滑走条件")

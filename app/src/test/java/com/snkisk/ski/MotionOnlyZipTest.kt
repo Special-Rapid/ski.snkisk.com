@@ -95,6 +95,8 @@ class MotionOnlyZipTest {
         val dir = session.stop("time_limit")
         val gps = File(dir, TravelLog.SUBDIRECTORY).apply { mkdir() }
         File(gps, "travel.csv").writeText("private")
+        File(dir, "ambient").mkdir()
+        File(dir, "ambient/light.csv").writeText("private")
         File(dir, "annotations.json").writeText("private")
         File(dir, "notes.txt").writeText("private")
         val notes = SessionNotes(folder.newFolder("noBackup"))

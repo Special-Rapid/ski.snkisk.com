@@ -89,7 +89,8 @@ internal data class SessionQuality(
     val finalRequestedHz: Int?,
     val settings: RecordedSettings,
     val standardSize: MotionArchive.StoredFiles?,
-    val travelSize: MotionArchive.StoredFiles?
+    val travelSize: MotionArchive.StoredFiles?,
+    val ambientSize: MotionArchive.StoredFiles?
 ) {
     val hasEarlyReceipts get() = streams.any { (it.earlyReceipts ?: 0) > 0 }
     val hasOutsideTimes get() = streams.any { it.outsideSession == true }
@@ -148,7 +149,8 @@ internal data class SessionQuality(
                 pauses.takeIf { pauseSummary }, pausedNs.takeIf { pauseSummary },
                 changes.takeIf { validRates }, finalHz.takeIf { validRates },
                 RecordedSettings.from(metadata.takeIf { session.sessionId != null }),
-                MotionArchive.standardSize(dir.toPath()), MotionArchive.travelSize(dir.toPath()))
+                MotionArchive.standardSize(dir.toPath()), MotionArchive.travelSize(dir.toPath()),
+                MotionArchive.ambientSize(dir.toPath()))
         }
     }
 }

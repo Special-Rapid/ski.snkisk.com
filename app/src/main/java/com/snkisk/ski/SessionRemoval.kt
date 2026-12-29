@@ -46,6 +46,7 @@ internal class SessionRemoval(
             it.path.parent.fileName.toString() == "session-notes"
         })
         val hasMarkers get() = items.any { it.path.parent.fileName.toString() == "session-markers" }
+        val hasAmbient get() = items.any { it.path.parent.fileName.toString() == AmbientKind.DIRECTORY }
         val hasIntervals get() = items.any { it.path.fileName.toString() == "annotations.json" }
     }
 
@@ -66,19 +67,22 @@ internal class SessionRemoval(
         check(Files.isDirectory(directory, NOFOLLOW_LINKS))
         val children = mutableListOf<Path>()
         val travel = directory.resolve(TravelLog.SUBDIRECTORY)
+        val ambient = directory.resolve(AmbientKind.DIRECTORY)
         val header = directory.resolve("metadata.json")
         Files.newDirectoryStream(directory).use { paths ->
             paths.forEach { path ->
-                if (path == travel) {
+                if (path == travel || path == ambient) {
                     check(Files.isDirectory(path, NOFOLLOW_LINKS))
                     Files.newDirectoryStream(path).use { nested ->
                         nested.forEach {
-                            check(MotionArchive.recordingFile(it.fileName.toString(), travel = true))
+                            val name = it.fileName.toString()
+                            if (path == travel) check(MotionArchive.recordingFile(name, travel = true))
+                            else check(name in AmbientKind.files)
                             check(Files.isRegularFile(it, NOFOLLOW_LINKS))
                             children.add(it)
                         }
                     }
-                    children.add(travel)
+                    children.add(path)
                 } else {
                     check(MotionArchive.recordingFile(path.fileName.toString(), travel = false))
                     check(Files.isRegularFile(path, NOFOLLOW_LINKS))

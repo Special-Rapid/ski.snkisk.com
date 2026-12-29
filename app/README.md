@@ -98,6 +98,16 @@ Before recording, compare the displayed free space with the estimated size of th
 
 This is a planning estimate. Actual frequency, number formats and available storage can change. Allow extra space for GPS, metadata and ZIPs. A warning compares each estimate plus the 64 MiB stop reserve to the last available space reading. Below 128 MiB the start warning takes precedence. Unknown capacity remains unknown. The estimate is hidden while active and never starts or stops a recording.
 
+## Light and proximity files
+
+[AmbientLog](src/main/java/com/snkisk/ski/AmbientLog.kt) provides independent writer-side storage for two optional [on-change sensors](https://source.android.com/docs/core/interaction/sensors/sensor-types). The recording screen does not request them yet. They have no requested frequency. Silence can mean an unchanged value, and an empty stream means no reading was received. Neither counts as a motion gap.
+
+Each selected sensor uses its own file, `ambient/light.csv` ([light in lx](https://developer.android.com/develop/sensors-and-location/sensors/sensors_environment)) or `ambient/proximity.csv` ([reported proximity in cm](https://developer.android.com/develop/sensors-and-location/sensors/sensors_position)). Some devices return just two proximity levels. Neither sensor establishes whether the phone is stowed.
+
+- Each CSV uses elapsed nanoseconds from the start of the recording. Rows mark registration, pauses, re-registration and the terminal state. Each sample contains receipt time, a sequence starting at one, measurement time, accuracy, timing status and the space-separated values. Duplicate or reversed measurement times and early receipts are marked.
+- A callback for a measurement older than the current registration leaves only a `stale` receipt. Paused and closed streams ignore callbacks. Each file stops independently after 100,000 callbacks including stale receipts. A malformed payload, registration failure, overload or write failure affects only its own sensor. A missing final row can indicate an interrupted write.
+- File sizes and removal include these files. Standard, GPS-inclusive and motion-only exports exclude them. Older builds that do not recognize the directory cannot remove the recording. Use a compatible build for removal.
+
 ## Device diagnostics
 
 The visible activity checks the [battery percentage](https://developer.android.com/training/monitoring-device-state/battery-monitoring), [available space at the recording directory](https://developer.android.com/reference/android/os/StatFs#getAvailableBytes()), power saver and [thermal status](https://developer.android.com/reference/android/os/PowerManager#getCurrentThermalStatus()) when opened and about every 15 seconds while visible. These checks run off the UI thread. Battery level uses the last system battery report, with the capacity property as a fallback. Free space is rounded down to whole MiB. Android 10 and later report thermal throttling levels. A value of `none` means there is no throttling report. It does not measure temperature.
