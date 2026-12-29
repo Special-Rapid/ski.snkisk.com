@@ -67,6 +67,73 @@ class EvaluationTests(unittest.TestCase):
         return scoring.compare(self.windows, self.reference, self.predictions, "synthetic-v1",
                                tolerance, withheld)
 
+    def confirmed(self, entries, tolerance=0):
+        return scoring.compare(self.windows, self.reference, self.predictions, "synthetic-v1",
+                               tolerance, confirmations=entries)
+
+    def test_measurement_offset_keeps_the_match_despite_wrong_direction_and_late_confirmation(self):
+        self.prepare("0,900000000,turns\n", "120000000,left\n", "120000000,right\n")
+        result = self.confirmed([(120000000, "right", 398000000)])
+        self.assertEqual(result["confirmation_offset"], {
+            "count": 1, "outside_window": 0, "mean_signed_ns": 278000000,
+            "mean_absolute_ns": 278000000, "max_absolute_ns": 278000000,
+        })
+        self.assertEqual(result["transition_error"]["max_absolute_ns"], 0)
+        self.assertEqual(result["direction"]["accuracy_known_pairs"], 0)
+        del result["confirmation_offset"]
+        self.assertEqual(result, self.score())
+
+    def test_confirmations_use_matched_prediction_indices_and_allow_negative_offsets(self):
+        self.prepare("0,20,walking\n20,100,turns\n", "80,unknown\n",
+                     "10,right\n29,right\n70,left\n")
+        result = self.confirmed([(10, "right", 11), (29, "right", 30), (70, "left", 75)], 1)
+        self.assertEqual(result["detection"]["fp"], 2)
+        self.assertEqual(result["confirmation_offset"]["mean_signed_ns"], -5)
+        self.assertEqual(result["confirmation_offset"]["mean_absolute_ns"], 5)
+
+    def test_confirmations_never_cross_window_edges_or_reduce_hits(self):
+        for next_kind in ("pause", "safety", "unknown", "turns", "stationary"):
+            self.prepare(f"0,50,turns\n50,90,{next_kind}\n90,100,turns\n",
+                         "10,right\n91,left\n", "10,right\n91,left\n")
+            result = self.confirmed([(10, "right", 50), (91, "left", 100)])
+            self.assertEqual(result["detection"]["tp"], 2)
+            self.assertEqual(result["confirmation_offset"], {
+                "count": 0, "outside_window": 2, "mean_signed_ns": None,
+                "mean_absolute_ns": None, "max_absolute_ns": None,
+            })
+
+    def test_timing_change_can_change_the_offset_sample_without_moving_confirmation(self):
+        windows = "0,2000000000,turns\n"
+        marks = "600000000,right\n1200000000,left\n"
+        self.prepare(windows, marks, "630000000,right\n1380000000,left\n")
+        first = self.confirmed([(630000000, "right", 900000000),
+                                (1380000000, "left", 1700000000)], 150)
+        self.prepare(windows, marks, marks)
+        second = self.confirmed([(600000000, "right", 900000000),
+                                 (1200000000, "left", 1700000000)], 150)
+        for result, count, mean in ((first, 1, 300000000), (second, 2, 400000000)):
+            offsets = result["confirmation_offset"]
+            self.assertEqual((offsets["count"], offsets["mean_signed_ns"]), (count, mean))
+            self.assertEqual(offsets["outside_window"], 0)
+
+    def test_no_match_has_no_confirmation_statistics(self):
+        self.prepare("0,100,turns\n", "20,left\n", "40,left\n")
+        item = self.confirmed([(40, "left", 45)])["confirmation_offset"]
+        self.assertEqual((item["count"], item["outside_window"]), (0, 0))
+        self.assertIsNone(item["mean_signed_ns"])
+        self.assertNotIn("confirmation_offset", self.score())
+
+    def test_reject_misaligned_or_invalid_confirmations_including_unmatched_events(self):
+        self.prepare("0,100,turns\n", "", "10,left\n20,right\n")
+        first, second = (10, "left", 26), (20, "right", 40)
+        for invalid in ([first], [first, second, second], [second, first], [first, first],
+                        [(11, "left", 26), second], [(10, "right", 26), second],
+                        [(10, "left", 9), second], [first, (20, "right", 26)],
+                        [first, (20, "right", 25)], [first, (20, "right", 101)],
+                        [first, (20, "right", 35.0)]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.confirmed(invalid)
+
     def test_exclusions_negative_windows_and_adjacent_intervals(self):
         self.prepare("0,100,turns\n100,110,unknown\n110,120,pause\n120,300,safety\n"
                      "300,60000000300,walking\n60000000300,60000000320,turns\n",
