@@ -8,6 +8,9 @@ struct SkiMotionApp: App {
     @Environment(\.colorScheme) private var scheme
     @StateObject private var model = makeModel()
     @State private var history = false
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var busyFixture: SessionUse?
+    #endif
 
     var body: some Scene {
         WindowGroup {
@@ -17,6 +20,15 @@ struct SkiMotionApp: App {
                 }
                 .onChange(of: model.phase) { phase in
                     if phase == .recording { reader.scrollTo("capture", anchor: .center) }
+                }
+                .onChange(of: model.startFailure) { failure in
+                    if failure == .storeInUse {
+                        #if DEBUG && targetEnvironment(simulator)
+                        busyFixture?.end()
+                        busyFixture = nil
+                        #endif
+                        reader.scrollTo("capture", anchor: .bottom)
+                    }
                 }
             }
             .background(PhonePalette(scheme).background.ignoresSafeArea())
@@ -30,7 +42,14 @@ struct SkiMotionApp: App {
             .task(id: phase == .active && !history && model.phase == .idle) {
                 if phase == .active && !history { await model.refreshSpace() }
             }
-            .onAppear { model.setActive(phase == .active) }
+            .onAppear {
+                #if DEBUG && targetEnvironment(simulator)
+                if model.simulated && CommandLine.arguments.contains("-ski-busy-fixture") {
+                    busyFixture = SessionUse(model.store, exclusive: true)
+                }
+                #endif
+                model.setActive(phase == .active)
+            }
             .onChange(of: phase) {
                 if $0 == .background { model.cancelAccess() }
                 model.setActive($0 == .active)

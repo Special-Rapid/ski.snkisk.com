@@ -19,7 +19,7 @@ protocol MotionSource: AnyObject, Sendable {
     func stop()
 }
 
-enum CaptureError: Error { case unavailable, lowStorage, preparation }
+enum CaptureError: Error { case unavailable, lowStorage, preparation, storeInUse }
 
 struct RecordingStorage: Sendable {
     let available: @Sendable (URL) -> Int64?

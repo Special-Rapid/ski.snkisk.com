@@ -182,11 +182,13 @@ struct RecorderPanel: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     private var colors: PhonePalette { PhonePalette(scheme) }
     private var idle: Bool { model.phase == .idle }
+    private let retryMessage = "追加の測定や画面点灯を使う場合は選び直してください。ほかの操作が終わったら、もう一度記録を開始してください。"
 
     private var status: String {
         guard model.available else { return "この端末では計測できません" }
         switch model.phase {
         case .idle:
+            if model.startFailure == .storeInUse { return "記録は始まっていません" }
             if model.startFailure == .lowStorage { return "空き容量を増やしてから記録を開始してください" }
             if model.startFailure != nil { return "記録を開始できませんでした" }
             guard let result = model.result else { return "記録できます" }
@@ -302,7 +304,19 @@ struct RecorderPanel: View {
                 }
             }
             VStack(alignment: .leading, spacing: 15) {
-                if idle { captureButton }
+                if idle {
+                    if model.startFailure == .storeInUse {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(status).font(.headline)
+                            Text(retryMessage).font(.subheadline).lineSpacing(3)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(colors.warning)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("retryRecording")
+                    }
+                    captureButton
+                }
                 Text(model.available
                      ? "室内で停止中に操作してください。画面を消すかアプリを離れると中断します。最長2時間です。"
                      : "モーションセンサーが必要です。保存済みの記録は履歴から確認できます。")
@@ -334,6 +348,7 @@ struct RecorderPanel: View {
                 .background(idle ? colors.teal : colors.warning, in: RoundedRectangle(cornerRadius: 15))
         }
         .buttonStyle(.plain)
+        .accessibilityHint(model.startFailure == .storeInUse ? retryMessage : "")
         .accessibilityIdentifier("capture")
         .disabled(!model.available || model.phase == .finishing || model.checkingAccess)
         .id("capture")

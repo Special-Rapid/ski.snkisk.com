@@ -275,17 +275,23 @@ final class PhoneModel: ObservableObject {
     }
 
     func start() {
-        guard !testing, !checkingAccess, foreground, available, phase == .idle, let use = SessionUse(store) else { return }
+        guard !testing, !checkingAccess, foreground, available, phase == .idle else { return }
+        trialResult = nil
+        result = nil
+        progress = nil
+        preset = nil
+        guard let use = SessionUse(store) else {
+            // A cancelled export can still be cleaning up. Never queue a recording.
+            startFailure = .storeInUse
+            phase = .idle
+            return
+        }
         let altimeter = selectedAltitude ? altitudeInput : nil
         let travel = selectedTravel ? travelInput?.makeTravelSource() : nil
-        trialResult = nil
         let id = UUID()
         request = id
         pendingEnd = nil
-        result = nil
-        progress = nil
         startFailure = nil
-        preset = nil
         phase = .preparing
 
         Task { [weak self, store, rate, makeSource, storage, placement, recordingApp, selectedSensors] in

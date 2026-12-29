@@ -437,6 +437,7 @@ struct PhoneTests {
         precondition(remaining.isEmpty && manager.fileExists(atPath: channel.path))
         try await checkNotes(store, clean: clean, partial: partial)
         try await verifyStorage(store)
+        try await checkBusyStart(store)
         try await checkTrials(store)
         try await checkAcceleration(store)
         try await checkPresets(store)

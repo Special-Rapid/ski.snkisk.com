@@ -8,13 +8,14 @@ private extension XCUIElement {
 final class SkiMotionUITests: XCTestCase {
     @MainActor
     private func launch(synthetic: Bool, large: Bool = false, recovery: Bool = false,
-                        travelError: Bool = false) -> XCUIApplication {
+                        travelError: Bool = false, busy: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
         if synthetic { app.launchArguments.append("-ski-synthetic-fixture") }
         if large { app.launchArguments.append("-ski-large-fixture") }
         if recovery { app.launchArguments.append("-ski-recovery-fixture") }
+        if busy { app.launchArguments.append("-ski-busy-fixture") }
         if travelError { app.launchArguments.append("-ski-travel-error-fixture") }
         app.launch()
         XCTAssertTrue(app.buttons["capture"].waitForExistence(timeout: 15))
@@ -257,6 +258,23 @@ final class SkiMotionUITests: XCTestCase {
         XCTAssertFalse(count.exists)
         XCTAssertTrue(app.buttons["inspectRecording"].isEnabled)
         closeHistory(in: app)
+    }
+
+    @MainActor
+    func testBusyStoreRequiresAnotherTapToStart() {
+        let app = launch(synthetic: true, large: true, busy: true)
+        let capture = app.buttons["capture"]
+        capture.tap()
+        expectStatus("記録は始まっていません", in: app)
+        let help = app.descendants(matching: .any)["retryRecording"]
+        XCTAssertTrue(help.waitForExistence(timeout: 8))
+        XCTAssertTrue(help.label.contains("もう一度記録を開始"))
+        XCTAssertTrue(capture.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        capture.tap()
+        expectStatus("記録中", in: app)
+        XCTAssertFalse(help.exists)
+        capture.tap()
+        expectStatus("記録を保存しました", in: app)
     }
 
     @MainActor
