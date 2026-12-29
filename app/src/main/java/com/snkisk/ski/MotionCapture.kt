@@ -19,6 +19,7 @@ internal class MotionCapture(
     private val profile: CaptureProfile,
     travelRequested: Boolean,
     private val travelBlocked: TravelState?,
+    private val ambientSelection: AmbientSelection,
     private val onProgress: (Progress) -> Unit,
     private val onFinished: (String, Progress) -> Unit
 ) {
@@ -33,6 +34,7 @@ internal class MotionCapture(
     private val writerThread = HandlerThread("motion-writer").apply { start() }
     private val writer = Handler(writerThread.looper)
     private val travel = if (travelRequested) TravelCapture(context, input, writer, window) else null
+    private val ambient = mutableListOf<AmbientChannel>()
     private val pending = AtomicInteger()
     private var session: Session? = null
     private val capabilities = mutableMapOf<String, String>()
@@ -63,6 +65,14 @@ internal class MotionCapture(
                 log.configure(capabilities)
                 log.event(elapsedRealtimeNanos(), "start")
                 travel?.start(log.dir.toFile(), travelBlocked)
+                for (kind in ambientSelection.kinds) {
+                    if (stopping) break
+                    val store = AmbientLog(log.dir, kind, window.startNs)
+                    val channel = AmbientChannel(store, AndroidAmbientSource(sensors, input), window,
+                        ::elapsedRealtimeNanos) { task -> writer.post { if (!closed) task() } }
+                    ambient.add(channel)
+                    channel.start()
+                }
                 tick.run()
             }
         }
@@ -132,6 +142,7 @@ internal class MotionCapture(
                 if (stopForStorage(now, force = true)) return@guard
                 listener?.let { sensors.unregisterListener(it) }
                 listener = null
+                ambient.forEach { it.pause(now) }
                 travel?.pause(now)
                 log.pause(now)
                 recordDeviceState(log, now, force = true)
@@ -159,6 +170,7 @@ internal class MotionCapture(
                     val sensor = try { sensors.getDefaultSensor(motion.type) } catch (_: RuntimeException) { null }
                     sensor != null && register(sensor, current, rate)
                 }
+                ambient.forEach { it.start() }
                 travel?.resume(now)
                 onProgress(snapshot(log, now))
             }
@@ -173,6 +185,7 @@ internal class MotionCapture(
                 if (stopping || stopForStorage(now)) return@guard
                 log.checkpoint(now)
                 recordDeviceState(log, now)
+                ambient.forEach { it.checkpoint() }
                 travel?.tick(now)
                 onProgress(snapshot(log, now))
                 writer.postDelayed(this, 500)
@@ -206,7 +219,8 @@ internal class MotionCapture(
             capabilities.keys.any { log.receiving(it, now) }, log.sampleCount(), log.clockWarning(),
             travel?.message, travel?.active == true, log.paused(), travel?.resumable == true,
             log.earlyReceipt(), log.outsideSession(), log.dir.fileName.toString(),
-            estimatingHeight = log.estimatingHeight(), heightChange = log.heightChange(now))
+            estimatingHeight = log.estimatingHeight(), heightChange = log.heightChange(now),
+            ambientStatus = ambient.takeIf { it.isNotEmpty() }?.joinToString("\n") { it.message() })
     }
 
     private fun stopForStorage(now: Long, force: Boolean = false): Boolean {
@@ -223,6 +237,8 @@ internal class MotionCapture(
         writer.post {
             if (!closed) {
                 travel?.stop()
+                val now = elapsedRealtimeNanos()
+                ambient.forEach { it.stop(now) }
                 writer.removeCallbacks(tick)
                 listener?.let { sensors.unregisterListener(it) }
                 input.post { writer.post { finish(reason) } }
@@ -244,6 +260,7 @@ internal class MotionCapture(
         listener = null
         inputThread.quitSafely()
         val now = elapsedRealtimeNanos()
+        ambient.forEach { it.stop(now) }
         val finishedAt = Instant.now()
         var result = reason
         val log = session

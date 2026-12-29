@@ -25,7 +25,8 @@ data class Progress(
     val outsideSession: Boolean = false,
     val savedDirectory: String? = null,
     val estimatingHeight: Boolean = false,
-    val heightChange: HeightChange? = null
+    val heightChange: HeightChange? = null,
+    val ambientStatus: String? = null
 ) {
     val needsTimingReview get() = clockWarning || earlyReceipt || outsideSession
 
@@ -49,7 +50,8 @@ data class RecordingState(
     val nextRate: Rate = currentRate,
     val markers: MarkerState = MarkerState(),
     val removing: Boolean = false,
-    val savingMotion: Boolean = false
+    val savingMotion: Boolean = false,
+    val ambient: AmbientSelection = AmbientSelection()
 ) {
     val active get() = phase != Phase.IDLE && phase != Phase.FINISHED
     val filesBusy get() = removing || savingMotion
@@ -95,11 +97,12 @@ class RecordingControl {
     }
 
     fun begin(screenOff: Boolean, profile: CaptureProfile = CaptureProfile(),
-              travelRequested: Boolean = false): String? {
+              travelRequested: Boolean = false, ambient: AmbientSelection = AmbientSelection()): String? {
         if (state.active || state.filesBusy) return null
         writeMarker = null
         val id = UUID.randomUUID().toString()
-        state = RecordingState(id, screenOff, Phase.STARTING, profile = profile, travelRequested = travelRequested)
+        state = RecordingState(id, screenOff, Phase.STARTING, profile = profile,
+            travelRequested = travelRequested, ambient = ambient)
         return id
     }
 

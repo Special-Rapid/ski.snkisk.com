@@ -38,6 +38,10 @@ class SessionRemovalTest {
         check(travel.mkdir())
         File(travel, "travel.csv").writeText("fixture")
         File(travel, "travel-events.csv").writeText("fixture")
+        val ambient = File(session.dir, "ambient")
+        check(ambient.mkdir())
+        File(ambient, "light.csv").writeText("light")
+        File(ambient, "proximity.csv").writeText("near")
         return SavedSession.read(session.dir)
     }
 
@@ -50,6 +54,7 @@ class SessionRemovalTest {
         val other = removal.preview(keep)
         val first = removal.preview(selected)
         assertTrue(first.bytes > 0 && first.hasNote && first.hasMarkers && first.hasIntervals)
+        assertTrue(first.hasAmbient)
         assertEquals("室内", first.title)
         assertEquals(first, removal.preview(selected))
         assertTrue(removal.retry())
@@ -98,6 +103,22 @@ class SessionRemovalTest {
             assertTrue(preview.items.none { Files.exists(it.path) })
             assertEquals(before, removal.preview(keep))
         }
+    }
+
+    @Test fun lateAmbientChangesRequireNewConfirmationAndUnknownFilesPreventRemoval() {
+        val saved = richRecording()
+        val first = removal.preview(saved)
+        val ambient = File(saved.dir, "ambient")
+        File(ambient, "light.csv").appendText("new")
+        assertEquals(Result.UNCHANGED, removal.remove(first))
+        val revised = removal.preview(saved)
+        assertEquals(first.bytes + 3L, revised.bytes)
+        val unknown = File(ambient, "travel.csv")
+        unknown.writeText("unrelated")
+        assertEquals(Result.UNCHANGED, removal.remove(revised))
+        assertEquals("unrelated", unknown.readText())
+        assertTrue(unknown.delete())
+        assertEquals(Result.REMOVED, removal.remove(removal.preview(saved)))
     }
 
     @Test fun unfinishedFilesCanBeRemovedButUnexpectedItemsCannot() {

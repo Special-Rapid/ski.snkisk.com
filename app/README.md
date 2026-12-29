@@ -94,9 +94,23 @@ Each export of a session with optional data requires a fresh choice. The standar
 
 ### Space planning
 
-Before recording, compare the displayed free space with the estimated size of the motion CSVs for 30 minutes and two hours. Only selected sensors available on this device count. This assumes the same requested frequency throughout, without pauses. A row budgets 128 bytes for the ID, counters, clocks, UTC, accuracy, status and separators, plus the ASCII stream name and 12 bytes per component. Pressure uses one component, the relative rotation vector four, the other rotation vectors five, uncalibrated sensors six and the remaining sensors three. Each estimate rounds the total up to whole MiB.
+Before recording, compare the displayed free space with the estimated size of the selected sensor CSVs for 30 minutes and two hours. Only selected sensors available on this device count. This assumes the same requested frequency throughout, without pauses. A row budgets 128 bytes for the ID, counters, clocks, UTC, accuracy, status and separators, plus the ASCII stream name and 12 bytes per component. Pressure uses one component, the relative rotation vector four, the other rotation vectors five, uncalibrated sensors six and the remaining sensors three. For light and proximity, both estimates reserve 384 bytes for each of 100,000 possible readings per selected sensor. This is a conservative allowance for an unknown number of changes. Each estimate rounds the total up to whole MiB.
 
 This is a planning estimate. Actual frequency, number formats and available storage can change. Allow extra space for GPS, metadata and ZIPs. A warning compares each estimate plus the 64 MiB stop reserve to the last available space reading. Below 128 MiB the start warning takes precedence. Unknown capacity remains unknown. The estimate is hidden while active and never starts or stops a recording.
+
+## Light and proximity files
+
+Select 照度 or 近接 under 今回だけ記録する項目 in 記録条件を変更. Unsupported choices are disabled. The summary lists the enabled options. They last for one recording, including pauses and screen changes, and are excluded from saved presets. The five-second motion trial does not use them. During recording, check the registration status and the number of readings while stationary.
+
+[AmbientChannel](src/main/java/com/snkisk/ski/AmbientChannel.kt) uses a separate subscription per sensor and per continuous period. A maximum of 32 queued callbacks per sensor keeps a burst from filling the motion writer queue. A new registration cannot consume queued samples from an older one. If a sensor stops, the other streams continue.
+
+[AmbientLog](src/main/java/com/snkisk/ski/AmbientLog.kt) provides independent writer-side storage for two optional [on-change sensors](https://source.android.com/docs/core/interaction/sensors/sensor-types). They have no requested frequency. Silence can mean an unchanged value, and an empty stream means no reading was received. Neither counts as a motion gap.
+
+Each selected sensor uses its own file, `ambient/light.csv` ([light in lx](https://developer.android.com/develop/sensors-and-location/sensors/sensors_environment)) or `ambient/proximity.csv` ([reported proximity in cm](https://developer.android.com/develop/sensors-and-location/sensors/sensors_position)). Some devices return just two proximity levels. Neither sensor establishes whether the phone is stowed.
+
+- Each CSV uses elapsed nanoseconds from the start of the recording. Rows mark registration, pauses, re-registration and the terminal state. Each sample contains receipt time, a sequence starting at one, measurement time, accuracy, timing status and the space-separated values. Duplicate or reversed measurement times and early receipts are marked.
+- A callback for a measurement older than the current registration leaves only a `stale` receipt. Paused and closed streams ignore callbacks. Each file stops independently after 100,000 callbacks including stale receipts. A malformed payload, registration failure, overload or write failure affects only its own sensor. A missing final row can indicate an interrupted write.
+- File sizes and removal include these files. Standard, GPS-inclusive and motion-only exports exclude them. Older builds that do not recognize the directory cannot remove the recording. Use a compatible build for removal.
 
 ## Device diagnostics
 

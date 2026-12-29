@@ -76,7 +76,7 @@ internal class TravelOption(private val activity: Activity) {
                 Manifest.permission.ACCESS_COARSE_LOCATION), REQUEST)
         } catch (_: RuntimeException) {
             waiting = false
-            clear("許可を確認できませんでした。モーションだけを記録します。")
+            clear("許可を確認できませんでした。GPSは使いません。")
         }
     }
 
@@ -90,7 +90,7 @@ internal class TravelOption(private val activity: Activity) {
         val reason = TravelCapture.unavailable(activity)
         if (reason != null) {
             val cause = if (reason == TravelState.DISABLED) "位置情報がオフです" else reason.message
-            clear("$cause。モーションだけを記録します。")
+            clear("$cause。GPSは使いません。")
             return
         }
         selected = true

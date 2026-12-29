@@ -33,6 +33,8 @@ internal object MotionArchive {
 
     fun travelSize(directory: Path) = measure(directory, travelFiles, TravelLog.SUBDIRECTORY)
 
+    fun ambientSize(directory: Path) = measure(directory, AmbientKind.files, AmbientKind.DIRECTORY)
+
     private fun measure(directory: Path, allowed: Set<String>, subdirectory: String? = null): StoredFiles? {
         try {
             if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) return null

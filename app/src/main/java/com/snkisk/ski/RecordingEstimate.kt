@@ -1,11 +1,11 @@
 package com.snkisk.ski
 
 /** Planning only. The writer checks the actual free bytes independently. */
-internal class RecordingEstimate private constructor(bytesPerSecond: Long) {
+internal class RecordingEstimate private constructor(bytesPerSecond: Long, extra: Long) {
     enum class Notice { BLOCKED, HALF_HOUR, TWO_HOURS }
 
-    val halfHourMiB = estimate(bytesPerSecond, 1800)
-    val twoHoursMiB = estimate(bytesPerSecond, 7200)
+    val halfHourMiB = estimate(bytesPerSecond, 1800, extra)
+    val twoHoursMiB = estimate(bytesPerSecond, 7200, extra)
 
     fun notice(freeMiB: Long?): Notice? = when {
         freeMiB == null || freeMiB < 0 -> null
@@ -18,7 +18,7 @@ internal class RecordingEstimate private constructor(bytesPerSecond: Long) {
     companion object {
         private const val MIB = 1_048_576L
 
-        private fun estimate(bytes: Long, seconds: Int) = (bytes * seconds + MIB - 1) / MIB
+        private fun estimate(bytes: Long, seconds: Int, extra: Long) = (bytes * seconds + extra + MIB - 1) / MIB
 
         private fun components(sensor: MotionSensors) = when (sensor) {
             MotionSensors.PRESSURE -> 1
@@ -29,13 +29,14 @@ internal class RecordingEstimate private constructor(bytesPerSecond: Long) {
             MotionSensors.RAW_ACCELERATION, MotionSensors.RAW_GYROSCOPE, MotionSensors.RAW_MAGNETIC -> 6
         }
 
-        fun forProfile(profile: CaptureProfile, available: (MotionSensors) -> Boolean): RecordingEstimate? {
+        fun forProfile(profile: CaptureProfile, ambient: AmbientSelection = AmbientSelection(),
+                       available: (MotionSensors) -> Boolean): RecordingEstimate? {
             val selected = profile.selection.sensors.filter(available)
             if (selected.isEmpty()) return null
             // UUID, sequence, clocks, UTC, accuracy, status and separators, plus the ASCII
             // stream name and a typical decimal value with separator per component.
             val bytesPerTick = selected.sumOf { 128L + it.stream.length + 12L * components(it) }
-            return RecordingEstimate(bytesPerTick * profile.rate.hz)
+            return RecordingEstimate(bytesPerTick * profile.rate.hz, ambient.plannedBytes)
         }
     }
 }

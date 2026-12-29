@@ -48,6 +48,27 @@ class MotionArchiveTest {
         assertEquals(22L, full.filterKeys { it != "end.json" }.values.sumOf { it.encodeToByteArray().size.toLong() })
     }
 
+    @Test fun optionalLightAndProximityAreMeasuredSeparatelyAndNeitherArchiveCopiesThem() {
+        val dir = folder.newFolder()
+        File(dir, "gravity.csv").writeText("data")
+        val gps = File(dir, "travel").apply { mkdir() }
+        File(gps, "travel.csv").writeText("travel")
+        val standard = export(dir)
+        val full = export(dir, withTravel = true)
+        val path = dir.toPath()
+        assertEquals(MotionArchive.StoredFiles(0, 0), MotionArchive.ambientSize(path))
+        val ambient = File(dir, "ambient").apply { mkdir() }
+        File(ambient, "light.csv").writeText("light")
+        File(ambient, "proximity.csv").writeText("near")
+        assertEquals(MotionArchive.StoredFiles(9, 2), MotionArchive.ambientSize(path))
+        assertEquals(standard, export(dir))
+        assertEquals(full, export(dir, withTravel = true))
+        File(ambient, "light.csv").delete()
+        File(ambient, "light.csv").mkdir()
+        assertNull(MotionArchive.ambientSize(path))
+        assertEquals(standard, export(dir))
+    }
+
     @Test fun brokenMembersNeverProduceAPartialOrZeroByteTotal() {
         val dir = folder.newFolder()
         File(dir, "gravity.csv").writeText("data")

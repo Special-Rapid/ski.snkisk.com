@@ -229,6 +229,9 @@ class QualityActivity : Activity() {
         if (gps != null && gps.count > 0) {
             label("標準のZIPにGPSは含まれません。")
         }
+        if (report.ambientSize?.count != 0) {
+            label("照度・近接 ${amount(report.ambientSize)}（端末内のみ）")
+        }
         label("タイトル、メモ、滑走条件は端末内にだけ残ります。")
 
         val settings = report.settings
