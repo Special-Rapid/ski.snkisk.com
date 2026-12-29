@@ -485,7 +485,7 @@ For a standard Android ZIP (schema 1) with a duration, events and per-channel re
 python3 -B analysis/waveform.py /path/to/session.zip --long-android --start 7190 --seconds 10 --stream gyroscope --output /path/to/new-tail
 ```
 
-This mode allows up to 2 GiB compressed and 4 GiB of declared expanded data, with the usual 1 MiB limit on `events.csv`. The other limits still apply. The five-million-row budget covers **all rows across the selected channels**, including measurements outside the view. Omit `--stream` for the usual three channels or run separate commands for smaller groups. The tool checks the counts against the reported total, reads the selected channels through their last rows and checks for changes to the input file during the scan. It does not verify the contents of unselected channels. Use the [backup check](verify_backup.py) separately. The option does not apply to motion-only shares, iPhone recordings or other commands.
+This mode allows up to 2 GiB compressed, 4 GiB of declared expanded data and 16 million declared sensor rows, with the usual 1 MiB limit on `events.csv`. The other limits still apply. The five-million-row budget covers **all rows across the selected channels**, including measurements outside the view. Omit `--stream` for the usual three channels or run separate commands for smaller groups. The tool checks the counts against the reported total, reads the selected channels through their last rows and checks for changes to the input file during the scan. It does not verify the contents of unselected channels. Use the [backup check](verify_backup.py) separately. The option is for standard Android recordings only.
 
 ## Evaluate turn transitions
 
@@ -493,7 +493,7 @@ This mode allows up to 2 GiB compressed and 4 GiB of declared expanded data, wit
 
 Use one completed Android standard ZIP (schema 1 with a duration), [Android motion-only ZIP](#android-motion-only-zip) (schema 4) or iPhone ZIP (schema 2 or 8) throughout. Work locally in new, private directories. Do this **before** viewing detector predictions. Run the separate recording quality checks first. This step reads the timeline and annotation metadata. It does not inspect individual motion samples for gaps or determine whether they depict a turn.
 
-If the standard Android ZIP exceeds the turn tools' limits (512 MiB compressed or 1.5 GiB expanded), keep it as a backup. For a two-detector comparison, you can start a new review with a motion-only export that fits those limits and includes `game-rotation-vector`, `gravity` and `gyroscope`. It preserves pauses and rate changes but has no activity hints. Create a fresh review for that ZIP before marking it. Each `source.txt` belongs to one exact file. Never count both exports as separate recordings.
+The default limits are 512 MiB compressed and 1.5 GiB expanded. For a larger standard Android ZIP, see [long Android reviews](#long-android-reviews). You can also start a new review with a motion-only export that fits the default limits and includes `game-rotation-vector`, `gravity` and `gyroscope`. It preserves pauses and rate changes but has no activity hints. Each `source.txt` belongs to one exact file. Never count both exports as separate recordings.
 
 ```sh
 python3 -B analysis/prepare_review.py session.zip --output review
@@ -523,6 +523,24 @@ python3 -B analysis/prepare_review.py session.zip --review review --output verif
 ```
 
 Keep `source.txt` with the worksheets. Its randomly salted checksum detects accidental mixing of different ZIPs, even for recordings of the same duration. The tool checks the counts, prevents intervals crossing a pause, fills gaps as `unknown`, and writes integer nanoseconds to `verified/windows.csv` and `verified/reference.csv`. Use those two files with the evaluator below. Exit 0 means the requested files are ready. Exit 1 calls for checking the review, including an empty review. Exit 2 indicates an unsupported recording, inconsistent history, processing limit or file error. Choose a new output directory after an edit. Keep both the worksheets and results private.
+
+#### Long Android reviews
+
+To keep the original activity hints, use the same standard Android ZIP throughout. After the [backup check](#check-a-transfer-and-a-second-copy), opt in on each command. Create the worksheets first.
+
+```sh
+python3 -B analysis/prepare_review.py session.zip --long-android --output review
+```
+
+Fill in the intervals and marks independently as described above. Then run the commands you need.
+
+```sh
+python3 -B analysis/prepare_review.py session.zip --long-android --review review --output verified
+python3 -B analysis/turn_candidates.py session.zip --long-android --stream game-rotation-vector --output candidates
+python3 -B analysis/compare_detectors.py session.zip --long-android --review review --attitude game-rotation-vector --tolerance-ms 150
+```
+
+All three commands use the [long waveform](#inspect-a-long-android-recording) archive limits. The recording must have a duration of up to three hours, an event table and matching counts for all active sensors in the recording summary. Worksheet preparation checks the timeline, activity hints and identity of the entire ZIP. Each detector checks every row of its inputs against the declared counts. The five-million-row limit applies to the attitude stream for one detector and to the combined gravity and gyroscope streams for the other. The usual 180-second budget applies separately to preparation and each detector. A matching worksheet does not establish the quality of any sensor.
 
 ### Review rhythm after a recording
 
@@ -584,7 +602,8 @@ python3 -B analysis/compare_runs.py --attitude game-rotation-vector \
 - The command rejects a repeated key, recording ID or identical set of replayed measurement times and values across all three selected streams. It ignores receipt times, annotations, equivalent quaternion signs and the name of the archive when checking the readings. A fresh export ID does not make a recording independent. Different cuts, reprocessed values or phones can escape this check. Independent recordings with exactly the same readings can be rejected. Pick distinct runs and review the grouping yourself.
 - Each run uses both detectors and its own verified windows. The report adds event counts, durations, direction matrices, timing exclusions and integer sums of errors, offsets and receipt delays before calculating rates and means. A long run can contribute more events. Each activity uses its own exposure time. Intervals never cross windows or recordings. Unknown direction, held-back measurements, safety stops and zero denominators keep the [single-recording rules](#compare-against-a-detector).
 - JSON includes only aggregate results, algorithm versions, fixed settings and warning counts. The command omits keys, fingerprints, file names and individual times. Keep the results private. Exit 0 returns totals, 1 returns totals with detector warnings, 2 stops the entire batch and 130 means cancellation. An unknown iPhone attitude direction prevents the comparison.
-- The batch accepts up to 24 recordings including tuning, 2 GiB of ZIPs, 4 GiB expanded, and 16 million selected rows at the overlap check. It checks a 900-second time budget between stages and during overlap checks. Each individual comparison retains its own limits and runs in a private temporary directory.
+- The batch accepts up to 24 recordings including tuning, 2 GiB of ZIPs, 4 GiB expanded, and 16 million selected rows at the overlap check. Each comparison runs in a private temporary directory. Overlap checks, worksheet verification and both detectors share a 900-second batch budget. Each stage also checks its own time limit.
+- For [long Android reviews](#long-android-reviews), add `--long-android` to the command above. Every input must then be a standard Android ZIP, including tuning recordings. The batch keeps its total limits. The overlap check reads all three selected streams to the end and verifies their row counts, with a separate five-million-row limit for each detector's inputs. A mismatch in any recording stops the entire comparison. Use [backup verification](#check-a-transfer-and-a-second-copy) to check the complete archive.
 
 ### Compare against a detector
 

@@ -227,8 +227,8 @@ class DetectorComparison(unittest.TestCase):
             self.invoke(2)
         actual = paired.score
         for path in (self.review / "marks.csv", self.archive):
-            def modify(*args):
-                result = actual(*args)
+            def modify(*args, **kwargs):
+                result = actual(*args, **kwargs)
                 if args[1] == "gyroscope":
                     path.write_bytes(path.read_bytes() + b"\n")
                 return result
@@ -236,4 +236,5 @@ class DetectorComparison(unittest.TestCase):
             original = path.read_bytes()
             with patch.object(paired, "score", side_effect=modify):
                 self.invoke(2)
+            self.assertNotEqual(path.read_bytes(), original)
             path.write_bytes(original)

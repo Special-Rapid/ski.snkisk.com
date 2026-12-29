@@ -11,7 +11,7 @@ from zipfile import ZipFile
 import compare_detectors
 import evaluate_turns as evaluation
 from private_args import PrivateParser
-from replay import ATTITUDES, checked_session, replay
+from replay import ANDROID, ATTITUDES, checked_session, replay
 from session_quality import require
 from turn_candidates import GYRO_STREAMS
 from verify_backup import READ_ERRORS, identity, snapshot
@@ -85,21 +85,30 @@ def combine(results, key):
             "score": aggregate(scores)}
 
 
-def fingerprint(source, attitude, platform, remaining, deadline):
+def fingerprint(source, attitude, platform, remaining, deadline, *, expected=None):
     """Match replay inputs across new archive IDs and annotations. Retain no raw readings."""
     names = (attitude, "gravity", GYRO_STREAMS[platform])
     streams = {name: hashlib.sha256() for name in names}
+    counts = dict.fromkeys(names, 0)
     count = 0
-    for count, row in enumerate(replay(source, names), 1):
+
+    def checkpoint():
+        waveform.limit(time.monotonic() <= deadline)
+
+    for count, row in enumerate(replay(source, names, checkpoint=checkpoint), 1):
         waveform.limit(count <= remaining)
         if count % 1024 == 0:
-            waveform.limit(time.monotonic() <= deadline)
+            checkpoint()
+        if expected is not None:
+            counts[row.stream] += 1
+            require(counts[row.stream] <= expected[row.stream])
         # Ignore receipt time, signed zeros and equivalent quaternion signs.
         sign = 1
         if row.stream == attitude and next(v for v in row.values if v) < 0:
             sign = -1
         values = [sign * v if v else 0.0 for v in row.values]
         streams[row.stream].update(struct.pack(">Q" + "d" * len(values), row.measured_ns, *values))
+    require(expected is None or counts == expected)
     return tuple(streams[key].digest() for key in names), count
 
 
@@ -108,7 +117,7 @@ def file_state(path, review):
     return identity(path.stat()), compare_detectors.review_state(review) if review else None
 
 
-def compare(runs, tuning, attitude, timing, tolerance_ms):
+def compare(runs, tuning, attitude, timing, tolerance_ms, *, long_android=False):
     """A local run key groups captures of the same descent, even from different devices."""
     require(attitude in ATTITUDES and timing in ("threshold", "zero-crossing"))
     require(type(tolerance_ms) is int and 0 <= tolerance_ms <= 5000)
@@ -138,19 +147,28 @@ def compare(runs, tuning, attitude, timing, tolerance_ms):
         with path.open("rb") as source:
             require(identity(snapshot(path, source)) == original[0])
             step_end = min(deadline, time.monotonic() + waveform.MAX_RUNTIME)
-            waveform.check_directory(source, step_end)
+            waveform.check_directory(source, step_end, max_bytes=waveform.LONG_ANDROID_BYTES if long_android else None)
+            expected = None
             with ZipFile(source) as archive:
                 size = sum(item.file_size for item in archive.infolist())
                 expanded += size
-                waveform.limit(size <= waveform.MAX_EXPANDED and expanded <= MAX_EXPANDED)
-                metadata, _, duration, _, _ = checked_session(archive)
+                single_limit = waveform.LONG_ANDROID_EXPANDED if long_android else waveform.MAX_EXPANDED
+                waveform.limit(size <= single_limit and expanded <= MAX_EXPANDED)
+                metadata, end, duration, active, _ = checked_session(archive)
                 require(duration is not None and 0 < duration <= waveform.MAX_SPAN)
                 platform = platform or metadata["source"]
                 require(platform == metadata["source"])
+                if long_android:
+                    require(platform == ANDROID and metadata["schema"] == 1)
+                    counts = waveform.long_recording_counts(archive, active, end)
+                    # The overlap check must meet both detectors' limits, even for tuning inputs.
+                    expected = waveform.selected_counts(counts, [attitude])
+                    expected.update(waveform.selected_counts(counts, ["gravity", GYRO_STREAMS[platform]]))
+                    waveform.limit(sum(expected.values()) <= remaining)
                 key = metadata["session_id"]
                 require(key not in seen_ids)
                 seen_ids.add(key)
-            signature, count = fingerprint(source, attitude, platform, remaining, step_end)
+            signature, count = fingerprint(source, attitude, platform, remaining, step_end, expected=expected)
             remaining -= count
             require(signature not in seen_inputs)
             seen_inputs.add(signature)
@@ -159,11 +177,12 @@ def compare(runs, tuning, attitude, timing, tolerance_ms):
         if review:
             require(file_state(path, review) == original)
             results.append(compare_detectors.compare(path, review, attitude, timing, tolerance_ms,
-                                                       keep_sums=True))
+                                                       keep_sums=True, long_android=long_android, deadline=deadline))
             waveform.limit(time.monotonic() <= deadline)
 
     for (_, path, review), saved in zip(sources, initial):
         require(file_state(path, review) == saved)
+    waveform.limit(time.monotonic() <= deadline)
     return {"format": 1, "recordings": len(results), "tuning_excluded": len(tuning),
             "timing": timing, "tolerance_ms": tolerance_ms,
             "attitude": combine(results, "attitude"), "gravity_rate": combine(results, "gravity_rate"),
@@ -178,9 +197,12 @@ def main(argv=None):
     parser.add_argument("--attitude", required=True, choices=sorted(ATTITUDES))
     parser.add_argument("--timing", default="threshold", choices=("threshold", "zero-crossing"))
     parser.add_argument("--tolerance-ms", type=int, required=True)
+    parser.add_argument("--long-android", action="store_true",
+                        help="Allow larger standard Android ZIPs within the combined limits")
     args = parser.parse_args(argv)
     try:
-        report = compare(args.run, args.tuning, args.attitude, args.timing, args.tolerance_ms)
+        report = compare(args.run, args.tuning, args.attitude, args.timing, args.tolerance_ms,
+                         long_android=args.long_android)
         print(json.dumps(report, sort_keys=True, allow_nan=False))
         return int(report["review"])
     except waveform.LimitError:

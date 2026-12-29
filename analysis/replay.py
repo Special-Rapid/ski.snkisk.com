@@ -218,10 +218,10 @@ def replay(source, streams=None, order="measured", *, checkpoint=None):
     yield from _replay(source, streams, order, keep_reference=False, checkpoint=checkpoint)
 
 
-def attitude_samples(source, stream):
+def attitude_samples(source, stream, *, checkpoint=None):
     """Internal samples for the vertical rotation detector. Never serialize absolute attitude."""
     require(stream in ATTITUDES)
-    yield from _replay(source, [stream], "measured", keep_reference=True)
+    yield from _replay(source, [stream], "measured", keep_reference=True, checkpoint=checkpoint)
 
 
 def supported_streams(metadata):
