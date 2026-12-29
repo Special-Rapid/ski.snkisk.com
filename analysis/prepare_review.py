@@ -19,7 +19,7 @@ from replay import ANDROID, checked_session
 from session_quality import identity, require, snapshot, timeline
 from turn_candidates import table
 from waveform import (LONG_ANDROID_BYTES, LONG_ANDROID_EXPANDED, MAX_BYTES, MAX_EXPANDED, MAX_FILES,
-                      MAX_RUNTIME, LimitError, check_directory, limit, long_counts, save_report, seconds)
+                      MAX_RUNTIME, LimitError, check_directory, limit, long_recording_counts, save_report, seconds)
 
 
 INTERVALS = ("start_s", "end_s", "kind", "turn_count")
@@ -44,7 +44,7 @@ def recording(source, deadline, *, long_android=False):
         if long_android:
             require(metadata["source"] == ANDROID and metadata["schema"] == 1)
             # Worksheets use the timeline and hints only. The detector reads the selected channels.
-            long_counts(archive, active, (), end)
+            long_recording_counts(archive, active, end)
         if metadata["schema"] == 8:
             entries = iphone_intervals(archive, metadata, duration)
             return duration, [], list(hints(entries, []))
@@ -144,8 +144,8 @@ def read_review(directory, duration):
     return intervals, marks
 
 
-def prepare(source, output, review=None, *, long_android=False, archive_path=None):
-    deadline = time.monotonic() + MAX_RUNTIME
+def prepare(source, output, review=None, *, long_android=False, archive_path=None, deadline=float("inf")):
+    deadline = min(deadline, time.monotonic() + MAX_RUNTIME)
     if long_android and archive_path is not None:
         before = identity(snapshot(archive_path, source))
     duration, pauses, context = recording(source, deadline, long_android=long_android)

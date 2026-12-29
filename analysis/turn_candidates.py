@@ -174,12 +174,12 @@ def edge_gap(start, end, pauses):
     return end - start > GAP
 
 
-def detect(source, stream, timing="threshold", *, long_android=False):
+def detect(source, stream, timing="threshold", *, long_android=False, deadline=float("inf")):
     require(timing in ("threshold", "zero-crossing"))
     crossing = timing == "zero-crossing"
     use_rate = stream in GYRO_STREAMS.values()
     require(use_rate or stream in ATTITUDES)
-    deadline = time.monotonic() + MAX_RUNTIME
+    deadline = min(deadline, time.monotonic() + MAX_RUNTIME)
     names = ["gravity", stream] if use_rate else [stream]
     platform, _, duration, pauses, expected = select_with_counts(
         source, names, deadline, long_android=long_android)

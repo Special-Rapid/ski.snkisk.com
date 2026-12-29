@@ -13,6 +13,7 @@ import compare_runs as batch
 import prepare_review
 from test_compare_detectors import recording
 from test_gravity_turns import UP, rows, signed
+from test_long_turns import standard
 from test_replay import make, MS, PRIVATE
 from test_turn_candidates import data, STREAM
 
@@ -122,6 +123,88 @@ class Runs(unittest.TestCase):
         self.assertEqual(1, result["tuning_excluded"])
         self.assertEqual(1, result["recordings"])
         self.assertEqual(2, result["gravity_rate"]["score"]["reference_events"])
+
+    def standard_run(self, change=None, **options):
+        return self.run_input(standard(change), windows="0,1.5,turns,2\n1.5,1.6,safety,\n1.8,2,lift,\n", **options)
+
+    @staticmethod
+    def other_motion(files):
+        files["gyroscope.csv"] = files["gyroscope.csv"].replace(",ok,0 0 1", ",ok,0 0 1.1", 1)
+
+    def test_long_android_uses_same_scores_and_only_evaluates_reviewed_inputs(self):
+        first, other = self.standard_run(), self.standard_run(self.other_motion)
+        regular = self.invoke(first, other)
+        extra = ["--long-android"]
+        self.assertEqual(regular, self.invoke(first, other, extra=extra))
+        with patch.object(batch.waveform, "MAX_EXPANDED", 1):
+            self.invoke(first, other, expected=2)
+            self.assertEqual(regular, self.invoke(first, other, extra=extra))
+        single = self.invoke(first)
+        trial = self.invoke(first, tuning=[other[:2]], extra=extra)
+        self.assertEqual(dict(single, tuning_excluded=1), trial)
+        for method in ("attitude", "gravity_rate"):
+            self.assertEqual(4, regular[method]["score"]["detection"]["tp"])
+            self.assertEqual(2, trial[method]["score"]["detection"]["tp"])
+
+    def test_long_android_checks_reexports_and_tuning_rows_to_the_end(self):
+        first = self.standard_run()
+        extra = ["--long-android"]
+        same_key = (first[0], *self.standard_run(self.other_motion)[1:])
+        same_id = self.standard_run(self.other_motion, session=first[0])
+        for repeated in (same_key, same_id, self.standard_run()):
+            self.invoke(first, repeated, extra=extra, expected=2)
+            self.invoke(first, tuning=[repeated[:2]], extra=extra, expected=2)
+        for name in (STREAM, "gravity", "gyroscope"):
+            def shorten(files):
+                self.other_motion(files)
+                rows = files[name + ".csv"].splitlines(keepends=True)
+                files[name + ".csv"] = "".join(rows[:-1])
+
+            short = self.standard_run(shorten)
+            self.invoke(first, short, extra=extra, expected=2)
+            self.invoke(first, tuning=[short[:2]], extra=extra, expected=2)
+        phone = self.run_input(recording(ios=True))
+        self.invoke(phone, attitude="attitude", extra=extra, expected=2)
+
+    def test_long_limits_include_tuning_and_each_detectors_inputs(self):
+        first, other = self.standard_run(), self.standard_run(self.other_motion)
+        args = dict(extra=["--long-android"], tuning=[other[:2]])
+        with patch.object(batch, "MAX_ROWS", 540), patch.object(batch.waveform, "MAX_ROWS", 180):
+            self.invoke(first, **args)
+        for module, field, size in [(batch, "MAX_ROWS", 539), (batch.waveform, "MAX_ROWS", 179),
+                                    (batch, "MAX_RECORDINGS", 1), (batch, "MAX_EXPANDED", 1),
+                                    (batch, "MAX_COMPRESSED", other[1].stat().st_size)]:
+            with patch.object(module, field, size):
+                self.invoke(first, expected=2, **args)
+
+    def test_batch_passes_the_same_deadline_to_preparation_and_both_detectors(self):
+        first = self.standard_run()
+        detect = compare_detectors.turn_candidates
+        with patch.object(batch.time, "monotonic", return_value=40), patch.object(batch, "MAX_SECONDS", 20), \
+                patch.object(prepare_review, "prepare", wraps=prepare_review.prepare) as prepare, \
+                patch.object(detect, "detect", wraps=detect.detect) as run:
+            self.invoke(first, extra=["--long-android"])
+        self.assertEqual([60], [call.kwargs["deadline"] for call in prepare.call_args_list])
+        self.assertEqual([60, 60], [call.kwargs["deadline"] for call in run.call_args_list])
+
+    def test_expiry_or_tuning_change_during_evaluation_cancels_the_summary(self):
+        first, other = self.standard_run(), self.standard_run(self.other_motion)
+        original = prepare_review.prepare
+        for change in ("expire", "replace"):
+            now = [0]
+
+            def modify(*args, **kwargs):
+                result = original(*args, **kwargs)
+                if change == "expire":
+                    now[0] = batch.MAX_SECONDS + 1
+                else:
+                    other[1].write_bytes(first[1].read_bytes())
+                return result
+
+            with patch.object(batch.time, "monotonic", side_effect=lambda: now[0]), \
+                    patch.object(prepare_review, "prepare", side_effect=modify) as call:
+                self.invoke(first, tuning=[other[:2]], extra=["--long-android"], expected=2)
+                call.assert_called_once()
 
     def test_reissued_iphone_id_is_not_an_independent_run(self):
         first = self.run_input(recording(ios=True))

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 import evaluate_turns
 import prepare_review
@@ -11,7 +12,7 @@ from replay import ATTITUDES, TimelineError
 from session_quality import require
 import turn_candidates
 from verify_backup import READ_ERRORS, identity, snapshot
-from waveform import LimitError
+from waveform import LimitError, limit
 
 
 def review_state(directory):
@@ -20,10 +21,13 @@ def review_state(directory):
     return tuple(identity(path.stat()) for path in files)
 
 
-def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=False, *, long_android=False):
+def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=False, *,
+          long_android=False, deadline=float("inf")):
     source.seek(0)
-    settings, candidates, withheld = turn_candidates.detect(source, stream, timing, long_android=long_android)
+    settings, candidates, withheld = turn_candidates.detect(source, stream, timing, long_android=long_android,
+                                                            deadline=deadline)
     turn_candidates.save(output, settings, candidates, withheld)
+    limit(time.monotonic() <= deadline)
     result = evaluate_turns.compare(
         verified / "windows.csv", verified / "reference.csv", output / "predictions.csv",
         settings["algorithm"], tolerance_ms, output / "unavailable.csv", keep_sums=keep_sums,
@@ -31,10 +35,12 @@ def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=Fals
         receipts=[(event.confirmed_ns, event.last_receipt_ns) for event in candidates],
     )
     require(settings["duration_ns"] == result["duration_ns"])
+    limit(time.monotonic() <= deadline)
     return {"detector": settings, "score": result}
 
 
-def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False, long_android=False):
+def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False, long_android=False,
+            deadline=float("inf")):
     """Compile labels once and keep both sets of intermediate files private."""
     require(attitude in ATTITUDES and timing in ("threshold", "zero-crossing"))
     require(type(tolerance_ms) is int and 0 <= tolerance_ms <= 5000)
@@ -44,13 +50,13 @@ def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False,
         saved = identity(snapshot(archive, source))
         work = Path(directory)
         verified = work / "verified"
-        labels = prepare_review.prepare(source, verified, review, long_android=long_android)
+        labels = prepare_review.prepare(source, verified, review, long_android=long_android, deadline=deadline)
         first = score(source, attitude, timing, verified, work / "attitude", tolerance_ms, keep_sums,
-                      long_android=long_android)
+                      long_android=long_android, deadline=deadline)
         platform = first["detector"]["platform"]
         stream = turn_candidates.GYRO_STREAMS[platform]
         second = score(source, stream, timing, verified, work / "rate", tolerance_ms, keep_sums,
-                       long_android=long_android)
+                       long_android=long_android, deadline=deadline)
         require(second["detector"]["platform"] == platform)
         require(identity(snapshot(archive, source)) == saved and review_state(review) == original)
     return {

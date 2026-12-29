@@ -168,14 +168,19 @@ def select(source, requested, deadline):
     return select_with_counts(source, requested, deadline, long_android=False)[:4]
 
 
-def long_counts(archive, active, names, end):
-    """Check all declared counts. Callers must verify the selected counts while reading."""
+def long_recording_counts(archive, active, end):
+    """Validate the declared total without reading sensor rows."""
     require("events.csv" in archive.namelist())
     quality = read_json(archive, "recording-quality.json")
     counts = {name: quality[name]["count"] for name in active}
     require(all(type(n) is int and n >= 0 for n in counts.values()))
     require(type(end["samples"]) is int and sum(counts.values()) == end["samples"])
     limit(end["samples"] <= MAX_ANDROID_ROWS)
+    return counts
+
+
+def selected_counts(counts, names):
+    """Callers must verify the selected counts while reading."""
     limit(sum(counts[name] for name in names) <= MAX_ROWS)
     return {name: counts[name] for name in names}
 
@@ -203,7 +208,7 @@ def select_with_counts(source, requested, deadline, *, long_android):
         if long_android:
             require(platform == ANDROID and metadata["schema"] == 1)
             require(duration is not None and 0 < duration <= MAX_SPAN)
-            counts = long_counts(archive, active, names, end)
+            counts = selected_counts(long_recording_counts(archive, active, end), names)
         windows = []
         if platform == ANDROID:
             _, pauses = timeline(archive, end, set())
