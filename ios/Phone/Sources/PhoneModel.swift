@@ -356,6 +356,7 @@ final class HistoryModel: ObservableObject {
     private let store: SessionStore
     private var request: UUID?
     private var job: Task<SharedLog, Error>?
+    private var exportCompletion: Task<Void, Never>?
     @Published private var editing: SessionUse?
     private var checking: UUID?
     @Published private(set) var removal: RemovalPlan?
@@ -525,7 +526,11 @@ final class HistoryModel: ObservableObject {
         request = id
         error = nil
         preparing = ShareRequest(session: session, sensor: sensor, travelOnly: travelOnly)
+        // Cancellation frees the UI immediately. A previous worker can still acquire
+        // the store or return a file whose exclusive use ends only when discarded.
+        let previous = exportCompletion
         let worker = Task.detached(priority: .userInitiated) { [store] in
+            await previous?.value
             do {
                 return try store.export(session, sensor: sensor, recovering: recovering,
                                         plan: plan, travelOnly: travelOnly)
@@ -535,12 +540,13 @@ final class HistoryModel: ObservableObject {
             }
         }
         job = worker
-        Task { [weak self] in
+        exportCompletion = Task { [weak self] in
             let result = await worker.result
             guard let self, self.request == id else {
                 if case .success(let file) = result { file.discard() }
                 return
             }
+            self.exportCompletion = nil
             self.preparing = nil
             self.job = nil
             self.request = nil
