@@ -114,8 +114,26 @@ final class PhoneModel: ObservableObject {
         else { plannedSpace = .unknown }
     }
 
+    @Published var preset: PresetEditor?
+
+    var currentSettings: MotionPreset { MotionPreset(hz: rate, sensors: selectedSensors) }
+
+    func editPreset() {
+        guard canRequest, preset == nil else { return }
+        preset = PresetEditor(selection: currentSettings, supported: supportedSensors)
+    }
+
+    func applyPreset(_ editor: PresetEditor, selection: MotionPreset) {
+        guard preset === editor, canRequest, editor.current == currentSettings, editor.applicable == selection,
+              selection.valid, Set(selection.sensors).isSubset(of: supportedSensors) else { return }
+        preset = nil
+        rate = selection.hz
+        selectedSensors = Set(selection.sensors)
+    }
+
     func select(_ hz: Int) {
         guard !testing, phase == .idle, [25, 50, 100].contains(hz) else { return }
+        preset = nil
         rate = hz
     }
 
@@ -126,6 +144,7 @@ final class PhoneModel: ObservableObject {
 
     func choose(_ sensor: RawSensor, enabled: Bool) {
         guard !testing, foreground, available, supportedSensors.contains(sensor), phase == .idle else { return }
+        preset = nil
         if enabled { selectedSensors.insert(sensor) }
         else { selectedSensors.remove(sensor) }
     }
@@ -176,6 +195,7 @@ final class PhoneModel: ObservableObject {
 
     private func beginAccess(_ kind: AccessKind) -> UUID {
         let id = UUID()
+        preset = nil
         accessID = id
         checking = kind
         if kind == .travel { travelTimedOut = false }
@@ -212,6 +232,7 @@ final class PhoneModel: ObservableObject {
     }
 
     func setActive(_ active: Bool) {
+        if !active { preset = nil }
         foreground = active
         if active {
             refreshAccess()
@@ -231,6 +252,7 @@ final class PhoneModel: ObservableObject {
         guard !testing, !checkingAccess, foreground, available, phase == .idle else { return }
         trialResult = nil
         trialProgress = TrialProgress()
+        preset = nil
         testing = true
         trial = MotionTrial(source: makeSource(), hz: rate) { [weak self] progress in
             self?.trialProgress = progress
@@ -263,6 +285,7 @@ final class PhoneModel: ObservableObject {
         result = nil
         progress = nil
         startFailure = nil
+        preset = nil
         phase = .preparing
 
         Task { [weak self, store, rate, makeSource, storage, placement, recordingApp, selectedSensors] in

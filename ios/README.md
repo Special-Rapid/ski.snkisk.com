@@ -33,6 +33,14 @@ The engine can request [accelerometer measurements](https://developer.apple.com/
 - Unsupported hardware, a sensor error, two seconds without a receipt, 256 outstanding writes when another sample arrives, a known capacity below 96 MiB or a write failure stop only the extra stream. All files still share the same device and free space. The main capture keeps its own lower limit.
 - Stopping closes both inputs. The callback waits for accepted writes and finalization on both queues. Check the optional status independently of the four processed streams. The seven-file export excludes the accelerometer, its summary and the opt-in flag.
 
+### Saved sensor settings
+
+Open 頻度とセンサーを保存・呼び出し while idle to keep one [preset](Phone/Sources/MotionPreset.swift) on this phone. Save or replace the requested frequency (25, 50 or 100 Hz) and the selected independent accelerometer, gyroscope and magnetometer. To recall them, compare the two selections and confirm 保存した設定を使う. The confirmation lists the frequency and supported inputs that will be used. Unavailable inputs are named before confirmation and left out. Erasing a preset leaves the current selection intact.
+
+The app never recalls a preset automatically. It never saves or restores placement, display, location, altitude or permission choices from it. The active frequency and selected channels are still reflected in the recording as usual. The estimate updates with the selection. The preset lives in `motion-preset.json` under the backup-excluded records root, outside every session and ZIP.
+
+A separate actor checks the displayed revision before replacing a saved preset or erasing it. Local writes use atomic replacement. A changed file blocks recall until it is reloaded. A malformed small file can be cleared or replaced after confirmation. A file over 1 KiB or an I/O failure disables the preset operation. Manual recording remains available. Leaving the foreground, starting a trial, recording or changing a sensor selection invalidates a pending recall.
+
 ### Independent sensor capture
 
 Under 今回だけ追加する測定, select any combination of supported inputs. These settings reset on stop, start failure or leaving the active scene. Additional channels use more storage and power. Nearby objects can affect magnetic measurements and the readings may reveal details about the surroundings. The [phone tests](Tests/Phone/SensorOptionsChecks.swift) cover concurrent selection and partial failure.

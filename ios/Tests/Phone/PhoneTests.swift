@@ -439,6 +439,7 @@ struct PhoneTests {
         try await verifyStorage(store)
         try await checkTrials(store)
         try await checkAcceleration(store)
+        try await checkPresets(store)
         try await checkSensorOptions(store)
         try await checkAltitude(store)
         try await checkTravel(store)
