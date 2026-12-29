@@ -18,6 +18,7 @@ else:
 
 SECOND = 1_000_000_000
 GAP = SECOND // 4
+RECEIPT_REFERENCE_NS = 250_000_000
 MAX_ROW_BYTES = 8192
 MAX_COLUMNS = 32
 SENSORS = (
@@ -344,6 +345,11 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
     recording = [RecordingInterval(item, name) for item in plan]
     intervals = [Interval(start, end) for start, end in windows]
     starts = [interval.start for interval in intervals]
+    # Use the same first longest window as the checklist. Membership follows
+    # measurement time even if the callback arrives after the screen wakes.
+    selected = max(intervals, key=lambda part: part.end - part.start, default=None) if include_span else None
+    screen_max_delay = None
+    screen_late = screen_early = 0
     anchor = number(metadata["start_ns"])
     anchor_utc = instant(metadata["start_utc"])
     anchor_elapsed = 0
@@ -409,6 +415,13 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         index = bisect_right(starts, t) - 1
         if index >= 0 and t < intervals[index].end:
             intervals[index].sample(t)
+            if intervals[index] is selected:
+                if delay < 0:
+                    screen_early += 1
+                else:
+                    screen_late += delay > RECEIPT_REFERENCE_NS
+                    if screen_max_delay is None or delay > screen_max_delay:
+                        screen_max_delay = delay
     if progress is not None:
         progress(count % 8192)
     if pauses.starts:
@@ -443,6 +456,10 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
                         and not {"outside_session", "sample_during_pause"} & issues else None),
         "segments": segments,
         "screen_off": [item.report(include_span=include_span) for item in intervals],
+        **({"screen_receipt_delay": {
+            "maximum_ns": screen_max_delay, "reference_ns": RECEIPT_REFERENCE_NS,
+            "above_reference": screen_late, "early": screen_early,
+        }} if selected is not None else {}),
         "issues": sorted(issues),
     }
 

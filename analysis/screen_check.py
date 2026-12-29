@@ -32,6 +32,7 @@ def stream_detail(item, requested):
         "within_gap_limit": window.get("within_gap_limit"),
         "requested_hz": requested if stable else None,
         "sample_span_ns": span, "fraction_of_request": ratio,
+        "receipt_delay": item.get("screen_receipt_delay"),
         "whole_session_early_receipts": item["early_receipts"],
         "whole_session_issues": item["issues"],
     }
@@ -215,6 +216,13 @@ def show(report):
             if item["within_gap_limit"] is False:
                 detail += "　250 ms超または受信なし"
             print(f"{name}　{rate}　{longest}　{item['whole_session_early_receipts']}件{detail}")
+            delay = item.get("receipt_delay")
+            if delay is not None:
+                ns = delay["maximum_ns"]
+                maximum = "不明" if ns is None else f"{ns / 1e6:.6f}".rstrip("0").rstrip(".") + " ms"
+                reference = delay["reference_ns"] // 1_000_000
+                print(f"　消灯中の受信遅れ（参考）　最大 {maximum}　{reference} ms超 {delay['above_reference']}件"
+                      f"　受信先行 {delay['early']}件")
         for name, state in screen["inactive"].items():
             print(name, "非対応" if state == "unsupported" else "登録失敗")
         for name in screen["unknown_rate"]:

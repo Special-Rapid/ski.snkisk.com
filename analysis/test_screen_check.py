@@ -92,6 +92,53 @@ class ScreenCheckTests(unittest.TestCase):
             plain = quality.inspect(source)["streams"]["accelerometer"]["screen_off"][0]
             self.assertNotIn("sample_span_ns", plain)
 
+    @patch.object(check, "MIN_DURATION", 2 * quality.SECOND)
+    def test_delivery_reference_is_strict_and_does_not_change_coverage_or_exit(self):
+        def batch(rows, files):
+            # Preserve receipt order while the sensor continues sampling every 20 ms.
+            rows[0]["received_elapsed_ns"] = 250_000_000
+            for row in rows[1:14]:
+                row["received_elapsed_ns"] = 270_000_001
+
+        self.path.write_bytes(trial(extra=batch))
+        with patch.object(check, "compare", return_value={"status": "identical", "filesystem": "different"}):
+            report = json.loads(self.run_check("--copy", self.other, "--json", expected=0))
+        self.assertFalse(report["needs_review"])
+        for item in report["screen_off"]["streams"].values():
+            self.assertEqual(item["max_gap_ns"], 20_000_000)
+            self.assertEqual(item["receipt_delay"], {
+                "maximum_ns": 250_000_001, "reference_ns": 250_000_000, "above_reference": 1, "early": 0,
+            })
+        self.assertIn("最大 250.000001 ms　250 ms超 1件", self.run_check())
+        with self.path.open("rb") as source:
+            plain = quality.inspect(source)["streams"]["accelerometer"]
+            self.assertNotIn("screen_receipt_delay", plain)
+
+    def test_delivery_uses_measurement_time_and_first_longest_window(self):
+        # Measurements at 200 and 300 ms qualify. Both arrive after wake.
+        events = [(200, "screen_off"), (400, "screen_on"), (800, "screen_off"), (1000, "screen_on")]
+        arrivals = [0, 490, 500, 510, 770, 780, 790, 800, 1250, 1250, 1250, 1250, 1250]
+        self.path.write_bytes(trial(duration=1300, step=100, events=events, receive=arrivals + [1300]))
+        screen = json.loads(self.run_check("--json"))["screen_off"]
+        item = screen["streams"]["gyroscope"]
+        self.assertEqual(item["samples"], 2)
+        self.assertEqual(item["receipt_delay"]["maximum_ns"], 300_000_000)
+        self.assertEqual(item["receipt_delay"]["above_reference"], 1)
+
+    def test_delivery_distinguishes_early_empty_and_zero(self):
+        events = [(100, "screen_off"), (200, "screen_on")]
+        for received, maximum, early in [(99, None, 1), (100, 0, 0)]:
+            self.path.write_bytes(trial(duration=300, step=100, events=events, receive=[0, received, 200, 300]))
+            item = json.loads(self.run_check("--json"))["screen_off"]["streams"]["accelerometer"]
+            self.assertEqual(item["receipt_delay"]["maximum_ns"], maximum)
+            self.assertEqual(item["receipt_delay"]["early"], early)
+            self.assertEqual(item["receipt_delay"]["above_reference"], 0)
+            self.assertIn("最大 不明" if early else "最大 0 ms", self.run_check())
+        self.path.write_bytes(trial(duration=300, step=100, events=[(110, "screen_off"), (120, "screen_on")]))
+        item = json.loads(self.run_check("--json"))["screen_off"]["streams"]["accelerometer"]
+        self.assertEqual(item["samples"], 0)
+        self.assertIsNone(item["receipt_delay"]["maximum_ns"])
+
     def test_short_recording_and_missing_copy(self):
         report = json.loads(self.run_check("--json", "--progress"))
         self.assertEqual(report["needs_review"], ["screen_off", "copy"])
@@ -127,6 +174,7 @@ class ScreenCheckTests(unittest.TestCase):
 
     def test_pause_splits_interval_and_rate_changes_disable_comparison(self):
         def trim(rows, files):
+            rows[0]["received_elapsed_ns"] = 10_000_000
             rows[:] = [r for r in rows if not 500_000_000 <= r["session_elapsed_ns"] < 1_000_000_000]
             for index, row in enumerate(rows, 1):
                 row["sequence"] = index
@@ -139,6 +187,7 @@ class ScreenCheckTests(unittest.TestCase):
         self.assertEqual(screen["longest_ns"], quality.SECOND)
         self.assertEqual(screen["unknown_rate"], list(check.PRIMARY))
         self.assertIsNone(screen["streams"]["gyroscope"]["fraction_of_request"])
+        self.assertEqual(screen["streams"]["gyroscope"]["receipt_delay"]["maximum_ns"], 0)
 
     def test_early_receipts_gaps_and_unavailable_telemetry(self):
         self.path.write_bytes(trial(step=400, receive=[0, 399, 800, 1200, 1600, 2000]))
@@ -169,6 +218,7 @@ class ScreenCheckTests(unittest.TestCase):
         report = json.loads(self.run_check("--json"))
         self.assertEqual(report["screen_off"]["longest_ns"], 0)
         self.assertIsNone(report["screen_off"]["streams"]["accelerometer"]["samples"])
+        self.assertIsNone(report["screen_off"]["streams"]["accelerometer"]["receipt_delay"])
 
     def test_changed_or_unreadable_input_has_no_partial_result(self):
         with patch.object(check, "identity", side_effect=[(1,), (2,)]):
