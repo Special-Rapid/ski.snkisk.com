@@ -9,14 +9,13 @@ from zipfile import ZipFile
 
 import device_report
 from private_args import PrivateParser
-from session_quality import SECOND, excess_ms, instant, number, read_csv, read_json, require, timeline
+from session_quality import PRIMARY, SECOND, excess_ms, instant, number, read_csv, read_json, require, timeline
 from verify_backup import (MAX_BYTES, READ_ERRORS, Progress, compare, identity,
                            recording, snapshot)
 from waveform import LimitError, limit
 
 
 MIN_DURATION = 1800 * SECOND
-PRIMARY = ("accelerometer", "gyroscope")
 MIN_NUMERATOR, MIN_DENOMINATOR = 4, 5
 
 
@@ -85,11 +84,41 @@ def clock_changes(source, deadline):
         return {"status": "invalid"}
 
 
+def window_rate(window):
+    span = window.get("sample_span_ns")
+    return (window["count"] - 1) * SECOND / span if span else None
+
+
+def interval_detail(quality):
+    """Reuse the measurement windows. Device evidence covers only the first longest one."""
+    for index, interval in enumerate(quality["screen_segments"]):
+        segment = interval["segment"]
+        streams = {}
+        for name in PRIMARY:
+            item = quality["streams"].get(name)
+            if item is None:
+                continue
+            window = item["screen_off"][index]
+            state = item["segments"][segment]["state"] if segment is not None else "unknown"
+            if state == "observed":
+                if {"clock_inconsistent", "non_increasing_time", "sample_during_pause"}.intersection(item["issues"]):
+                    state = "inconsistent"
+                elif not window["count"]:
+                    state = "empty"
+            streams[name] = {
+                "state": state, "samples": window["count"],
+                "measured_hz": window_rate(window) if state == "observed" else None,
+                "max_gap_ns": window["max_gap_including_edges_ns"] if state == "observed" else None,
+                "receipt_delay": window["receipt_delay"] if state == "observed" else None,
+            }
+        yield dict(interval, streams=streams)
+
+
 def stream_detail(item, requested):
     windows = item["screen_off"]
     window = max(windows, key=lambda w: w["duration_ns"], default={})
     span = window.get("sample_span_ns")
-    measured = (window["count"] - 1) * SECOND / span if span else None
+    measured = window_rate(window)
     rates = {segment["requested_hz"] for segment in item["segments"]}
     stable = requested in (25, 50, 100) and rates == {requested}
     ratio = measured / requested if measured is not None and stable and not item["issues"] else None
@@ -181,7 +210,7 @@ def observed_screen(source, duration, deadline):
     return "observed" if off else "unknown"
 
 
-def trial(path, copy=None, verbose=False):
+def trial(path, copy=None, verbose=False, *, intervals=False):
     progress = Progress(verbose)
     require(path.is_file())
     with path.open("rb") as source:
@@ -198,6 +227,8 @@ def trial(path, copy=None, verbose=False):
         }
         if "quality" in captured:
             report["screen_off"] = screen_detail(captured["quality"])
+            if intervals:
+                report["screen_off"]["intervals"] = list(interval_detail(captured["quality"]))
         report["clock_changes"] = clock_changes(source, progress.deadline)
         report["device"] = device_detail(source)
         if "screen_off" in report:
@@ -286,6 +317,42 @@ def show_outside_times(outside):
         print(f"　　{label}　" + "　".join(parts))
 
 
+def show_delay(delay):
+    ns = delay["maximum_ns"]
+    maximum = "不明" if ns is None else f"{ns / 1e6:.6f}".rstrip("0").rstrip(".") + " ms"
+    reference = delay["reference_ns"] // 1_000_000
+    print(f"　消灯中の受信遅れ（参考）　最大 {maximum}　{reference} ms超 {delay['above_reference']}件"
+          f"　受信先行 {delay['early']}件")
+
+
+def show_intervals(intervals):
+    print("消灯区間ごとの測定（参考）")
+    if not intervals:
+        print("確認できる消灯区間がありません。")
+        return
+    labels = {"accelerometer": "加速度", "gyroscope": "角速度"}
+    reasons = {"registration_failed": "再登録失敗", "inconsistent": "時刻や登録に矛盾あり",
+               "unknown": "記録設定が不明", "empty": "測定なし"}
+    for index, item in enumerate(intervals, 1):
+        segment = item["segment"]
+        phase = "記録区間不明" if segment is None else ("開始後" if segment == 0 else f"再開{segment}回目")
+        setting = f'{item["requested_hz"]} Hz' if item["requested_hz"] else "不明"
+        print(f'消灯{index}　{item["duration_ns"] / SECOND:.3f} 秒　{phase}　指定 {setting}')
+        for name, label in labels.items():
+            stream = item["streams"].get(name)
+            if stream is None:
+                print(f"　{label}　記録対象外")
+                continue
+            summary = f'　{label}　{stream["samples"]}件'
+            if stream["state"] != "observed":
+                print(summary, reasons[stream["state"]])
+                continue
+            measured = stream["measured_hz"]
+            rate = f"{measured:.8g} Hz" if measured is not None else "不明"
+            print(f'{summary}　実測 {rate}　最大間隔 {stream["max_gap_ns"] / 1e6:.2f} ms（端を含む）')
+            show_delay(stream["receipt_delay"])
+
+
 def show(report):
     attention = "、".join(SECTIONS[key] for key in report["needs_review"])
     print(f"要確認　{attention}" if attention else "集計上の要確認項目はありません")
@@ -328,17 +395,15 @@ def show(report):
             print(f"{name}　{rate}　{longest}　{item['whole_session_early_receipts']}件{detail}")
             delay = item.get("receipt_delay")
             if delay is not None:
-                ns = delay["maximum_ns"]
-                maximum = "不明" if ns is None else f"{ns / 1e6:.6f}".rstrip("0").rstrip(".") + " ms"
-                reference = delay["reference_ns"] // 1_000_000
-                print(f"　消灯中の受信遅れ（参考）　最大 {maximum}　{reference} ms超 {delay['above_reference']}件"
-                      f"　受信先行 {delay['early']}件")
+                show_delay(delay)
             show_outside_times(item["whole_session_outside_times"])
         for name, state in screen["inactive"].items():
             print(name, "非対応" if state == "unsupported" else "登録失敗")
         for name in screen["unknown_rate"]:
             if name not in screen["streams"] and name not in screen["inactive"]:
                 print(name, "対象に含まれていません")
+        if "intervals" in screen:
+            show_intervals(screen["intervals"])
     else:
         print("消灯中の測定を確認できません。中断した記録は原本を残してください。")
     device = report["device"]
@@ -355,10 +420,11 @@ def main(argv=None):
     parser.add_argument("archive", type=Path, help="Android standard ZIP for the indoor screen-off trial")
     parser.add_argument("--copy", type=Path, help="Existing second copy to compare")
     parser.add_argument("--progress", action="store_true")
+    parser.add_argument("--intervals", action="store_true", help="Show primary measurements and delivery for each screen-off interval")
     parser.add_argument("--json", action="store_true", help="Print a machine-readable summary")
     args = parser.parse_args(argv)
     try:
-        report = trial(args.archive, args.copy, args.progress)
+        report = trial(args.archive, args.copy, args.progress, intervals=args.intervals)
         if args.json:
             print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
         else:

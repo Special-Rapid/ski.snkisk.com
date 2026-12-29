@@ -40,6 +40,34 @@ def trial(duration=2000, step=20, extra=None, thermal="none", events=None, inter
                    events=events if events is not None else [(0, "screen_off")], **kwargs).getvalue()
 
 
+def keep_measurements(rows, files, include):
+    rows[:] = [row for row in rows if include(row["session_elapsed_ns"] // 1_000_000)]
+    for index, row in enumerate(rows, 1):
+        row["sequence"] = index
+    files["end.json"]["samples"] = len(rows)
+    files["recording-quality.json"]["accelerometer"]["count"] = len(rows)
+
+
+def mixed_trial(*, batch=False):
+    def change(rows, files):
+        files["metadata.json"]["requested_hz"] = 25
+        files["end.json"].update(rate_changes=2, final_requested_hz=50)
+        keep_measurements(rows, files, lambda ms: (ms < 400 and ms % 40 == 0) or
+                          700 <= ms < 1100 or (ms >= 1300 and ms % 20 == 0))
+        if batch:
+            for row in rows:
+                t = row["session_elapsed_ns"]
+                if t == 700_000_000:
+                    row["received_elapsed_ns"] = 950_000_000
+                elif 710_000_000 <= t <= 960_000_000:
+                    row["received_elapsed_ns"] = 960_000_001
+
+    events = [(0, "screen_off"), (400, "pause"), (500, "screen_on"), (600, "screen_off"),
+              (700, "resume"), (700, "rate_100hz"), (1100, "pause"), (1300, "resume"),
+              (1300, "rate_50hz"), (1900, "screen_on")]
+    return trial(step=10, events=events, extra=change)
+
+
 class ScreenCheckTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -263,6 +291,7 @@ class ScreenCheckTests(unittest.TestCase):
         with self.path.open("rb") as source:
             plain = quality.inspect(source)["streams"]["accelerometer"]
             self.assertNotIn("screen_receipt_delay", plain)
+            self.assertNotIn("receipt_delay", plain["screen_off"][0])
 
     def test_delivery_uses_measurement_time_and_first_longest_window(self):
         # Measurements at 200 and 300 ms qualify. Both arrive after wake.
@@ -274,6 +303,11 @@ class ScreenCheckTests(unittest.TestCase):
         self.assertEqual(item["samples"], 2)
         self.assertEqual(item["receipt_delay"]["maximum_ns"], 300_000_000)
         self.assertEqual(item["receipt_delay"]["above_reference"], 1)
+        first, second = self.intervals()
+        self.assertEqual(first["streams"]["gyroscope"]["receipt_delay"], item["receipt_delay"])
+        self.assertEqual(second["streams"]["gyroscope"]["receipt_delay"], {
+            "maximum_ns": 450_000_000, "reference_ns": 250_000_000, "above_reference": 2, "early": 0,
+        })
 
     def test_delivery_distinguishes_early_empty_and_zero(self):
         events = [(100, "screen_off"), (200, "screen_on")]
@@ -283,11 +317,15 @@ class ScreenCheckTests(unittest.TestCase):
             self.assertEqual(item["receipt_delay"]["maximum_ns"], maximum)
             self.assertEqual(item["receipt_delay"]["early"], early)
             self.assertEqual(item["receipt_delay"]["above_reference"], 0)
+            sample = self.intervals()[0]["streams"]["accelerometer"]
+            self.assertEqual(sample["receipt_delay"], item["receipt_delay"])
+            self.assertIsNone(sample["measured_hz"])
             self.assertIn("最大 不明" if early else "最大 0 ms", self.run_check())
         self.path.write_bytes(trial(duration=300, step=100, events=[(110, "screen_off"), (120, "screen_on")]))
         item = json.loads(self.run_check("--json"))["screen_off"]["streams"]["accelerometer"]
         self.assertEqual(item["samples"], 0)
         self.assertIsNone(item["receipt_delay"]["maximum_ns"])
+        self.assertIsNone(self.intervals()[0]["streams"]["accelerometer"]["receipt_delay"])
 
     def test_short_recording_and_missing_copy(self):
         report = json.loads(self.run_check("--json", "--progress"))
@@ -325,11 +363,7 @@ class ScreenCheckTests(unittest.TestCase):
     def test_pause_splits_interval_and_rate_changes_disable_comparison(self):
         def trim(rows, files):
             rows[0]["received_elapsed_ns"] = 10_000_000
-            rows[:] = [r for r in rows if not 500_000_000 <= r["session_elapsed_ns"] < 1_000_000_000]
-            for index, row in enumerate(rows, 1):
-                row["sequence"] = index
-            files["end.json"]["samples"] = len(rows)
-            files["recording-quality.json"]["accelerometer"]["count"] = len(rows)
+            keep_measurements(rows, files, lambda ms: not 500 <= ms < 1000)
 
         self.path.write_bytes(trial(events=[(0, "screen_off"), (500, "pause"), (1000, "resume"),
                                            (1000, "rate_25hz")], extra=trim))
@@ -338,6 +372,109 @@ class ScreenCheckTests(unittest.TestCase):
         self.assertEqual(screen["unknown_rate"], list(check.PRIMARY))
         self.assertIsNone(screen["streams"]["gyroscope"]["fraction_of_request"])
         self.assertEqual(screen["streams"]["gyroscope"]["receipt_delay"]["maximum_ns"], 0)
+
+    def intervals(self):
+        regular = json.loads(self.run_check("--json"))
+        detailed = json.loads(self.run_check("--intervals", "--json"))
+        intervals = detailed["screen_off"].pop("intervals")
+        self.assertEqual(detailed, regular)
+        return intervals
+
+    def test_off_intervals_follow_resumes_without_changing_the_checklist(self):
+        self.path.write_bytes(mixed_trial())
+        intervals = self.intervals()
+        self.assertEqual([part["segment"] for part in intervals], [0, 1, 2])
+        self.assertEqual([part["duration_ns"] for part in intervals], [400_000_000, 400_000_000, 600_000_000])
+        for part, hz, count in zip(intervals, (25, 100, 50), (10, 40, 30)):
+            self.assertEqual(part["requested_hz"], hz)
+            for name in check.PRIMARY:
+                self.assertEqual(part["streams"][name], {
+                    "state": "observed", "samples": count, "measured_hz": hz, "max_gap_ns": quality.SECOND // hz,
+                    "receipt_delay": {"maximum_ns": 0, "reference_ns": 250_000_000, "above_reference": 0, "early": 0},
+                })
+            self.assertNotIn("device_observation", part)
+        default = self.run_check()
+        self.assertNotIn("消灯区間ごとの測定", default)
+        self.assertIn("頻度比は不明", default)
+        text = self.run_check("--intervals")
+        self.assertIn("再開1回目　指定 100 Hz", text)
+        self.assertIn("加速度　40件　実測 100 Hz　最大間隔 10.00 ms", text)
+        self.assertIn("角速度　30件　実測 50 Hz", text)
+
+    def test_delay_only_in_shorter_interval_after_resume_does_not_change_longest(self):
+        self.path.write_bytes(mixed_trial(batch=True))
+        intervals = self.intervals()
+        screen = json.loads(self.run_check("--json"))["screen_off"]
+        for name in check.PRIMARY:
+            delays = [part["streams"][name]["receipt_delay"] for part in intervals]
+            self.assertEqual(delays[0], delays[2])
+            self.assertEqual(delays[2], screen["streams"][name]["receipt_delay"])
+            self.assertEqual(delays[2]["maximum_ns"], 0)
+            self.assertEqual(delays[1], {
+                "maximum_ns": 250_000_001, "reference_ns": 250_000_000, "above_reference": 1, "early": 0,
+            })
+            self.assertEqual(intervals[1]["streams"][name]["max_gap_ns"], 10_000_000)
+        late = "最大 250.000001 ms　250 ms超 1件"
+        self.assertNotIn(late, self.run_check())
+        self.assertEqual(self.run_check("--intervals").count(late), 2)
+
+    def test_individual_intervals_count_exact_boundaries_and_shorter_gaps(self):
+        def change(rows, files):
+            keep_measurements(rows, files, lambda ms: not 1100 <= ms < 1400)
+
+        events = [(0, "screen_off"), (500, "screen_on"), (500, "screen_off"), (1000, "screen_on"),
+                  (1000, "screen_off"), (1450, "screen_on"), (1600, "screen_off"), (1610, "screen_on")]
+        self.path.write_bytes(trial(events=events, extra=change))
+        intervals = self.intervals()
+        self.assertEqual([part["segment"] for part in intervals], [0] * 4)
+        samples = [part["streams"]["gyroscope"] for part in intervals]
+        self.assertEqual([item["samples"] for item in samples], [25, 25, 8, 1])
+        self.assertEqual(samples[2]["max_gap_ns"], 320_000_000)
+        self.assertIsNone(samples[3]["measured_hz"])
+        self.assertEqual(samples[3]["max_gap_ns"], 10_000_000)
+        self.assertIn("実測 不明", self.run_check("--intervals"))
+
+    def test_missing_or_untrustworthy_measurements_do_not_get_rates(self):
+        def stop(rows, files):
+            keep_measurements(rows, files, lambda ms: ms < 500)
+
+        events = [(0, "screen_off"), (500, "pause"), (1000, "resume"), (1000, "resume_failed_gyroscope")]
+        self.path.write_bytes(trial(events=events, extra=stop))
+        after = self.intervals()[1]["streams"]
+        self.assertEqual(after["accelerometer"]["state"], "empty")
+        self.assertEqual(after["gyroscope"]["state"], "registration_failed")
+        self.assertIn("再登録失敗", self.run_check("--intervals"))
+        for item in after.values():
+            self.assertIsNone(item["measured_hz"])
+            self.assertIsNone(item["max_gap_ns"])
+            self.assertIsNone(item["receipt_delay"])
+
+        for order in (0, 1):
+            def reorder(rows, files):
+                rows[2] = dict(rows[order], sequence=3)
+
+            self.path.write_bytes(trial(extra=reorder))
+            item = self.intervals()[0]["streams"]["accelerometer"]
+            self.assertEqual(item["state"], "inconsistent")
+            self.assertIsNone(item["measured_hz"])
+            self.assertIsNone(item["max_gap_ns"])
+            self.assertIsNone(item["receipt_delay"])
+
+    def test_unknown_segment_and_old_or_unavailable_frequency(self):
+        self.path.write_bytes(trial(events=[(0, "screen_off"), (200, "rate_25hz")]))
+        item = self.intervals()[0]
+        self.assertIsNone(item["requested_hz"])
+        self.assertIsNone(item["segment"])
+        self.assertIsNone(item["streams"]["accelerometer"]["measured_hz"])
+        self.assertIsNone(item["streams"]["accelerometer"]["receipt_delay"])
+        self.assertIn("記録設定が不明", self.run_check("--intervals"))
+        self.path.write_bytes(trial(extra=lambda rows, files: files["metadata.json"].pop("requested_hz")))
+        item = self.intervals()[0]
+        self.assertIsNone(item["requested_hz"])
+        self.assertEqual(item["streams"]["accelerometer"]["measured_hz"], 50)
+        self.path.write_bytes(trial(events=[]))
+        self.assertEqual(self.intervals(), [])
+        self.assertIn("確認できる消灯区間がありません", self.run_check("--intervals"))
 
     def test_early_receipts_gaps_and_unavailable_telemetry(self):
         self.path.write_bytes(trial(step=400, receive=[0, 399, 800, 1200, 1600, 2000]))
