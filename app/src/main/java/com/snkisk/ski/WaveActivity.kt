@@ -4,7 +4,6 @@ import android.app.Activity
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.format.DateFormat
-import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -51,6 +50,17 @@ class WaveActivity : Activity() {
             it.setPadding(0, dp(5), 0, dp(4))
             addView(it)
         }
+
+    private fun LinearLayout.range(sp: Int, color: Int, bold: Boolean, vararg choices: String) {
+        val label = WaveRange(this@WaveActivity).apply {
+            bind(choices.toList())
+            textSize = sp.toFloat()
+            setTextColor(color)
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(5), 0, dp(4))
+        }
+        addView(label, LinearLayout.LayoutParams(-1, -2))
+    }
 
     private fun LinearLayout.row() = LinearLayout(this@WaveActivity).also {
         addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
@@ -150,7 +160,7 @@ class WaveActivity : Activity() {
         sensor = selected
         top.removeAllViews()
         top.label(DateFormat.format("MM/dd HH:mm:ss", report.session.startMs).toString() +
-            "　記録 " + seconds(report.session.durationNs) + " 秒")
+            "　記録 " + seconds(report.session.durationNs) + "\u00a0秒")
         val choices = top.row()
         for (item in report.waveChoices()) {
             choices.choice(item.label, item == selected) {
@@ -213,8 +223,8 @@ class WaveActivity : Activity() {
         controls(index, selected)
         val acceleration = selected == MotionSensors.ACCELERATION
         val unit = if (acceleration) "m/s²" else "rad/s"
-        val scope = if (section < 0) "開始から ${seconds(wave.start)}〜${seconds(wave.end)} 秒" else "この区間"
-        graph.label("$scope　${wave.samples} 件", 16, ink, true)
+        val scope = if (section < 0) "開始から ${seconds(wave.start)}〜${seconds(wave.end)}\u00a0秒" else "この区間"
+        graph.label("$scope　${wave.samples}\u00a0件", 16, ink, true)
         if (section == index.pageCount - 1 && index.emptyTailNs > 0) {
             val tail = java.math.BigDecimal.valueOf(index.emptyTailNs, 6).stripTrailingZeros().toPlainString()
             graph.label(getString(R.string.wave_empty_tail, tail), 14)
@@ -229,29 +239,29 @@ class WaveActivity : Activity() {
         }
         val magnitude = wave.axes.maxOf { maxOf(abs(it.minimum), abs(it.maximum)) }
         val bound = maxOf(if (acceleration) 1f else 0.05f, magnitude)
-        graph.label("全軸共通　±${number(bound)} $unit　中央は 0", 14)
+        val scale = "±${number(bound)} $unit"
+        graph.range(14, ink, false, "全軸共通　$scale　中央は 0", "全軸共通　$scale\n中央は 0",
+            "全軸共通　中央は 0\n$scale")
         if (wave.pauses.isNotEmpty()) graph.label("灰色は一時停止中です。", 14)
         if (wave.breaks > 0 || wave.missing > 0 || wave.gaps > 0) {
-            graph.label("線の切れ目 ${wave.breaks} か所　欠番 ${wave.missing} 件　250 ms超 ${wave.gaps} 回", 14)
+            val breaks = "線の切れ目 ${wave.breaks}\u00a0か所"
+            val missing = "欠番 ${wave.missing}\u00a0件"
+            val gaps = "250\u00a0ms超 ${wave.gaps}\u00a0回"
+            graph.range(14, ink, false, "$breaks　$missing　$gaps", "$breaks　$missing\n$gaps",
+                "$breaks\n$missing\n$gaps")
         }
-        if (wave.early > 0) graph.label("測定より受信が早いデータが ${wave.early} 件あります。", 14, warning)
+        if (wave.early > 0) graph.label("測定より受信が早いデータが ${wave.early}\u00a0件あります。", 14, warning)
         for ((i, axis) in wave.axes.withIndex()) {
-            val title = "${"XYZ"[i]} 軸　${number(axis.minimum)} 〜 ${number(axis.maximum)} $unit"
-            graph.label(title, 15, colors[i], true)
+            val name = "${"XYZ"[i]} 軸"
+            val low = number(axis.minimum)
+            val high = number(axis.maximum)
+            graph.range(15, colors[i], true, "$name　$low 〜 $high $unit", "$name　$unit\n$low 〜 $high",
+                "$name　$unit\n最小 $low\n最大 $high")
             val chart = WaveView(this).apply { bind(wave, axis, colors[i], bound) }
             graph.addView(chart, LinearLayout.LayoutParams(-1, dp(94)))
-            val ticks = LinearLayout(this)
-            graph.addView(ticks, LinearLayout.LayoutParams(-1, -2))
             val times = listOf(wave.start, (wave.start + wave.end) / 2, wave.end)
-            for ((n, t) in times.withIndex()) {
-                val tick = ticks.label("${seconds(t)} 秒", 12, 0xff405964.toInt())
-                tick.layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                tick.gravity = when (n) {
-                    0 -> Gravity.START
-                    1 -> Gravity.CENTER
-                    else -> Gravity.END
-                }
-            }
+            val ticks = WaveTicks(this).apply { bind(times.map { "${seconds(it)} 秒" }) }
+            graph.addView(ticks, LinearLayout.LayoutParams(-1, -2))
         }
         graph.label("各軸の数値は最小値と最大値です。" + if (acceleration) "加速度には重力が含まれます。" else
             "端末の各軸まわりの角速度です。", 14)
