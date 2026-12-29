@@ -10,6 +10,7 @@ from datetime import datetime
 from bisect import bisect_right
 from dataclasses import dataclass
 from functools import cached_property
+from typing import Optional
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 if __package__:
@@ -23,8 +24,9 @@ GAP = SECOND // 4
 RECEIPT_REFERENCE_NS = 250_000_000
 MAX_ROW_BYTES = 8192
 MAX_COLUMNS = 32
-SENSORS = (
-    "accelerometer", "gyroscope", "rotation-vector", "game-rotation-vector",
+PRIMARY = ("accelerometer", "gyroscope")
+SENSORS = PRIMARY + (
+    "rotation-vector", "game-rotation-vector",
     "gravity", "linear-acceleration", "magnetometer", "pressure",
     "accelerometer-uncalibrated", "gyroscope-uncalibrated",
     "magnetometer-uncalibrated", "geomagnetic-rotation-vector",
@@ -230,6 +232,9 @@ class Interval:
     last: int = 0
     longest: int = 0
     ordered: bool = True
+    maximum_delay: Optional[int] = None
+    late: int = 0
+    early: int = 0
 
     def sample(self, t):
         if self.count and t <= self.last:
@@ -240,13 +245,26 @@ class Interval:
         self.last = t
         self.count += 1
 
-    def report(self, *, include_span=False):
+    def record_delay(self, delay):
+        if delay < 0:
+            self.early += 1
+        else:
+            self.late += delay > RECEIPT_REFERENCE_NS
+            if self.maximum_delay is None or delay > self.maximum_delay:
+                self.maximum_delay = delay
+
+    def receipt_delay(self):
+        return {"maximum_ns": self.maximum_delay, "reference_ns": RECEIPT_REFERENCE_NS,
+                "above_reference": self.late, "early": self.early}
+
+    def report(self, *, include_span=False, include_delay=False):
         longest = max(self.longest, self.end - (self.last if self.count else self.start))
         return {
             "duration_ns": self.end - self.start,
             "count": self.count,
             **({"sample_span_ns": self.last - self.first if self.ordered and self.count > 1 else None}
                if include_span else {}),
+            **({"receipt_delay": self.receipt_delay()} if include_delay else {}),
             "max_gap_including_edges_ns": longest if self.ordered else None,
             "measured_hz": rate(self.count, self.first, self.last) if self.ordered else None,
             "within_gap_limit": (self.count > 0 and longest <= GAP) if self.ordered else None,
@@ -362,8 +380,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
     # Use the same first longest window as the checklist. Membership follows
     # measurement time even if the callback arrives after the screen wakes.
     selected = max(intervals, key=lambda part: part.end - part.start, default=None) if include_span else None
-    screen_max_delay = None
-    screen_late = screen_early = 0
+    all_delays = include_span and name in PRIMARY
     anchor = number(metadata["start_ns"])
     anchor_utc = instant(metadata["start_utc"])
     anchor_elapsed = 0
@@ -437,14 +454,10 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         last, segment = t, current
         index = bisect_right(starts, t) - 1
         if index >= 0 and t < intervals[index].end:
-            intervals[index].sample(t)
-            if intervals[index] is selected:
-                if delay < 0:
-                    screen_early += 1
-                else:
-                    screen_late += delay > RECEIPT_REFERENCE_NS
-                    if screen_max_delay is None or delay > screen_max_delay:
-                        screen_max_delay = delay
+            interval = intervals[index]
+            interval.sample(t)
+            if all_delays or interval is selected:
+                interval.record_delay(delay)
     if progress is not None:
         progress(count % 8192)
     if pauses.starts:
@@ -481,11 +494,8 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         "measured_hz": (rate(pairs + 1, 0, elapsed) if not duplicates and not reversals
                         and not {"outside_session", "sample_during_pause"} & issues else None),
         "segments": segments,
-        "screen_off": [item.report(include_span=include_span) for item in intervals],
-        **({"screen_receipt_delay": {
-            "maximum_ns": screen_max_delay, "reference_ns": RECEIPT_REFERENCE_NS,
-            "above_reference": screen_late, "early": screen_early,
-        }} if selected is not None else {}),
+        "screen_off": [item.report(include_span=include_span, include_delay=all_delays) for item in intervals],
+        **({"screen_receipt_delay": selected.receipt_delay()} if selected is not None else {}),
         "issues": sorted(issues),
     }
 
@@ -506,6 +516,16 @@ def checked_members(archive):
     require(all(info.compress_type in (ZIP_STORED, ZIP_DEFLATED) and info.file_size <= 2**31
                 for info in archive.infolist()))
     return names
+
+
+def screen_segments(windows, pauses, plan):
+    """Associate active screen-off windows with settings at start or resume."""
+    for start, stop in windows:
+        # Both ends of the half-open window must belong to the same recording.
+        index = pauses.segment(start, stop - 1) if plan else None
+        requested = plan[index].requested if index is not None else None
+        yield {"duration_ns": stop - start, "segment": index,
+               "requested_hz": requested if requested in (25, 50, 100) else None}
 
 
 def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=False):
@@ -588,6 +608,7 @@ def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=
         "end_reason": end["reason"], "requested_hz": requested,
         "pause_count": len(pauses.starts), "paused_ns": pauses.duration(duration),
         "screen_off_status": status, "longest_screen_off_ns": longest,
+        **({"screen_segments": list(screen_segments(windows, pauses, plan))} if include_screen_span else {}),
         "gap_limit_ns": GAP, "streams": streams,
         "inactive": {name: s for name, s in capabilities.items() if s != "active"},
         "unselected": unselected,
