@@ -10,7 +10,9 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from replay import ANDROID, replay
+from test_acceleration_export import capture
 from test_replay import elapsed_fixture
+from test_reported_intervals import reported
 from test_session_quality import NAME, PRIVATE, session
 from test_turn_candidates import data, relative_ios
 import verify_backup as backup
@@ -146,6 +148,62 @@ class BackupTests(unittest.TestCase):
             self.assertEqual(result["archive"]["status"], "crc_checked")
             self.assertEqual(result["recording"]["status"], "invalid_or_unsupported")
 
+    def iphone_timing(self, times):
+        rows = [(t, receipt, (0, 0, 0, 1)) for t, receipt in times]
+        self.path.write_bytes(relative_ios(rows, "unknown").getvalue())
+        self.copy.write_bytes(self.path.read_bytes())
+        result = self.run_cli("--copy", self.copy)
+        self.assertEqual(result["copy"]["status"], "identical")
+        recording = result["recording"]
+        self.assertEqual(recording["status"], "counts_match")
+        self.assertEqual((recording["frames"], recording["motion_rows"]), (len(rows), 4 * len(rows)))
+        return recording["frame_timing"], recording["quality_warnings"]
+
+    def test_iphone_rate_uses_measurements_and_excludes_both_edges(self):
+        for hz in (25, 50, 100):
+            period = 1_000_000_000 // hz
+            times = [(t, t + 250_000_001) for t in range(500_000_000, 1_500_000_001, period)]
+            timing, warnings = self.iphone_timing(times)
+            self.assertEqual(warnings, [])
+            self.assertEqual(timing["measured_hz"], hz)
+            self.assertEqual(timing["max_interval_ns"], period)
+            self.assertEqual(timing["gaps"], 0)
+            self.assertEqual((timing["start_gap_ns"], timing["end_gap_ns"]), (500_000_000,) * 2)
+            self.assertEqual(timing["receipt_delay"], {
+                "maximum_ns": 250_000_001, "reference_ns": 250_000_000,
+                "above_reference": hz + 1, "early": 0,
+            })
+
+    def test_iphone_frame_gaps_and_early_receipts_are_independent(self):
+        timing, warnings = self.iphone_timing([(0, 250_000_000), (250_000_000, 500_000_000),
+                                               (500_000_001, 500_000_000)])
+        self.assertEqual(warnings, ["gap", "timing"])
+        self.assertEqual((timing["gaps"], timing["max_interval_ns"]), (1, 250_000_001))
+        self.assertEqual(timing["gap_limit_ns"], 250_000_000)
+        self.assertEqual(timing["receipt_reversals"], 0)
+        self.assertEqual(timing["receipt_delay"], {
+            "maximum_ns": 250_000_000, "reference_ns": 250_000_000, "above_reference": 0, "early": 1,
+        })
+        timing, warnings = self.iphone_timing([(10, 7), (20, 6)])
+        self.assertEqual(warnings, ["receipt_reversed", "timing"])
+        self.assertEqual(timing["receipt_reversals"], 1)
+        self.assertIsNone(timing["receipt_delay"]["maximum_ns"])
+        self.assertEqual(timing["receipt_delay"]["early"], 2)
+        self.assertEqual(timing["max_interval_ns"], 10)
+
+    def test_iphone_single_frame_intervals_and_separate_exports(self):
+        for source in (elapsed_fixture(), reported()):
+            self.path.write_bytes(source.getvalue())
+            timing = self.run_cli()["recording"]["frame_timing"]
+            self.assertEqual((timing["start_gap_ns"], timing["end_gap_ns"]), (10, 90))
+            self.assertIsNone(timing["max_interval_ns"])
+            self.assertIsNone(timing["measured_hz"])
+            self.assertEqual(timing["receipt_delay"]["maximum_ns"], 12)
+        self.path.write_bytes(capture().getvalue())
+        self.assertNotIn("frame_timing", self.run_cli()["recording"])
+        self.path.write_bytes(relative_ios([], "unknown").getvalue())
+        self.assertEqual(self.run_cli(code=2)["recording"], {"status": "invalid_or_unsupported"})
+
     def test_iphone_interrupted_exports_preserve_verified_counts_without_enabling_replay(self):
         for reason in ("interrupted", "overloaded", "error"):
             with ZipFile(elapsed_fixture()) as source, ZipFile(self.path, "w") as target:
@@ -159,6 +217,7 @@ class BackupTests(unittest.TestCase):
             stored = result["recording"]
             self.assertEqual((stored["reason"], stored["status"]), (reason, "interrupted"))
             self.assertEqual((stored["frames"], stored["motion_rows"]), (1, 4))
+            self.assertEqual(stored["frame_timing"]["end_gap_ns"], 90)
             with self.assertRaises(ValueError):
                 list(replay(self.path, ["gravity"]))
 
@@ -185,6 +244,13 @@ class BackupTests(unittest.TestCase):
                 self.assertEqual((result["frames"], result["motion_rows"]), (3, 12))
                 self.assertEqual(result["status"], "counts_match" if reason == "stopped" else "interrupted")
                 self.assertIn(flag, result["quality_warnings"])
+                timing = result["frame_timing"]
+                self.assertEqual(timing["duplicates"], int(flag == "duplicate"))
+                self.assertEqual(timing["reversals"], int(flag == "reversed"))
+                self.assertEqual(timing["receipt_reversals"], int(flag == "receipt_reversed"))
+                self.assertIsNotNone(timing["receipt_delay"]["maximum_ns"])
+                for key in ("measured_hz", "start_gap_ns", "end_gap_ns", "max_interval_ns", "gaps"):
+                    self.assertEqual(timing[key] is None, flag != "receipt_reversed")
                 with self.assertRaises(ValueError):
                     list(replay(self.path, ["gravity"]))
 

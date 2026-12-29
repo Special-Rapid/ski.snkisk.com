@@ -139,6 +139,60 @@ def shared_rows(archive, metadata, name, duration, checkpoint):
         yield SharedRow(number(row["sequence"]), measured, received, row["status"])
 
 
+class FrameTiming:
+    """Accumulate once per synchronized frame, independent of transfer status."""
+
+    def __init__(self, gap):
+        self.gap = gap
+        self.previous = self.first = self.max_interval = self.max_delay = None
+        self.duplicates = self.reversals = self.gaps = 0
+        self.early = self.late = self.receipt_reversals = 0
+
+    def observe(self, sample):
+        previous, self.previous = self.previous, sample
+        delay = sample.received_ns - sample.measured_ns
+        if delay < 0:
+            self.early += 1
+        else:
+            self.late += delay > quality.RECEIPT_REFERENCE_NS
+            if self.max_delay is None or delay > self.max_delay:
+                self.max_delay = delay
+        if previous is None:
+            self.first = sample.measured_ns
+            return
+        delta = sample.measured_ns - previous.measured_ns
+        self.duplicates += delta == 0
+        self.reversals += delta < 0
+        self.gaps += delta > self.gap
+        if self.max_interval is None or delta > self.max_interval:
+            self.max_interval = delta
+        self.receipt_reversals += sample.received_ns < previous.received_ns
+
+    def warnings(self):
+        for count, warning in ((self.early, "timing"), (self.duplicates, "duplicate"),
+                               (self.reversals, "reversed"), (self.gaps, "gap"),
+                               (self.receipt_reversals, "receipt_reversed")):
+            if count:
+                yield warning
+
+    def report(self, frames, duration):
+        last = self.previous.measured_ns
+        ordered = not self.duplicates and not self.reversals
+        return {
+            "measured_hz": quality.rate(frames, self.first, last) if ordered else None,
+            "start_gap_ns": self.first if ordered else None,
+            "end_gap_ns": duration - last if ordered else None,
+            "max_interval_ns": self.max_interval if ordered else None,
+            "gap_limit_ns": self.gap, "gaps": self.gaps if ordered else None,
+            "duplicates": self.duplicates, "reversals": self.reversals,
+            "receipt_reversals": self.receipt_reversals,
+            "receipt_delay": {
+                "maximum_ns": self.max_delay, "reference_ns": quality.RECEIPT_REFERENCE_NS,
+                "above_reference": self.late, "early": self.early,
+            },
+        }
+
+
 def iphone(archive, progress):
     metadata, end, duration, active, frames = checked_session(archive, allow_interrupted_ios=True)
     require(metadata["schema"] in (2, 3, 5, 6, 8))
@@ -154,31 +208,24 @@ def iphone(archive, progress):
         warnings.add("excluded_before_start")
     if reported:
         warnings.add("timing")
-    previous = None
-    gap = gap_limit("altimeter" if metadata["schema"] == 6 else None)
+    timing = FrameTiming(gap_limit("altimeter" if metadata["schema"] == 6 else None))
     for frame in checked_frames(sources, frames):
         sample = frame[0]
         require(all(s.status == sample.status for s in frame))
         flags = sample.status.split("|")
         require(sample.status == "ok" or (len(flags) == len(set(flags)) and set(flags) <= FLAGS))
-        if sample.received_ns < sample.measured_ns or sample.status != "ok":
+        if sample.status != "ok":
             warnings.add("timing")
-        if previous is not None:
-            delta = sample.measured_ns - previous.measured_ns
-            if delta <= 0:
-                warnings.add("duplicate" if delta == 0 else "reversed")
-            if delta > gap:
-                warnings.add("gap")
-            if sample.received_ns < previous.received_ns:
-                warnings.add("receipt_reversed")
-        previous = sample
+        timing.observe(sample)
         if sample.sequence % 2048 == 0:
             progress.motion(2048 * len(active))
     progress.motion((frames % 2048) * len(active))
+    warnings.update(timing.warnings())
     return {
         "status": "counts_match" if end["reason"] in quality.CLEAN_ENDS else "interrupted",
         "reason": end["reason"], "motion_rows": progress.total_rows,
         "frames": frames, "excluded_before_start": excluded, "quality_warnings": sorted(warnings),
+        **({"frame_timing": timing.report(frames, duration)} if metadata["schema"] in (2, 8) else {}),
         **({"reported_intervals": metadata["reported_intervals"]} if metadata["schema"] == 8 else {}),
     }
 
