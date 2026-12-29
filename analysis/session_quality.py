@@ -2,6 +2,8 @@
 import csv
 import json
 import math
+import os
+import stat
 import sys
 import zlib
 from datetime import datetime
@@ -462,6 +464,16 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         }} if selected is not None else {}),
         "issues": sorted(issues),
     }
+
+
+def identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def snapshot(path, source):
+    info = os.fstat(source.fileno())
+    require(stat.S_ISREG(info.st_mode) and identity(info) == identity(path.stat()))
+    return info
 
 
 def checked_members(archive):
