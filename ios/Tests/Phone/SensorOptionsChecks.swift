@@ -67,6 +67,7 @@ extension PhoneTests {
             try render(view.padding().background(PhonePalette(.dark).background),
                        "options-history-large" + suffix, width: 320, dark: true, size: .accessibility3)
             if !failing {
+                try await addSkiFields(row, in: store)
                 try await checkSensorSharing(row, history: history, store: store)
                 try await checkSensorRemoval(row, history: history, store: store)
             }
@@ -98,6 +99,7 @@ extension PhoneTests {
             precondition(pending.message.contains("周囲の環境") == (sensor == .magnetometer))
             try await waitFor { history.share != nil || history.error != nil }
             let archive = history.share!.id
+            try checkNoConditions(archive)
             precondition(archive.lastPathComponent.hasPrefix("SkiMotion-" + sensor.summaryName.capitalized + "-"))
             precondition(manager.fileExists(atPath: archive.path))
             history.closeShare()
@@ -147,7 +149,10 @@ extension PhoneTests {
             if file.lastPathComponent == "magnetometer.csv" { throw CocoaError(.fileWriteUnknown) }
             try manager.removeItem(at: file)
         }
-        precondition(interrupted.remove(remaining, note: nil) == .pending)
+        precondition(remaining.includesConditions)
+        precondition(interrupted.remove(remaining, note: nil) == .unchanged)
+        let actual = try await SessionNotes.shared.read(changed, in: store)
+        precondition(interrupted.remove(remaining, note: actual) == .pending)
         await history.reload()
         precondition(history.error == nil && history.sessions?.isEmpty == true)
         let children = try manager.contentsOfDirectory(atPath: store.records.path)

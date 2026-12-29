@@ -19,11 +19,12 @@ struct NoteFields: View {
                 .lineLimit(4...12).padding(12).frame(minHeight: 108, alignment: .topLeading)
                 .background(Color.primary.opacity(0.06)).clipShape(RoundedRectangle(cornerRadius: 10))
             Text("1,500文字まで。絵文字などは複数文字として数えます。").font(.footnote)
+            ConditionFields(conditions: $draft.fields)
             if let issue = draft.issue {
                 Text(issue).font(.subheadline.weight(.semibold)).foregroundStyle(colors.warning)
             }
             Divider().padding(.vertical, 4)
-            Label("タイトルとメモはこの端末にだけ保存します。共有するZIPには含まれません。",
+            Label("タイトル、メモ、滑走条件はこの端末にだけ保存します。共有するZIPには含まれません。",
                   systemImage: "iphone").font(.subheadline)
         }
         .textFieldStyle(.plain)
@@ -62,7 +63,7 @@ struct NoteEditor: View {
                     }
                     NoteFields(draft: $draft)
                     if original.text != NoteText() {
-                        Button("タイトルとメモを消去", role: .destructive) { clear = true }
+                        Button("メモと滑走条件をすべて消去", role: .destructive) { clear = true }
                             .frame(minHeight: 44).accessibilityIdentifier("clearNote")
                     }
                 }
@@ -70,7 +71,7 @@ struct NoteEditor: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(colors.background)
-            .navigationTitle("記録のメモ")
+            .navigationTitle("メモと滑走条件")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("閉じる") {
@@ -92,7 +93,7 @@ struct NoteEditor: View {
             Button("変更を破棄", role: .destructive) { dismiss() }
             Button("編集を続ける", role: .cancel) {}
         }
-        .alert("タイトルとメモを消去しますか？", isPresented: $clear) {
+        .alert("タイトル、メモ、滑走条件をすべて消去しますか？", isPresented: $clear) {
             Button("消去する", role: .destructive) { save(NoteText()) }
             Button("キャンセル", role: .cancel) {}
         } message: { Text("記録とセンサーのデータは残ります。") }

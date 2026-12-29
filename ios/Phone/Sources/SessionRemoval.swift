@@ -64,6 +64,8 @@ struct RemovalPlan: Identifiable, Sendable {
     let includesMarkers: Bool
     let includesIntervals: Bool
     let includesNote: Bool
+    let includesConditions: Bool
+    let unreadableNote: Bool
     fileprivate let items: [SessionRemoval.Item]
 
     let id = UUID()
@@ -79,7 +81,9 @@ struct RemovalPlan: Identifiable, Sendable {
         if includesAltitude { labels.append("相対高度と気圧") }
         if includesMarkers { labels.append("時刻の目印") }
         if includesIntervals { labels.append("区間とその変更履歴") }
-        if includesNote { labels.append("タイトルとメモ") }
+        if unreadableNote { labels.append("読み込めないメモ・滑走条件") }
+        else if includesNote { labels.append("タイトルとメモ") }
+        if includesConditions { labels.append("滑走条件") }
         return labels.joined(separator: "、")
     }
 }
@@ -200,13 +204,17 @@ struct SessionRemoval {
             names.contains($0.rawValue + ".csv") || names.contains($0.summaryName + ".json")
         }
         let title = note?.text.title
+        let hasFile = names.contains(id + ".json")
+        let hasText = title?.isEmpty == false || note?.text.memo.isEmpty == false
         return RemovalPlan(session: session, title: title?.isEmpty == false ? title : nil, bytes: total,
                            sensors: sensors,
                            includesAltitude: names.contains("altimeter.csv") || names.contains("altimeter.json"),
                            includesTravel: names.contains("travel.json") || names.contains("travel.jsonl"),
                            includesMarkers: names.contains(SessionMarkers.filename),
                            includesIntervals: names.contains(IntervalLog.filename),
-                           includesNote: names.contains(id + ".json") && note?.text != NoteText(), items: items)
+                           includesNote: hasFile && (hasText || note == nil),
+                           includesConditions: hasFile && note?.text.conditions != nil,
+                           unreadableNote: hasFile && note == nil, items: items)
     }
 
     func remove(_ confirmed: RemovalPlan, note: SessionNote?) -> Outcome {
@@ -217,7 +225,9 @@ struct SessionRemoval {
             let pending = store.records.appendingPathComponent(Self.pending + id, isDirectory: true)
             let current = try preview(confirmed.session, note: note)
             guard confirmed.items == current.items, confirmed.title == current.title,
-                  confirmed.includesNote == current.includesNote, try absent(pending),
+                  confirmed.includesNote == current.includesNote,
+                  confirmed.includesConditions == current.includesConditions,
+                  confirmed.unreadableNote == current.unreadableNote, try absent(pending),
                   renamex_np(confirmed.session.id.path, pending.path, UInt32(RENAME_EXCL)) == 0 else { return .unchanged }
             do {
                 try cleanup(pending)

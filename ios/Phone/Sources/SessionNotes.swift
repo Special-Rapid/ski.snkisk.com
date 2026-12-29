@@ -3,17 +3,25 @@ import Foundation
 struct NoteText: Equatable, Codable, Sendable {
     var title = ""
     var memo = ""
+    var conditions: SkiConditions?
+
+    var fields: SkiConditions {
+        get { conditions ?? SkiConditions() }
+        set { conditions = newValue == SkiConditions() ? nil : newValue }
+    }
 
     var trimmed: Self {
-        Self(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-             memo: memo.trimmingCharacters(in: .whitespacesAndNewlines))
+        var value = Self(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                         memo: memo.trimmingCharacters(in: .whitespacesAndNewlines))
+        value.fields = fields.trimmed
+        return value
     }
 
     var issue: String? {
         if title.contains(where: \.isNewline) { return "タイトルは1行にしてください。" }
         if title.utf16.count > 60 { return "タイトルは60文字以内にしてください。" }
         if memo.utf16.count > 1500 { return "メモは1,500文字以内にしてください。" }
-        return nil
+        return conditions?.issue
     }
 }
 
@@ -64,9 +72,18 @@ actor SessionNotes {
         }
         guard info.isRegularFile == true, info.isSymbolicLink == false,
               let size = info.fileSize, (1...16384).contains(size) else { throw Failure.unavailable }
-        let note = try JSONDecoder().decode(SessionNote.self, from: Data(contentsOf: url))
-        guard note.schema == 1, note.sessionID == key, note.revision > 0,
-              note.text.issue == nil else { throw Failure.unavailable }
+        let data = try Data(contentsOf: url)
+        let note = try JSONDecoder().decode(SessionNote.self, from: data)
+        guard note.sessionID == key, note.revision > 0, note.text.issue == nil,
+              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let text = object["text"] as? [String: Any] else { throw Failure.unavailable }
+        if let conditions = note.text.conditions {
+            guard note.schema == 2, conditions.trimmed != SkiConditions(),
+                  let fields = text["conditions"] as? [String: Any], fields.count == 7
+            else { throw Failure.unavailable }
+        } else {
+            guard note.schema == 1, text["conditions"] == nil else { throw Failure.unavailable }
+        }
         return note
     }
 
@@ -86,7 +103,9 @@ actor SessionNotes {
               current.frames == session.frames, current.seconds == session.seconds,
               try read(session, in: store) == expected else { throw Failure.changed }
         guard draft.issue == nil, expected.revision < Int.max else { throw Failure.unavailable }
-        let next = SessionNote(schema: 1, sessionID: key, revision: expected.revision + 1, text: draft.trimmed)
+        let text = draft.trimmed
+        let next = SessionNote(schema: text.conditions == nil ? 1 : 2, sessionID: key,
+                               revision: expected.revision + 1, text: text)
         let data = try JSONEncoder().encode(next)
         guard data.count <= 16384 else { throw Failure.unavailable }
         try store.prepare()

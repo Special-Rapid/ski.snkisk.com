@@ -133,6 +133,7 @@ extension PhoneTests {
         let history = HistoryModel(store: store)
         await history.reload()
         let row = history.sessions!.first!
+        try await addSkiFields(row, in: store)
         precondition(row.canShare && row.requestedAltitude && row.canShare(.altimeter))
         precondition(row.altitude?.timing.frames == 2 && row.altitude?.firstRelativeMeters == 0.125)
         let view = SavedSessionRow(session: row, busy: false, preparing: false, request: { _ in }, cancel: {},
@@ -146,6 +147,7 @@ extension PhoneTests {
         history.export(row, sensor: .altimeter)
         try await waitFor { history.share != nil || history.error != nil }
         let archive = history.share!.id
+        try checkNoConditions(archive)
         precondition(archive.lastPathComponent.hasPrefix("SkiMotion-Altimeter-"))
         history.closeShare()
         precondition(!FileManager.default.fileExists(atPath: archive.path))

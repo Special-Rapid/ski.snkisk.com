@@ -22,6 +22,13 @@ extension PhoneTests {
             return SavedSession(directory: writer.directory)
         }
         let record = try seed(128)
+        // A note can outlive the end marker when restoring an incomplete copy.
+        let key = String(record.id.lastPathComponent.dropFirst("ski-session-".count))
+        let notes = store.records.appendingPathComponent("notes", isDirectory: true)
+        try fm.createDirectory(at: notes, withIntermediateDirectories: true)
+        let note = SessionNote(schema: 2, sessionID: key, revision: 1,
+                               text: NoteText(conditions: SkiConditions(area: "TestHill")))
+        try JSONEncoder().encode(note).write(to: notes.appendingPathComponent(key + ".json"))
         let empty = try seed(0)
         let marker = record.id.appendingPathComponent("end.json")
         precondition(record.canRecover && !record.canShare && record.reason == nil && record.date != nil)
@@ -69,6 +76,7 @@ extension PhoneTests {
             guard let file = history.recovered, let result = file.recovery else {
                 preconditionFailure("Expected an unshared recovery")
             }
+            try checkNoConditions(file.id)
             precondition(file.id == result.url && file.session == record.id && file.use === history.recovered?.use)
             precondition(result.boundary == .partialRow && result.frames == 128 && result.warnings == 0)
             precondition(fm.fileExists(atPath: file.id.path) && history.share == nil && history.busy)

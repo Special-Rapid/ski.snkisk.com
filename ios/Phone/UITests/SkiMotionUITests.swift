@@ -104,6 +104,12 @@ final class SkiMotionUITests: XCTestCase {
         edit.tap()
         let title = app.textFields["noteTitle"]
         XCTAssertTrue(title.waitForExistence(timeout: 6))
+        let options = app.buttons["toggleConditions"]
+        options.tap()
+        let area = app.textFields["skiArea"]
+        XCTAssertTrue(area.waitForExistence(timeout: 6))
+        area.tap()
+        area.typeText("456")
         title.tap()
         title.typeText("123")
         let save = app.buttons["saveNote"]
@@ -112,9 +118,15 @@ final class SkiMotionUITests: XCTestCase {
         let heading = app.staticTexts["noteHeading"]
         XCTAssertTrue(heading.waitForExistence(timeout: 6))
         XCTAssertEqual(heading.label, "123")
+        let flag = app.staticTexts["hasConditions"]
+        XCTAssertTrue(flag.exists)
+        XCTAssertFalse(app.staticTexts["456"].exists)
         edit.tap()
         XCTAssertTrue(title.waitForExistence(timeout: 6))
         XCTAssertEqual(title.value as? String, "123")
+        options.tap()
+        XCTAssertTrue(area.waitForExistence(timeout: 6))
+        XCTAssertEqual(area.value as? String, "456")
         title.tap()
         title.typeText("4")
         app.buttons["closeNote"].tap()
@@ -132,6 +144,7 @@ final class SkiMotionUITests: XCTestCase {
         remove.tap()
         XCTAssertTrue(edit.waitForExistence(timeout: 6))
         XCTAssertFalse(heading.exists)
+        XCTAssertFalse(flag.exists)
     }
 
     @MainActor
