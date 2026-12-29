@@ -148,6 +148,56 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
+    func testPresetOnlyAppliesOnExplicitRecall() {
+        let app = launch(synthetic: true)
+        let open = app.buttons["editPreset"]
+        let close = app.buttons["closePreset"]
+        let low = app.buttons["rate-25"]
+        let high = app.buttons["rate-100"]
+        let sensor = app.buttons["accelerationOption"]
+        selectOption(low)
+        selectOption(sensor)
+        open.tap()
+        let save = app.buttons["savePreset"]
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        save.tap()
+        let confirm = app.alerts.buttons["保存する"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+        confirm.tap()
+        let saved = app.staticTexts["savedPreset"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 8))
+        XCTAssertTrue(saved.label.contains("25 Hz"))
+        close.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        selectOption(high)
+        XCTAssertTrue(sensor.isSelected)
+        sensor.tap()
+        XCTAssertTrue(sensor.wait(for: \.isSelected, toEqual: false, timeout: 8))
+        open.tap()
+        let recall = app.buttons["recallPreset"]
+        XCTAssertTrue(recall.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["currentPreset"].label.contains("100 Hz"))
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "保存した頻度と追加センサー"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        recall.tap()
+        let cancel = app.alerts.buttons["キャンセル"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 6))
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(recall.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.staticTexts["currentPreset"].label.contains("100 Hz"))
+        recall.tap()
+        let use = app.alerts.buttons["使う"]
+        XCTAssertTrue(use.waitForExistence(timeout: 6))
+        use.tap()
+        XCTAssertTrue(low.wait(for: \.isSelected, toEqual: true, timeout: 8))
+        XCTAssertTrue(sensor.wait(for: \.isSelected, toEqual: true, timeout: 8))
+        XCTAssertFalse(app.buttons["displayOption"].isSelected)
+    }
+
+    @MainActor
     func testNormalLaunchWithoutFixture() {
         let app = launch(synthetic: false)
         XCTAssertFalse(app.staticTexts["自動テスト用の合成データ"].exists)

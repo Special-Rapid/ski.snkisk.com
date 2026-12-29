@@ -250,6 +250,14 @@ struct RecorderPanel: View {
             Divider()
             if idle {
                 rates
+                if model.available {
+                    Button(action: model.editPreset) {
+                        Label("頻度とセンサーを保存・呼び出し", systemImage: "slider.horizontal.3")
+                            .frame(minHeight: 44).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(colors.teal)
+                    .disabled(model.checkingAccess).accessibilityIdentifier("editPreset")
+                }
                 PlacementControls(model: model)
                 if model.available {
                     VStack(alignment: .leading, spacing: 8) {
@@ -306,6 +314,9 @@ struct RecorderPanel: View {
         .padding(.vertical, 20)
         .background(colors.background)
         .disabled(model.testing)
+        .sheet(item: $model.preset) { editor in
+            PresetSheet(editor: editor, model: model)
+        }
         .sheet(isPresented: $checkingSensors, onDismiss: model.closeTrial) {
             TrialSheet(model: model)
         }

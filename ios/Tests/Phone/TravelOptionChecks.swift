@@ -4,7 +4,7 @@ import SwiftUI
 import ZIPFoundation
 
 @MainActor
-private final class TravelAccessStub: TravelPermissionSource {
+final class TravelAccessStub: TravelPermissionSource {
     var travelAccess = TravelAccess.undecided
     var pending: (@MainActor () -> Void)?
     var requests = 0
@@ -25,7 +25,7 @@ private final class TravelAccessStub: TravelPermissionSource {
     }
 }
 
-private final class TravelStub: TravelSource, @unchecked Sendable {
+final class TravelStub: TravelSource, @unchecked Sendable {
     private let lock = NSLock()
     private var receive: (@Sendable (TravelEvent) -> Void)?
     var callback: (@Sendable (TravelEvent) -> Void)? { lock.withLock { receive } }
