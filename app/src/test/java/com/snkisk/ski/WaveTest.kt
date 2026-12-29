@@ -81,6 +81,95 @@ class WaveTest {
         assertEquals(4, wave.samples)
     }
 
+    private fun assertPageTotals(index: WaveIndex) {
+        val pages = (0 until index.pageCount).map(index::page)
+        assertNull(index.overview.leading)
+        assertEquals(index.overview.samples, pages.sumOf { it.samples })
+        assertEquals(index.overview.gaps, pages.sumOf { it.gaps } + pages.count { it.leading?.gap == true })
+        assertEquals(index.overview.missing, pages.sumOf { it.missing + (it.leading?.missing ?: 0) })
+    }
+
+    @Test fun crossingTheBoundaryCountsOnlyAboveTheLimitAndOnlyOnTheLaterPage() {
+        for (delta in listOf(0L, 1L)) {
+            val s = session()
+            val t = PAGE_NS - GAP_NS - delta
+            s.sample(accel.stream, start + t, start + t, Instant.EPOCH.plusNanos(t), 3, FloatArray(3))
+            s.put(10_000)
+            s.put(10_500)
+            val index = WaveIndex.open(s.close(20_000), accel, 1)
+            val warning = if (delta == 0L) null else WaveBoundary(false, true, 0)
+            assertNull(index.page(0).leading)
+            val later = index.page(1)
+            assertEquals(warning, later.leading)
+            assertEquals(2, later.samples)
+            assertEquals(1, later.gaps)
+            assertEquals(1, later.breaks)
+            assertPageTotals(index)
+        }
+    }
+
+    @Test fun longGapAndSkippedNumbersCanSpanEmptyPagesAndEndOnTheLastBoundary() {
+        val s = session()
+        for (t in listOf(9_900, 9_910, 9_920, 40_000)) s.put(t)
+        val report = s.close(40_000)
+        val lines = s.file().readLines()
+        s.file().writeText((lines.take(2) + lines.last()).joinToString("\n", postfix = "\n"))
+        val index = WaveIndex.open(report, accel, 60)
+        assertEquals(4, index.pageCount)
+        for (i in 1..2) {
+            assertNull(index.page(i).leading)
+            assertEquals(0, index.page(i).samples)
+        }
+        val last = index.page(3)
+        assertEquals(WaveBoundary(false, true, 2), last.leading)
+        assertEquals(1, last.samples)
+        assertEquals(0, last.gaps)
+        assertEquals(0, last.breaks)
+        assertEquals(0, last.missing)
+        assertPageTotals(index)
+    }
+
+    @Test fun delayedFirstSampleOnlyReportsEvidenceFromTheOverview() {
+        val s = session()
+        s.put(20_010)
+        s.put(20_020)
+        val report = s.close(25_000)
+        val intact = WaveIndex.open(report, accel, 2)
+        assertNull(intact.page(2).leading)
+        assertPageTotals(intact)
+        val lines = s.file().readLines()
+        s.file().writeText(lines.first() + "\n" + lines.last() + "\n")
+        val skipped = WaveIndex.open(report, accel, 2)
+        assertEquals(WaveBoundary(true, false, 1), skipped.page(2).leading)
+        assertPageTotals(skipped)
+    }
+
+    @Test fun spanningAPauseNeedsAnActiveGapToShowAWarning() {
+        for (after in listOf(250, 251)) {
+            val s = session()
+            s.put(9_970)
+            s.pause(start + 9_980 * ms)
+            s.resume(start + 20_000 * ms, Rate.HIGH) { true }
+            s.put(20_000 + after)
+            val index = WaveIndex.open(s.close(25_000), accel, 2)
+            assertNull(index.page(1).leading)
+            val warning = if (after == 250) null else WaveBoundary(false, true, 0)
+            assertEquals(warning, index.page(2).leading)
+            assertEquals(1, index.overview.breaks)
+            assertPageTotals(index)
+        }
+    }
+
+    @Test fun aResumeBeforeTheFirstSampleCanExposeAnActiveGap() {
+        val s = session()
+        s.pause(start + 5 * ms)
+        s.resume(start + 20_000 * ms, Rate.HIGH) { true }
+        s.put(20_251)
+        val index = WaveIndex.open(s.close(25_000), accel, 20)
+        assertEquals(WaveBoundary(true, true, 0), index.page(2).leading)
+        assertPageTotals(index)
+    }
+
     @Test fun indexedWindowsNeverReuseASampleAtABoundary() {
         val s = session()
         for (t in listOf(10_000, 10_010, 39_999, 40_000)) s.put(t, t / 1000f)
@@ -113,6 +202,8 @@ class WaveTest {
             assertEquals(last.end, index.bounds(719).end)
             assertEquals(1, last.samples)
             assertEquals(ms + extra, last.pausedNs)
+            assertEquals(WaveBoundary(false, true, 0), last.leading)
+            assertPageTotals(index)
             assertEquals(index.overview.samples, (0 until index.pageCount).sumOf { index.page(it).samples })
             assertThrows(IllegalArgumentException::class.java) { index.page(720) }
         }

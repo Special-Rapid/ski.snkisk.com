@@ -244,11 +244,21 @@ class WaveActivity : Activity() {
             "全軸共通　中央は 0\n$scale")
         if (wave.pauses.isNotEmpty()) graph.label("灰色は一時停止中です。", 14)
         if (wave.breaks > 0 || wave.missing > 0 || wave.gaps > 0) {
-            val breaks = "線の切れ目 ${wave.breaks}\u00a0か所"
+            val scopeLabel = if (wave.leading == null) "" else "区間内の"
+            val breaks = "${scopeLabel}線の切れ目 ${wave.breaks}\u00a0か所"
             val missing = "欠番 ${wave.missing}\u00a0件"
             val gaps = "250\u00a0ms超 ${wave.gaps}\u00a0回"
             graph.range(14, ink, false, "$breaks　$missing　$gaps", "$breaks　$missing\n$gaps",
                 "$breaks\n$missing\n$gaps")
+        }
+        wave.leading?.let { boundary ->
+            val label = if (boundary.firstInRecording) "最初の測定まで" else "区間をまたぐ分"
+            val counts = buildList {
+                if (boundary.gap) add("250\u00a0ms超 1\u00a0回")
+                if (boundary.missing > 0) add("欠番 ${boundary.missing}\u00a0件")
+            }
+            val line = counts.joinToString("　")
+            graph.range(14, warning, false, "$label　$line", "$label\n$line", "$label\n${counts.joinToString("\n")}")
         }
         if (wave.early > 0) graph.label("測定より受信が早いデータが ${wave.early}\u00a0件あります。", 14, warning)
         for ((i, axis) in wave.axes.withIndex()) {
