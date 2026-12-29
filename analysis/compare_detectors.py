@@ -1,4 +1,5 @@
 """Score attitude and gravity-assisted rate candidates against one independent review."""
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import sys
@@ -39,11 +40,9 @@ def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=Fals
     return {"detector": settings, "score": result}
 
 
-def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False, long_android=False,
-            deadline=float("inf")):
-    """Compile labels once and keep both sets of intermediate files private."""
-    require(attitude in ATTITUDES and timing in ("threshold", "zero-crossing"))
-    require(type(tolerance_ms) is int and 0 <= tolerance_ms <= 5000)
+@contextmanager
+def verified_review(archive, review, *, long_android, deadline):
+    """Bind all scores to one unchanged ZIP and one set of private worksheets."""
     require(archive.is_file())
     original = review_state(review)
     with archive.open("rb") as source, TemporaryDirectory() as directory:
@@ -51,6 +50,17 @@ def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False,
         work = Path(directory)
         verified = work / "verified"
         labels = prepare_review.prepare(source, verified, review, long_android=long_android, deadline=deadline)
+        yield source, work, verified, labels
+        require(identity(snapshot(archive, source)) == saved and review_state(review) == original)
+
+
+def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False, long_android=False,
+            deadline=float("inf")):
+    """Compile labels once and keep both sets of intermediate files private."""
+    require(attitude in ATTITUDES and timing in ("threshold", "zero-crossing"))
+    require(type(tolerance_ms) is int and 0 <= tolerance_ms <= 5000)
+    with verified_review(archive, review, long_android=long_android, deadline=deadline) as inputs:
+        source, work, verified, labels = inputs
         first = score(source, attitude, timing, verified, work / "attitude", tolerance_ms, keep_sums,
                       long_android=long_android, deadline=deadline)
         platform = first["detector"]["platform"]
@@ -58,7 +68,6 @@ def compare(archive, review, attitude, timing, tolerance_ms, *, keep_sums=False,
         second = score(source, stream, timing, verified, work / "rate", tolerance_ms, keep_sums,
                        long_android=long_android, deadline=deadline)
         require(second["detector"]["platform"] == platform)
-        require(identity(snapshot(archive, source)) == saved and review_state(review) == original)
     return {
         "format": 1, "timing": timing, "tolerance_ms": tolerance_ms,
         "labels": labels, "attitude": first, "gravity_rate": second,
