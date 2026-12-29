@@ -41,7 +41,7 @@ def check_record(archive, deadline, window=None):
     require(0 <= start < stop <= duration and stop - start <= 30 * SECOND)
     names = ("gravity", GYRO_STREAMS[platform])
     require(set(names) <= active)
-    warnings = set()
+    warnings, recording_warnings = set(), set()
     if platform == ANDROID:
         issues = set()
         require("events.csv" in archive.namelist())
@@ -61,7 +61,7 @@ def check_record(archive, deadline, window=None):
     else:
         counts = {name: frames for name in names}
         if end.get("timing_warnings") or end.get("excluded_before_start"):
-            warnings.add("reported_timing")
+            recording_warnings.add("reported_timing")
     limit(sum(counts[name] for name in names) <= (MAX_SOURCE_ROWS if window is not None else MAX_ROWS))
     selected = 0
     for name in names:
@@ -81,17 +81,18 @@ def check_record(archive, deadline, window=None):
             if platform == ANDROID and row["accuracy"] not in {"1", "2", "3"}:
                 warnings.add("sensor_accuracy")
         require(rows == counts[name] and rows > 0)
-    return platform, names, (start, stop), warnings
+    return platform, names, (start, stop), warnings, recording_warnings
 
 
-def motion(source, names, bounds, platform, deadline, warnings):
+def open_window(source, window, deadline):
+    check_directory(source, deadline, max_bytes=2 * 1024**3 if window is not None else 32 * 1024**2)
+    with ZipFile(source) as archive:
+        return check_record(archive, deadline, window)
+
+
+def window_samples(source, names, bounds, deadline):
+    """Check both complete streams but yield only measurements in the closed window."""
     start, stop = bounds
-    projection = GravityProjection(platform)
-    previous = {}
-    start_up = None
-    tilt = 0.0
-    pairs = []
-    # Validate both channels through EOF but never carry a projection across the window edges.
     selected = 0
     for i, sample in enumerate(replay(source, names, checkpoint=lambda: limit(time.monotonic() <= deadline)), 1):
         limit(i <= MAX_SOURCE_ROWS)
@@ -102,6 +103,18 @@ def motion(source, names, bounds, platform, deadline, warnings):
             continue
         selected += 1
         limit(selected <= MAX_ROWS)
+        yield sample
+
+
+def motion(source, names, bounds, platform, deadline, warnings):
+    start, stop = bounds
+    projection = GravityProjection(platform)
+    previous = {}
+    start_up = None
+    tilt = 0.0
+    pairs = []
+    for sample in window_samples(source, names, bounds, deadline):
+        t = sample.measured_ns
         interval = None if sample.stream not in previous else t - previous[sample.stream]
         if sample.missing or (interval is not None and interval > MAX_GAP):
             warnings.add("missing_or_sparse")
@@ -202,9 +215,8 @@ def summarize(pairs, tilt, sign, suggest_anchor=False):
 def inspect(source, direction, *, suggest_anchor=False, window=None):
     require(direction in DIRECTIONS)
     deadline = time.monotonic() + (240 if window is not None else 30)
-    check_directory(source, deadline, max_bytes=2 * 1024**3 if window is not None else 32 * 1024**2)
-    with ZipFile(source) as archive:
-        platform, names, bounds, warnings = check_record(archive, deadline, window)
+    platform, names, bounds, warnings, recording_warnings = open_window(source, window, deadline)
+    warnings.update(recording_warnings)
     pairs, tilt = motion(source, names, bounds, platform, deadline, warnings)
     limit(time.monotonic() <= deadline)
     result = {"method": "vertical-quarter-v1", "rate": names[1], "expected": direction,
