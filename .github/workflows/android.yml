@@ -8,8 +8,9 @@ permissions:
 jobs:
   ios:
     name: iOS SDK
-    runs-on: macos-15
-    timeout-minutes: 25
+    # Use separate Mac pools for PRs and main. Keep retries on the original architecture.
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 35 || 25 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -18,6 +19,7 @@ jobs:
           persist-credentials: false
       - name: Check the Xcode and iOS SDK versions
         run: |
+          echo "macOS host $(uname -m)"
           xcodebuild -version
           test "$(xcodebuild -version | awk '/^Xcode / { print $2 }')" = 26.3
           for platform in iphoneos iphonesimulator; do
