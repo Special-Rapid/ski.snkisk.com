@@ -34,8 +34,8 @@ internal class DeviceMonitor(
         if (next == null) return
         val amount = RecordingEstimate.forProfile(next, ambient) { sensors.getDefaultSensor(it.type) != null }
         if (amount == null) {
-            plan.setTextColor(red)
-            plan.setText(R.string.sensors_unavailable)
+            // The availability notice next to the profile already explains why recording is blocked.
+            plan.visibility = View.GONE
             return
         }
         val warning = when (amount.notice(availableMiB)) {

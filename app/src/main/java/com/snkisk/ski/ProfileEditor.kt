@@ -32,8 +32,8 @@ class ProfileEditor(private val owner: Activity) {
 
     private fun dp(n: Int) = (n * owner.resources.displayMetrics.density).roundToInt()
 
-    private fun available(sensor: MotionSensors) = manager.getDefaultSensor(sensor.type) != null
-    fun canStart(profile: CaptureProfile) = profile.selection.anyAvailable(::available)
+    fun startNotice(profile: CaptureProfile) =
+        MotionAvailability.check(profile.selection.sensors, manager.motionInventory()).notice
 
     @JvmOverloads fun summary(profile: CaptureProfile, state: RecordingState? = null): String {
         val active = state?.takeIf { it.active }
@@ -165,7 +165,7 @@ class ProfileEditor(private val owner: Activity) {
             setPadding(dp(4), dp(4), dp(4), dp(4))
             column.addView(this)
         }
-        val equipped = MotionSensors.entries.filter(::available).toSet()
+        val equipped = manager.motionInventory()
         val checks = MotionSensors.entries.associateWith { sensor ->
             if (sensor == MotionSensors.RAW_ACCELERATION) {
                 heading(R.string.sensors_extra)
@@ -219,7 +219,8 @@ class ProfileEditor(private val owner: Activity) {
             checks.forEach { (sensor, box) -> box.isEnabled = sensor != required }
             dialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = usable.isNotEmpty() && preset.ready()
             hint.text = when {
-                usable.isEmpty() -> owner.getString(R.string.sensors_unavailable)
+                usable.isEmpty() -> owner.getString(MotionAvailability.check(chosen, equipped).notice)
+                equipped.size == 1 -> owner.getString(R.string.sensors_only_one, usable.single().label)
                 usable.size == 1 -> owner.getString(R.string.sensors_last, usable.single().label)
                 else -> owner.getString(R.string.sensors_hint)
             }
@@ -238,7 +239,7 @@ class ProfileEditor(private val owner: Activity) {
             .setView(ScrollView(owner).apply { addView(column) })
             .setPositiveButton(R.string.profile_confirm) { _, _ ->
                 val profile = current()
-                if (canStart(profile) && apply.test(profile, chosenAmbient())) preset.confirm(profile)
+                if (startNotice(profile) == 0 && apply.test(profile, chosenAmbient())) preset.confirm(profile)
             }
             .setNegativeButton(R.string.profile_cancel, null)
             .setOnDismissListener {
@@ -252,7 +253,7 @@ class ProfileEditor(private val owner: Activity) {
             frequencies.check(frequencies.getChildAt(saved.rate.ordinal).id)
             checks.forEach { (sensor, box) -> box.isChecked = saved.selection.includes(sensor) }
             refreshChecks()
-            saved.selection.anyAvailable { it in equipped }
+            MotionAvailability.check(saved.selection.sensors, equipped)
         }
     }
 }

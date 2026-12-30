@@ -30,7 +30,7 @@ public final class MainActivity extends Activity {
     private TravelOption travel;
     private TextView title, message, hint, historyTitle, sensorTitle;
     private Button profileButton, sensorCheck, marker;
-    private TextView markerInfo, height, ambientStatus;
+    private TextView markerInfo, height, ambientStatus, sensorNotice;
     private AmbientSelection ambient = new AmbientSelection(), restoredAmbient;
     private SensorTrialDialog trial;
     private boolean resumed;
@@ -101,6 +101,9 @@ public final class MainActivity extends Activity {
         profileButton.setTextColor(TEAL);
         profileButton.setSingleLine(false);
         profileButton.setMinHeight(dp(52));
+        sensorNotice = label("", 15, RED);
+        sensorNotice.setVisibility(View.GONE);
+        sensorNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         screenOff = new Switch(this);
         screenOff.setText("画面を消しても記録");
         screenOff.setTextSize(17);
@@ -215,10 +218,12 @@ public final class MainActivity extends Activity {
         resumed = true;
         if (RecordingService.notificationsEnabled(this)) notificationDenied = false;
         showMode();
+        updateAction(control.getState());
         if (startAfterGrant != null) {
             CaptureProfile requested = startAfterGrant;
             startAfterGrant = null;
-            if (screenOff.isChecked() && RecordingService.notificationsEnabled(this))
+            if (screenOff.isChecked() && RecordingService.notificationsEnabled(this)
+                    && editor.startNotice(requested) == 0)
                 RecordingService.start(this, true, requested, travel.consume(), takeAmbient());
         } else if (restoredDraft != null) {
             CaptureProfile draft = restoredDraft;
@@ -255,6 +260,7 @@ public final class MainActivity extends Activity {
             profile = applied;
             ambient = extras;
             profileButton.setText(profileSummary(control.getState()));
+            updateAction(control.getState());
             monitor.preview(profile, ambient);
             if (control.getState().getProgress().getStreams().isEmpty()) showSelectedSensors();
             return true;
@@ -285,12 +291,20 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void updateAction(RecordingState state) {
+        boolean active = state.getActive();
+        int notice = active ? 0 : editor.startNotice(profile);
+        if (notice != 0) sensorNotice.setText(notice);
+        sensorNotice.setVisibility(notice == 0 ? View.GONE : View.VISIBLE);
+        action.setText(active ? "記録を終了" : "記録を開始");
+        action.setBackgroundColor(active ? RED : notice == 0 ? TEAL : 0xff546b78);
+        action.setEnabled(notice == 0 && !state.getFilesBusy()
+                && state.getPhase() != Phase.STARTING && state.getPhase() != Phase.STOPPING);
+    }
+
     private void requestStart() {
-        if (!editor.canStart(profile)) {
-            message.setTextColor(RED);
-            message.setText(R.string.sensors_unavailable);
-            return;
-        }
+        updateAction(control.getState());
+        if (!action.isEnabled()) return;
         if (screenOff.isChecked() && !RecordingService.notificationsEnabled(this)) {
             if (Build.VERSION.SDK_INT >= 33 && !notificationDenied &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -396,9 +410,7 @@ public final class MainActivity extends Activity {
         screenOff.setEnabled(!active);
         if (active) screenOff.setChecked(state.getScreenOff());
         showMode();
-        action.setText(active ? "記録を終了" : "記録を開始");
-        action.setBackgroundColor(active ? RED : TEAL);
-        action.setEnabled(!state.getFilesBusy() && state.getPhase() != Phase.STARTING && state.getPhase() != Phase.STOPPING);
+        updateAction(state);
         historyTitle.setVisibility(active || state.getFilesBusy() ? View.GONE : View.VISIBLE);
         history.setVisibility(active || state.getFilesBusy() ? View.GONE : View.VISIBLE);
         String heading = progress.getTotalSamples() == 0 ? "モーションセンサー"

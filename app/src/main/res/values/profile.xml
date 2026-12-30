@@ -33,7 +33,10 @@
     <string name="sensors_extra_hint">選んだ値は標準のZIPにも入ります。未校正の値には端末ごとの補正量が含まれることがあります。</string>
     <string name="sensors_selected">%1$d種類を選択</string>
     <string name="sensors_absent">%1$s（非搭載）</string>
-    <string name="sensors_unavailable">選択したセンサーが使えません。記録条件を変更してください。</string>
+    <string name="sensors_not_found">この端末では、記録に使えるモーションセンサーが見つかりません。</string>
+    <string name="sensors_choose">記録条件で、利用できるセンサーを1種類以上選んでください。</string>
+    <string name="sensors_choose_extra">記録条件の「追加のセンサー」から、利用できる項目を選んでください。</string>
+    <string name="sensors_only_one">この端末で記録に使えるのは%1$sだけです。</string>
     <string name="profile_confirm">決定</string>
     <string name="profile_cancel">キャンセル</string>
     <string-array name="positions">

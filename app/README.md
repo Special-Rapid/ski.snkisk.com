@@ -22,6 +22,8 @@ A user starts a recording from the visible activity. One start owns one app-priv
 
 ## Capture settings
 
+The recording screen checks the selected motion sensors before asking for notification access. If the phone exposes no supported motion sensor, recording and the five-second trial are disabled. You can still open history and export saved recordings. If a supported sensor is available but unselected, choose it in 記録条件. When only additional sensors are available, look under 追加のセンサー. Finding a sensor does not guarantee successful registration or delivery.
+
 Before starting, choose 25 Hz (economy), 50 Hz (standard, the default) or 100 Hz (high). MotionCapture requests 40, 20 or 10 ms respectively for each selected motion sensor. The original eight channels remain selected by default, including when loading an older profile. The editor shows unavailable sensors and keeps at least one available sensor selected. A device with no available selection cannot start. Turning on optional GPS cannot replace the required motion selection. The request is a hint. The screen shows received counts and the measured mean frequency where it can be computed. Higher rates may increase battery and storage use.
 
 The same immutable selection drives the permission request, registration, active display and metadata. Canceling an edit leaves the previous choice intact. During capture the sensor selection, placement and screen-off setting stay fixed. The next rate can be chosen while paused. There is no automatic fallback start after a permission denial. The initial selection stays the same across fresh launches.

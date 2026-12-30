@@ -91,7 +91,17 @@ class SensorTrialDialog(private val owner: Activity, private val eligible: Boole
             }
             dialog.show()
             updatePermissions()
-            render(Trial(), false)
+            val preview = Trial()
+            render(preview, false)
+            if (preview.readings.values.all { it.state == TrialState.UNAVAILABLE }) {
+                val availability = MotionAvailability.check(profile.selection.sensors, manager.motionInventory())
+                if (availability != MotionAvailability.READY) {
+                    status.setText(availability.notice)
+                    status.setTextColor(red)
+                    instructions.visibility = View.GONE
+                    action.isEnabled = false
+                }
+            }
             action.setOnClickListener {
                 if (trial != null) stop(R.string.trial_stopped)
                 else if (eligible.asBoolean) start()
@@ -138,7 +148,9 @@ class SensorTrialDialog(private val owner: Activity, private val eligible: Boole
             if (message == null || !dialog.isShowing) return
             action.setText(R.string.trial_retry)
             status.text = owner.getString(R.string.trial_result, owner.getString(message), profile.rate.hz)
-            showMotion(StillWindow.evaluate(completed.readings, message == R.string.trial_done))
+            if (message != R.string.trial_unavailable) {
+                showMotion(StillWindow.evaluate(completed.readings, message == R.string.trial_done))
+            }
             instructions.visibility = View.GONE
             latest.visibility = View.VISIBLE
             render(completed, true)
