@@ -21,4 +21,13 @@
     <string name="travel_selected">今回のみGPSを使います。緯度と経度は保存しません。</string>
     <string name="storage_start">記録の開始には%1$d MiB以上の空きが必要です。</string>
     <string name="storage_stop">空きが%1$d MiBを下回りました。履歴で保存できた範囲を確認してください。</string>
+    <string name="screen_history">記録中の消灯</string>
+    <string name="screen_unverified">消灯時間を確認できません。</string>
+    <string name="screen_none">消灯を確認した区間はありません。</string>
+    <string name="screen_below_second">1秒未満</string>
+    <string name="screen_seconds">%1$d秒</string>
+    <string name="screen_minutes">%1$d分%2$d秒</string>
+    <string name="screen_longest">%1$d区間%2$s最長 %3$s</string>
+    <string name="screen_source">端末の状態から推定し、休止時間を除いています。測定の抜けはPCで確認してください。</string>
+    <string name="screen_partial">画面の状態が分からない時間を除きました。</string>
 </resources>
