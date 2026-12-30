@@ -722,6 +722,15 @@ python3 -B analysis/evaluate_turns.py windows.csv reference.csv /path/to/new-and
 - Average the two projected rates and multiply by the measured interval. Feed the signed displacement to the same detector as `vertical-v1`. Timing stays at the start of sustained above-threshold motion, which can lag the physical sign change. A delayed gravity estimate during tilt can also create apparent vertical rotation. All limits and the sign convention need device testing.
 - `samples` counts rate readings. Both streams count toward the row limit and timing diagnostics. The report includes gravity readings, invalid vectors, rates without a valid pair, and the age in ns of the oldest matched gravity. A rejected interval goes into `unavailable.csv`. Review warnings include invalid or stale gravity and unmatched rates, even at startup.
 
+In a single recording, `unpaired_rate_reasons` counts each unpaired angular rate once. The four counts sum to `unpaired_rates`. Read them in order. Pairing uses measurement times, with gravity first on ties.
+
+1. `awaiting_initial_gravity` counts rates before the first gravity measurement in the initial recording segment.
+2. `awaiting_resumed_gravity` counts rates before the first gravity measurement after each resume. A reading from a previous segment cannot carry over.
+3. `invalid_magnitude` means the latest gravity in this segment has an out-of-range magnitude, even if it is also too old. Several rates can share one invalid gravity reading. The separate `invalid_gravity` count measures gravity readings.
+4. `age_out_of_range` means the gravity magnitude is usable but the time difference exceeds the pairing limit. Android accepts up to and including 50 ms. iPhone requires the same frame.
+
+These counts can distinguish startup from a loss of fresh gravity later in the recording. They cannot identify why a sensor was late or missing.
+
 ### Estimate the reversal time separately
 
 The default `--timing threshold` keeps the start of sustained motion. To estimate when the measured rotation changed sign, repeat the same command with `--timing zero-crossing`. Use the algorithm name from the new summary for evaluation. Compare against the same independent windows, reference marks and tolerance.

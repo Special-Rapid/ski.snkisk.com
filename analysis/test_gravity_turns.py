@@ -60,6 +60,8 @@ class GravityTests(unittest.TestCase):
                     a, first, withheld = tc.detect(droid, "gyroscope")
                     b, second, unavailable = tc.detect(apple, "rotation-rate")
                     self.assertFalse(a["review"] or b["review"] or withheld or unavailable)
+                    self.assertEqual(a["unpaired_rate_reasons"], b["unpaired_rate_reasons"])
+                    self.assertEqual(sum(b["unpaired_rate_reasons"].values()), 0)
                     self.assertEqual(a["algorithm"], "gravity-rate-v1")
                     self.assertEqual(a["samples"], a["gravity_samples"])
                     self.assertEqual(b["oldest_gravity_ns"], 0)
@@ -97,6 +99,22 @@ class GravityTests(unittest.TestCase):
         apple = make({"rotation-rate": r, "gravity": [(0, 0, (0, 0, -1))]}, ios=True)
         report, _, held = tc.detect(apple, "rotation-rate")
         self.assertEqual((report["unpaired_rates"], held), (2, [(0, 2000 * MS)]))
+        self.assertEqual(report["unpaired_rate_reasons"]["age_out_of_range"], 2)
+
+    def test_unpaired_reasons_count_rates_once_and_respect_pause_and_measurement_order(self):
+        # At 10 ms the gravity callback arrives after the gyro but has the same measurement time.
+        gravity = [(10 * MS, 15 * MS, UP), (70 * MS, 70 * MS, (0, 0, 0)), (210 * MS, 210 * MS, UP)]
+        rates = rows([0, 10, 60, 70, 135, 200, 202, 210, 230], one_switch)
+        rates.insert(3, (60 * MS + 1, 60 * MS + 1, one_switch(60)))
+        report, _, _ = tc.detect(android(rates, gravity, (140, 200)), "gyroscope")
+        self.assertEqual(report["unpaired_rate_reasons"], {
+            "awaiting_initial_gravity": 1, "awaiting_resumed_gravity": 2,
+            "invalid_magnitude": 2, "age_out_of_range": 1,
+        })
+        self.assertEqual(report["unpaired_rates"], 6)
+        self.assertEqual(report["invalid_gravity"], 1)
+        self.assertEqual(report["oldest_gravity_ns"], 50 * MS)
+        self.assertTrue(report["review"])
 
     def test_reset_at_pause_missing_sequence_and_faults_in_either_stream(self):
         r, g = rows(TIMES, one_switch), rows(TIMES, lambda t: UP)
@@ -137,6 +155,7 @@ class GravityTests(unittest.TestCase):
         axes = rows(range(0, 2001, 10), lambda t: (0, 0, 0) if t == 990 else UP)
         report, events, held = tc.detect(android(rates, axes), "gyroscope")
         self.assertEqual((report["invalid_gravity"], report["unpaired_rates"]), (1, 0))
+        self.assertEqual(sum(report["unpaired_rate_reasons"].values()), 0)
         self.assertEqual((events, held), ([], [(980 * MS, 1000 * MS)]))
         self.assertTrue(report["review"])
 
