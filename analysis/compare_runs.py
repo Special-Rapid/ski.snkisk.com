@@ -63,6 +63,11 @@ def aggregate(scores):
         "detection": matches("detection"), "turn_windows_only": matches("turn_windows_only"),
         "direction": evaluation.directions(matrix), "detector_abstention": withheld,
         "by_activity": groups, "unreviewed_fraction": evaluation.fraction(unknown, unknown + reviewed),
+        "false_positive_timing": {
+            kind: {field: sum(score["false_positive_timing"][kind][field] for score in scores)
+                   for field in evaluation.FALSE_POSITIVE_TIMING}
+            for kind in evaluation.SCORED
+        },
         "transition_error": errors("transition_error"), "interval_error": errors("interval_error"),
         "confirmation_offset": dict(errors("confirmation_offset"), outside_window=sum(
             score["confirmation_offset"]["outside_window"] for score in scores)),
