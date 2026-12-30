@@ -431,13 +431,36 @@ final class SkiMotionUITests: XCTestCase {
     func testAccelerationIsASeparateChoiceAndShare() {
         let app = launch(synthetic: true)
         let option = app.buttons["accelerationOption"]
+        // Finish scrolling before the single tap. On a cold launch the option can start offscreen.
+        let page = app.scrollViews.firstMatch
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
+        XCTAssertTrue(page.waitForExistence(timeout: 8))
+        XCTAssertTrue(option.waitForExistence(timeout: 8), app.debugDescription)
+        for _ in 0..<3 {
+            let viewport = page.frame.intersection(app.frame)
+            let frame = option.frame
+            if !frame.isEmpty && viewport.contains(frame) { break }
+            if !frame.isEmpty && frame.minY < viewport.minY {
+                page.swipeDown(velocity: .slow)
+            } else {
+                page.swipeUp(velocity: .slow)
+            }
+        }
+        let visible = option.frame
+        XCTAssertFalse(visible.isEmpty)
+        XCTAssertTrue(page.frame.intersection(app.frame).contains(visible), option.debugDescription)
+        XCTAssertTrue(option.wait(for: \.readyForTap, toEqual: true, timeout: 8), app.debugDescription)
+        XCTAssertEqual(option.frame, visible, option.debugDescription)
+        XCTAssertEqual(option.value as? String, "オフ")
         selectOption(option)
+        XCTAssertEqual(option.value as? String, "オン")
         app.buttons["capture"].tap()
         expectStatus("記録中", in: app, receiving: ["acceleration"])
         app.buttons["capture"].tap()
         expectStatus("記録を保存しました", in: app)
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         XCTAssertFalse(option.isSelected)
+        XCTAssertEqual(option.value as? String, "オフ")
         expectSensor("accelerationResult", text: "保存しました", in: app)
         openSensorHistory(in: app)
         let extra = app.buttons["exportAcceleration"]
