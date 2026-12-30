@@ -40,7 +40,9 @@ class GravityProjection:
     def __init__(self, platform):
         self.max_age = MAX_GRAVITY_AGE if platform == ANDROID else 0
         self.gravity = self.up = self.previous = None
-        self.readings = self.invalid = self.unpaired = self.jumps = 0
+        self.readings = self.invalid = self.jumps = 0
+        self.unpaired = {"awaiting_initial_gravity": 0, "awaiting_resumed_gravity": 0,
+                         "invalid_magnitude": 0, "age_out_of_range": 0}
         self.oldest_pair = None
 
     def update(self, sample):
@@ -61,11 +63,18 @@ class GravityProjection:
         """Integrate consecutive projected rates, resetting on either invalid endpoint."""
         left = self.previous
         self.previous = None
-        if (self.up is None or self.gravity.segment != sample.segment or
-                not 0 <= sample.measured_ns - self.gravity.measured_ns <= self.max_age):
-            self.unpaired += 1
+        # A reading from before a pause cannot explain a failure after resume.
+        if self.gravity is None or self.gravity.segment != sample.segment:
+            key = "awaiting_resumed_gravity" if sample.segment else "awaiting_initial_gravity"
+            self.unpaired[key] += 1
+            return None
+        if self.up is None:
+            self.unpaired["invalid_magnitude"] += 1
             return None
         age = sample.measured_ns - self.gravity.measured_ns
+        if not 0 <= age <= self.max_age:
+            self.unpaired["age_out_of_range"] += 1
+            return None
         self.oldest_pair = max(self.oldest_pair or 0, age)
         speed = math.hypot(*sample.values)
         if speed > MAX_RATE:
@@ -81,12 +90,13 @@ class GravityProjection:
         return (left[0] + rate) * seconds / 2
 
     def describe(self, report):
+        unpaired = sum(self.unpaired.values())
         report.update(gravity_samples=self.readings, invalid_gravity=self.invalid,
-                      unpaired_rates=self.unpaired,
+                      unpaired_rates=unpaired, unpaired_rate_reasons=self.unpaired.copy(),
                       oldest_gravity_ns=self.oldest_pair)
         report["parameters"].update(max_gravity_age_ns=self.max_age,
                                     min_gravity_m_s2=MIN_GRAVITY, max_gravity_m_s2=MAX_GRAVITY)
-        report["review"] |= bool(self.unpaired or self.invalid)
+        report["review"] |= bool(unpaired or self.invalid)
 
 
 
