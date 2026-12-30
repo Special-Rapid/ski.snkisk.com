@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import screen_check as check
 import session_quality as quality
-from test_device_report import FULL
+from test_device_report import FULL, POWER
 from test_session_quality import PRIVATE
 from test_verify_backup import android
 
@@ -500,6 +500,73 @@ class ScreenCheckTests(unittest.TestCase):
         self.assertEqual(report["recording_problems"], ["missing_evidence"])
         self.assertEqual(report["clock_changes"], {"status": "missing"})
         self.assertEqual(report["archive"], "crc_checked")
+
+    def write_power(self, snapshots, events, *, awake=()):
+        def update(rows, files):
+            files["device-status.csv"] = POWER + "\n" + "".join(
+                f"{t * 1_000_000},{'true' if t in awake else 'false'},70,false,700,none,{value}\n"
+                for t, value in snapshots)
+            if (400, "pause") in events:
+                keep_measurements(rows, files, lambda ms: not 400 <= ms < 600)
+
+        self.path.write_bytes(trial(thermal=None, events=events, extra=update))
+
+    @patch.object(check, "MIN_DURATION", 2 * quality.SECOND)
+    def test_connected_alone_does_not_change_coverage_or_battery_checks(self):
+        for value in ("true", "false", ""):
+            self.write_power([(0, value), (2000, value)], [(0, "screen_off")])
+            with patch.object(check, "compare", return_value={"status": "identical", "filesystem": "different"}):
+                report = json.loads(self.run_check("--copy", self.other, "--intervals", "--json",
+                                                   expected=0 if value else 1))
+            self.assertEqual(report["needs_review"], [] if value else ["device"])
+            self.assertEqual(report["device"]["battery_change_points"], 0)
+            self.assertEqual(report["screen_off"]["low_rate"], [])
+
+    def test_interactive_conflict_wins_only_in_the_first_longest_interval(self):
+        for awake, state in [([200], "conflict"), ([1000], "observed")]:
+            self.write_power([(0, "false"), (200, "true"), (300, "false"), (1000, "false"), (2000, "true")],
+                             [(0, "screen_off"), (1000, "screen_on"), (1000, "screen_off")], awake=awake)
+            report = json.loads(self.run_check("--intervals", "--json"))
+            self.assertEqual(report["screen_off"]["device_observation"], state)
+            self.assertEqual(report["screen_off"]["intervals"][0]["power_connected"]["connected"], 1)
+
+    def test_power_counts_follow_active_intervals_without_carrying_forward(self):
+        self.write_power([(0, "false"), (399, "true"), (400, "true"), (590, "true"),
+                          (600, ""), (999, "false"), (1000, "false"), (2000, "true")],
+                         [(0, "screen_off"), (400, "pause"), (600, "resume"), (1000, "screen_on"),
+                          (1200, "screen_off"), (1600, "screen_on")])
+        report = json.loads(self.run_check("--json"))
+        self.assertEqual(report["device"]["power_connected"],
+                         {"connected": 4, "disconnected": 3, "unknown": 1})
+        self.assertEqual(report["screen_off"]["device_observation"], "observed")
+        self.assertEqual([item["power_connected"] for item in self.intervals()], [
+            {"connected": 1, "disconnected": 1, "unknown": 0},
+            {"connected": 0, "disconnected": 1, "unknown": 1},
+            {"connected": 0, "disconnected": 0, "unknown": 0}])
+        text = self.run_check("--intervals")
+        self.assertIn("記録全体の外部電源　接続あり4件　なし3件　不明1件", text)
+        self.assertIn("外部電源　接続あり0件　なし1件　不明1件", text)
+        self.assertIn("外部電源　観測なし", text)
+        self.assertNotIn("399000000", self.run_check("--intervals", "--json"))
+
+    def test_duplicate_power_snapshots_count_at_the_new_start_only(self):
+        self.write_power([(0, "true"), (900, "false"), (900, "true"), (2000, "false")],
+                         [(0, "screen_off"), (900, "screen_on"), (900, "screen_off")])
+        report = json.loads(self.run_check("--intervals", "--json"))
+        self.assertIn("duplicate_time", report["device"]["issues"])
+        self.assertEqual([item["power_connected"] for item in report["screen_off"]["intervals"]], [
+            {"connected": 1, "disconnected": 0, "unknown": 0},
+            {"connected": 1, "disconnected": 1, "unknown": 0}])
+
+    def test_power_is_optional_but_malformed_values_discard_device_counts(self):
+        self.assertNotIn("power_connected", self.run_check("--intervals", "--json"))
+        self.write_power([(0, "true"), (2000, "private")], [(0, "screen_off")])
+        report = json.loads(self.run_check("--intervals", "--json"))
+        self.assertEqual(report["device"], {"status": "unverified"})
+        self.assertEqual(report["screen_off"]["device_observation"], "unknown")
+        self.assertNotIn("power_connected", report["screen_off"]["intervals"][0])
+        self.assertIn("device", report["needs_review"])
+        self.assertEqual(report["recording"], "counts_match")
 
     def test_no_screen_observations(self):
         self.path.write_bytes(trial(events=[]))

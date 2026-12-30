@@ -19,6 +19,8 @@ from waveform import MAX_FILES, MAX_SPAN, check_directory, limit
 TABLE = "device-status.csv"
 BASE = {"session_elapsed_ns", "interactive", "battery_percent", "power_save"}
 FULL = BASE | {"available_mib", "thermal_status"}
+POWER = FULL | {"power_connected"}
+CONNECTION = {"true": "connected", "false": "disconnected", "": "unknown"}
 LEVELS = ("none", "light", "moderate", "severe", "critical", "emergency", "shutdown")
 FLAGS = ("true", "false")
 MAX_ROWS = 50_000
@@ -84,7 +86,7 @@ class States:
         return dict(self.time.report(duration), counts=self.counts)
 
 
-def read_status(archive, deadline, duration, pauses, issues):
+def read_status(archive, deadline, duration, pauses, issues, windows=None):
     limit(archive.getinfo(TABLE).file_size <= 8 * 1024**2)
     coverage = Coverage()
     fields = {
@@ -93,11 +95,14 @@ def read_status(archive, deadline, duration, pauses, issues):
     }
     paused = unsupported = 0
     columns = set()
-    for row in read_csv(archive, TABLE, BASE):
+    power = dict.fromkeys(CONNECTION.values(), 0)
+    index = 0
+    intervals = [{"duration_ns": end - start, "device_observation": "unknown",
+                  "power_connected": power.copy()} for start, end in windows or ()]
+    for row in read_csv(archive, TABLE, BASE, layouts=(BASE, FULL, POWER)):
         limit(coverage.count < MAX_ROWS and time.monotonic() <= deadline)
         if not columns:
             columns = set(row)
-            require(columns == BASE or columns == FULL)
         t = number(row["session_elapsed_ns"])
         require(0 <= t <= (duration if duration is not None else MAX_SPAN))
         if coverage.last is not None:
@@ -114,6 +119,21 @@ def read_status(archive, deadline, duration, pauses, issues):
                 unsupported += 1
             else:
                 metric.observe(t, value)
+        connection = row.get("power_connected")
+        if connection is not None:
+            require(connection in CONNECTION)
+            power[CONNECTION[connection]] += 1
+        # Both timelines are ordered. Never carry a reading across a gap or pause.
+        while index < len(intervals) and t >= windows[index][1]:
+            index += 1
+        if index < len(intervals) and t >= windows[index][0]:
+            interval = intervals[index]
+            if row["interactive"] == "true":
+                interval["device_observation"] = "conflict"
+            elif row["interactive"] == "false" and interval["device_observation"] == "unknown":
+                interval["device_observation"] = "observed"
+            if connection is not None:
+                interval["power_connected"][CONNECTION[connection]] += 1
 
     result = coverage.report(duration)
     if not coverage.count:
@@ -136,6 +156,15 @@ def read_status(archive, deadline, duration, pauses, issues):
         if summary["missing"]:
             issues.add("missing_fields")
         result[key] = summary
+    if columns == POWER:
+        result["power_connected"] = power
+        if power["unknown"]:
+            issues.add("missing_fields")
+    if windows is not None:
+        if columns != POWER:
+            for interval in intervals:
+                del interval["power_connected"]
+        result["screen_intervals"] = intervals
     return result
 
 
@@ -143,7 +172,7 @@ class ObservationOrderError(ValueError):
     """No time-based claims are available for out-of-order snapshots."""
 
 
-def inspect(source):
+def inspect(source, *, include_screen=False):
     deadline = time.monotonic() + 30
     check_directory(source, deadline, max_bytes=2 * 1024**3)
     with ZipFile(source) as archive:
@@ -162,18 +191,19 @@ def inspect(source):
                 (duration is not None and 0 <= duration <= MAX_SPAN))
         issues = set()
         pauses = None
+        windows = []
         if reason not in CLEAN_ENDS:
             issues.add("incomplete_recording")
             if reason == "interrupted" and end.get("stop_detail") == "low_storage":
                 issues.add("low_storage_stop")
         elif "events.csv" in names:
             problems = set()
-            _, periods = timeline(archive, end, problems)
+            windows, periods = timeline(archive, end, problems)
             if not problems & {"invalid_event_order", "invalid_pause_transitions", "pause_summary_mismatch"}:
                 pauses = periods
         if pauses is None:
             issues.add("pause_history_unavailable")
-        report = read_status(archive, deadline, duration, pauses, issues)
+        report = read_status(archive, deadline, duration, pauses, issues, windows if include_screen else None)
         limit(time.monotonic() <= deadline)
         return dict(report, status="recorded" if report["observations"] else "empty",
                     end=reason, duration_ns=duration, issues=sorted(issues))
