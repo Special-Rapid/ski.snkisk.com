@@ -28,7 +28,10 @@ class MotionOnlyZipTest {
         val profile = CaptureProfile(position = Position.CHEST, selection = MotionSelection.from(sensors.asList()))
         return Session(folder.root.toPath(), base, utc, false, profile).apply {
             configure(sensors.associate { it.stream to "active" },
-                sensors.associate { it.stream to InitialSensor(0, 5000, 200_000, 0, 192) })
+                sensors.associate { sensor ->
+                    sensor.stream to InitialSensor(0, 5000, 200_000, 0, 192)
+                        .withMeasurements(sensor, { 17.453293f }, { 0.0001f })
+                })
         }
     }
 
@@ -125,7 +128,7 @@ class MotionOnlyZipTest {
         assertEquals(4, UUID.fromString(id).version())
         assertNotEquals(id, JSONObject(export(plan).getValue("metadata.json")).getString("session_id"))
         for (token in listOf("2026-", "chest", "private", "screen_off", "power_connected", "initial_sensor",
-                "min_delay_us", base.toString(), plan.session.sessionId!!))
+                "min_delay_us", "maximum_range", "resolution", base.toString(), plan.session.sessionId!!))
             assertTrue(files.values.none { token in it })
         for (name in channels) {
             val rows = files.getValue("$name.csv").lines()

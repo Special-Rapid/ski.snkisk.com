@@ -258,6 +258,10 @@ Each observed segment compares its requested Hz with those initial limits, inclu
 
 For example, a minimum period of 25,000 µs implies a reported maximum of 40 Hz. A 50 Hz request exceeds that limit even if the archive contains 50 samples per second. The comparison does not change the measured result, quality warnings or exit code. A later registration might use a different sensor.
 
+For `accelerometer` and `gyroscope`, look for `maximum_range` and `resolution` in the same object. Each is optional. The [native units](https://developer.android.com/reference/android/hardware/SensorEvent) are m/s² and rad/s respectively. With a reported maximum, `--segments` also shows the absolute peaks for X, Y and Z (`max_abs_by_axis`) and the number of rows where at least one absolute component equals or exceeds that maximum (`at_or_above_range`). Two axes reaching the limit in one sample count once. A vector with components (8, 8, 0) contributes zero at a limit of 10.
+
+The comparison covers only segment 0. It requires an observed initial segment with three finite values per measurement and no pause conflicts. A missing comparison means the result is unknown. The count describes values stored in the file. It cannot prove or rule out clipping, establish measurement accuracy or distinguish a physical event from a sensor error. The command leaves the samples and quality checks unchanged.
+
 The top-level `requested_hz` is the initial target. Immediately after a `resume`, the writer can record the following events at the same session-relative ns.
 
 - `rate_25hz`, `rate_50hz` or `rate_100hz` changes the request for that and subsequent intervals. An unchanged target needs no event. The reader checks `rate_changes` and `final_requested_hz` in `end.json` when present.

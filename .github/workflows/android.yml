@@ -97,6 +97,14 @@ jobs:
           part, = stream["segments"]
           assert part["target_vs_initial_sensor"] == "above_max_hz"
           assert part["measured_hz"] == 50
+          limits = inspect(recording.with_name("range-standard.zip"))["streams"]["gyroscope"]
+          first, resumed = limits["segments"]
+          maximum = limits["initial_sensor"]["maximum_range"]
+          assert maximum == 17.453293 and limits["initial_sensor"]["resolution"] == 0.0001
+          assert first["max_abs_by_axis"][:2] == [maximum, maximum]
+          assert first["max_abs_by_axis"][2] > maximum
+          assert first["at_or_above_range"] == 2
+          assert "at_or_above_range" not in resumed and "max_abs_by_axis" not in resumed
           report = trial(recording, intervals=True)
           assert report["recording"] == "counts_match"
           assert report["device"]["power_connected"] == {"connected": 1, "disconnected": 3, "unknown": 0}

@@ -58,7 +58,7 @@ internal class MotionCapture(
                 for (motion in profile.selection.sensors) {
                     capabilities[motion.stream] = sensors.lookup(motion).registration { sensor ->
                         val active = register(sensor, current, profile.rate)
-                        if (active) initial[motion.stream] = InitialSensor.read(sensor)
+                        if (active) initial[motion.stream] = InitialSensor.read(sensor, motion)
                         active
                     }
                 }

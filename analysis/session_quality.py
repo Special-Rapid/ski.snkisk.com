@@ -432,9 +432,36 @@ def delay_bounds(counts, early):
     return {"samples": total, "excluded_early": early, "limit_ms": DELAY_LIMIT_MS, "upper_ms": upper}
 
 
+class AxisRange:
+    """Compare calibrated axes with their initial declaration only until the first pause."""
+
+    def __init__(self, maximum):
+        self.maximum = maximum
+        self.peaks = [0.0, 0.0, 0.0]
+        self.hits = 0
+        self.count = 0
+
+    def observe(self, values):
+        if len(values) != 3:
+            return
+        reached = False
+        for i, value in enumerate(values):
+            magnitude = abs(float(value))
+            self.peaks[i] = max(self.peaks[i], magnitude)
+            reached |= magnitude >= self.maximum
+        self.hits += reached
+        self.count += 1
+
+    def add_to(self, part):
+        if part["state"] == "observed" and part["count"] == self.count:
+            part["max_abs_by_axis"] = self.peaks
+            part["at_or_above_range"] = self.hits
+
+
 def measure(archive, name, metadata, windows, duration, pauses, plan, progress=None, *,
-            include_span=False, delay_distribution=False):
+            include_span=False, delay_distribution=False, maximum_range=None):
     recording = [RecordingInterval(item, name) for item in plan]
+    axes = AxisRange(maximum_range) if maximum_range is not None and recording else None
     intervals = [Interval(start, end) for start, end in windows]
     starts = [interval.start for interval in intervals]
     # Use the same first longest window as the checklist. Membership follows
@@ -485,14 +512,16 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
                 count_excess(before_start, -t, -received)
             if after:
                 count_excess(after_end, t - duration, received - duration)
-        if not row["values_native"].strip() or not all(
-                math.isfinite(float(v)) for v in row["values_native"].split()):
-            issues.add("invalid_values")
         delay = received - t
         early += delay < 0
         min_delay = delay if min_delay is None else min(delay, min_delay)
         max_delay = delay if max_delay is None else max(delay, max_delay)
         current = pauses.segment(t, received)
+        values = row["values_native"].split()
+        if not values or not all(math.isfinite(float(v)) for v in values):
+            issues.add("invalid_values")
+        elif axes is not None and current == 0:
+            axes.observe(values)
         if current is None:
             issues.add("sample_during_pause")
         else:
@@ -535,6 +564,8 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
             if pauses.starts[segment] - last > GAP:
                 issues.add("gap_before_pause")
     segments = [part.report(i) for i, part in enumerate(recording)]
+    if axes is not None and "sample_during_pause" not in issues:
+        axes.add_to(segments[0])
     if any(part["state"] == "inconsistent" for part in segments):
         issues.add("inconsistent_segment")
     if any(part.failed for part in recording):
@@ -599,8 +630,8 @@ def screen_segments(windows, pauses, plan):
 REPORTING_MODES = {0: "continuous", 1: "on change", 2: "one shot", 3: "special trigger"}
 
 
-def initial_sensor(raw):
-    """Keep only declared timing fields. Optional diagnostics cannot invalidate measured rows."""
+def initial_sensor(raw, *, calibrated=False):
+    """Keep only supported declarations. Optional diagnostics cannot invalidate measured rows."""
     if not isinstance(raw, dict):
         return None
 
@@ -608,13 +639,20 @@ def initial_sensor(raw):
         value = raw.get(name)
         return value if type(value) is int and minimum <= value <= maximum else None
 
-    return {
+    result = {
         "reporting_mode": field("reporting_mode", maximum=3),
         "min_delay_us": field("min_delay_us", minimum=1),
         "max_delay_us": field("max_delay_us", minimum=1),
         "fifo_reserved_events": field("fifo_reserved_events"),
         "fifo_max_events": field("fifo_max_events"),
     }
+    if calibrated:
+        for key in ("maximum_range", "resolution"):
+            value = raw.get(key)
+            # Decimal bounds emitted by Float.toString for positive finite Android values.
+            if type(value) in (int, float) and 1.4e-45 <= value <= 3.4028235e38:
+                result[key] = value
+    return result
 
 
 def compare_target(part, sensor):
@@ -669,14 +707,17 @@ def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=
                 if name + ".csv" in names:
                     issues.add("unexpected_stream")
                 continue
+            sensor = None
+            if quality is not None:
+                require(isinstance(quality.get(name), dict))
+                sensor = initial_sensor(quality[name].get("initial_sensor"), calibrated=name in PRIMARY)
             stream = measure(archive, name, metadata, windows, duration, pauses, plan, progress,
-                             include_span=include_screen_span, delay_distribution=delay_distribution)
+                             include_span=include_screen_span, delay_distribution=delay_distribution,
+                             maximum_range=sensor.get("maximum_range") if sensor else None)
             streams[name] = stream
             if stream["issues"]:
                 issues.add("stream_inconsistent")
             if quality is not None:
-                require(isinstance(quality.get(name), dict))
-                sensor = initial_sensor(quality[name].get("initial_sensor"))
                 if sensor is not None:
                     stream["initial_sensor"] = sensor
                     for part in stream["segments"]:
@@ -783,6 +824,10 @@ def display(report, segments=False):
                 print(f"  Initial sensor: {mode}, min/max period (us) "
                       f"{values['min_delay_us']}/{values['max_delay_us']}, FIFO reserved/max events "
                       f"{values['fifo_reserved_events']}/{values['fifo_max_events']}")
+                if "maximum_range" in sensor or "resolution" in sensor:
+                    unit = "m/s²" if name == "accelerometer" else "rad/s"
+                    print(f"  Initial sensor ({unit}), maximum range {values.get('maximum_range', '?')}, "
+                          f"resolution {values.get('resolution', '?')}")
             for part in item["segments"]:
                 hz = part["measured_hz"]
                 target = part["requested_hz"] or "unknown"
@@ -793,6 +838,10 @@ def display(report, segments=False):
                       f"first receipt after {ms(part['first_receipt_after_start_ns'])} ms, "
                       f"max gap incl. edges {ms(part['max_gap_including_edges_ns'])} ms")
                 display_accuracy(part, "    ")
+                if "max_abs_by_axis" in part:
+                    peaks = ", ".join(map(str, part["max_abs_by_axis"]))
+                    print(f"    Absolute peaks (X, Y, Z) {peaks}, "
+                          f"samples at or above the initial range {part['at_or_above_range']}")
         for i, r in enumerate(item["screen_off"], 1):
             print(f"  Off {i}: {r['duration_ns'] / SECOND:.3f} s, {r['count']} samples, "
                   f"max gap incl. edges {ms(r['max_gap_including_edges_ns'])} ms, "

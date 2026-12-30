@@ -100,6 +100,55 @@ class MotionArchiveTest {
         assertEquals(0, sensor.getInt("fifo_max_events"))
     }
 
+    @Test fun onlyCalibratedAccelerationAndGyroscopeRequestOptionalMeasurementProperties() {
+        val timing = InitialSensor(0, 5000, 200_000, 0, 128)
+        for (sensor in MotionSensors.values()) {
+            var queries = 0
+            val info = timing.withMeasurements(sensor, { queries++; 10f }, { queries++; 0.01f })
+            val eligible = sensor == MotionSensors.ACCELERATION || sensor == MotionSensors.GYROSCOPE
+            assertEquals(if (eligible) 2 else 0, queries)
+            assertEquals(eligible, info.json().has("maximum_range"))
+            assertEquals(eligible, info.json().has("resolution"))
+        }
+        val gyro = MotionSensors.GYROSCOPE
+        for (bad in listOf(-1f, -0f, 0f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+            assertEquals(timing, timing.withMeasurements(gyro, { bad }, { bad }))
+        }
+        val partial = timing.withMeasurements(gyro, { throw SecurityException() }, { 0.01f })
+        assertEquals(timing.copy(resolution = 0.01f), partial)
+        val remaining = timing.withMeasurements(gyro, { 10f }, { throw IllegalStateException() })
+        assertEquals(timing.copy(maximumRange = 10f), remaining)
+    }
+
+    @Test fun measurementLimitsAndCsvUseTheSameDecimalAndSurviveAResume() {
+        val sensor = MotionSensors.GYROSCOPE
+        val profile = CaptureProfile(selection = MotionSelection.from(listOf(sensor)))
+        val session = Session(folder.root.toPath(), 0L, Instant.EPOCH, false, profile)
+        val maximum = 17.453293f
+        val info = InitialSensor(0, 5000, 200_000, 0, 32).withMeasurements(sensor, { maximum }, { 0.0001f })
+        session.configure(mapOf(sensor.stream to "active"), mapOf(sensor.stream to info))
+        session.event(0, "start")
+        fun row(ms: Long, vararg values: Float) {
+            session.sample(sensor.stream, ms * 1_000_000, ms * 1_000_000, Instant.EPOCH.plusMillis(ms), 3, values)
+        }
+        row(10, Math.nextDown(maximum), -Math.nextDown(maximum), 0f)
+        row(30, maximum, -maximum, 0f)
+        row(50, 0f, 0f, -Math.nextUp(maximum))
+        session.pause(70_000_000)
+        session.resume(90_000_000, Rate.STANDARD) { true }
+        row(100, 0f, 0f, 30f)
+        session.finish("stopped", 120_000_000, Instant.EPOCH.plusMillis(120))
+        val files = export(session.dir.toFile())
+        val fields = JSONObject(files.getValue("recording-quality.json"))
+            .getJSONObject(sensor.stream).getJSONObject("initial_sensor")
+        val csv = files.getValue("gyroscope.csv").lines()[2].substringAfterLast(',').substringBefore(' ')
+        assertEquals(maximum.toString(), csv)
+        assertEquals(csv.toDouble(), fields.getDouble("maximum_range"), 0.0)
+        assertEquals(0.0001, fields.getDouble("resolution"), 0.0)
+        val output = File("build/test-recordings").apply { mkdirs() }
+        File(output, "range-standard.zip").outputStream().use { MotionArchive.write(session.dir, it) }
+    }
+
     @Test fun sizesCountOnlyTheStoredMembersOfEachExportChoice() {
         val dir = folder.newFolder()
         File(dir, "metadata.json").writeText("記録")
