@@ -23,7 +23,7 @@ def review_state(directory):
 
 
 def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=False, *,
-          long_android=False, deadline=float("inf"), outcomes=None):
+          long_android=False, deadline=float("inf"), outcomes=None, observe=None):
     source.seek(0)
     settings, candidates, withheld = turn_candidates.detect(source, stream, timing, long_android=long_android,
                                                             deadline=deadline)
@@ -34,7 +34,7 @@ def score(source, stream, timing, verified, output, tolerance_ms, keep_sums=Fals
         settings["algorithm"], tolerance_ms, output / "unavailable.csv", keep_sums=keep_sums,
         confirmations=[(event.time_ns, event.direction, event.confirmed_ns) for event in candidates],
         receipts=[(event.confirmed_ns, event.last_receipt_ns) for event in candidates],
-        outcomes=outcomes,
+        outcomes=outcomes, observe=observe,
     )
     require(settings["duration_ns"] == result["duration_ns"])
     limit(time.monotonic() <= deadline)
