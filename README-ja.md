@@ -106,6 +106,8 @@ Androidの消灯テストでは、標準ZIPから[転送・コピー・連続消
 python3 -B analysis/screen_check.py /path/to/android.zip --copy /other/volume/android.zip --progress
 ```
 
+上のコマンドに `--intervals` を付けると、消灯区間ごとに測定頻度と外部電源の接続状況を確認できます。接続を記録していない旧版のZIPには接続状況が表示されません。電池残量を比較するときは、途中で電源につないだ記録があるか確認してください。観測の合間の変化や充電量は分かりません。
+
 区間ごとの頻度や端末の状態を詳しく調べる場合は、次の2つを実行します。
 
 ```sh

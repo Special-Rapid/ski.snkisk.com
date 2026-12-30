@@ -102,6 +102,8 @@ For an Android screen-off trial, one [summary](analysis/README.md#review-an-andr
 python3 -B analysis/screen_check.py /path/to/android.zip --copy /other/volume/android.zip --progress
 ```
 
+Add `--intervals` to the command above to see measured rates and external power observations for each screen-off interval. Older ZIPs omit the connection information. Before comparing battery levels, check whether the phone reported an external power source. A snapshot can miss a brief connection and cannot tell you how much the battery charged.
+
 For individual recording intervals and detailed device readings, use these commands.
 
 ```sh

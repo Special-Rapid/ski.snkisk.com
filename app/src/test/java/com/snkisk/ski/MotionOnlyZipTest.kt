@@ -91,6 +91,7 @@ class MotionOnlyZipTest {
                 floatArrayOf(0f, 0f, 0f, 1f, -1f) else floatArrayOf(9.8f, 0f, 1f))
         }
         session.event(base + 20 * ms, "screen_off")
+        session.deviceStatus(base + 20 * ms, false, DeviceStatus(80, false, 800, ThermalState.NONE, true))
         session.event(base + 25 * ms, "marker_private")
         val dir = session.stop("time_limit")
         val gps = File(dir, TravelLog.SUBDIRECTORY).apply { mkdir() }
@@ -117,7 +118,7 @@ class MotionOnlyZipTest {
         val id = metadata.getString("session_id")
         assertEquals(4, UUID.fromString(id).version())
         assertNotEquals(id, JSONObject(export(plan).getValue("metadata.json")).getString("session_id"))
-        for (token in listOf("2026-", "chest", "private", "screen_off", base.toString(), plan.session.sessionId!!))
+        for (token in listOf("2026-", "chest", "private", "screen_off", "power_connected", base.toString(), plan.session.sessionId!!))
             assertTrue(files.values.none { token in it })
         for (name in channels) {
             val rows = files.getValue("$name.csv").lines()

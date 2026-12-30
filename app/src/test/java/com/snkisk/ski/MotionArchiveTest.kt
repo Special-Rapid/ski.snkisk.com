@@ -29,6 +29,48 @@ class MotionArchiveTest {
         return files
     }
 
+    @Test fun powerSnapshotsStayInStandardExportsWithOrWithoutTravel() {
+        val profile = CaptureProfile(selection = MotionSelection.from(listOf(MotionSensors.GYROSCOPE)))
+        val log = Session(folder.root.toPath(), 0L, Instant.EPOCH, true, profile)
+        log.configure(mapOf("gyroscope" to "active"))
+        val status = DeviceStatus(85, false, 900L, ThermalState.NONE, false)
+        log.event(0, "start")
+        log.event(0, "screen_on")
+        log.deviceStatus(0, true, status)
+        for (ms in 0L..80L step 20) {
+            val t = ms * 1_000_000
+            if (ms == 20L || ms == 80L) {
+                val awake = ms == 80L
+                log.event(t, if (awake) "screen_on" else "screen_off")
+                log.deviceStatus(t, awake, status.copy(powerConnected = !awake))
+            }
+            log.sample("gyroscope", t, t, Instant.EPOCH.plusMillis(ms), 3, floatArrayOf(0f, 0f, 1f))
+        }
+        log.event(100_000_000, "stopped")
+        log.deviceStatus(100_000_000, true, status)
+        log.finish("stopped", 100_000_000, Instant.EPOCH.plusMillis(100))
+        val dir = log.dir.toFile()
+        val gps = File(dir, TravelLog.SUBDIRECTORY).apply { mkdir() }
+        File(gps, "travel.csv").writeText("private")
+        val standard = export(dir)
+        assertFalse(standard.containsKey("travel.csv"))
+        val csv = standard.getValue("device-status.csv")
+        assertTrue(csv.contains("20000000,false,85,false,900,none,true\n"))
+        assertEquals(csv, export(dir, withTravel = true)["device-status.csv"])
+        val output = File("build/test-recordings").apply { mkdirs() }
+        File(output, "power-standard.zip").outputStream().use { MotionArchive.write(log.dir, it) }
+
+        val file = File(dir, "device-status.csv")
+        for (columns in listOf(4, 6)) {
+            val old = csv.trimEnd().lines().joinToString("\n", postfix = "\n") {
+                it.split(",").take(columns).joinToString(",")
+            }
+            file.writeText(old)
+            assertEquals(old, export(dir)["device-status.csv"])
+            assertEquals(old, file.readText())
+        }
+    }
+
     @Test fun sizesCountOnlyTheStoredMembersOfEachExportChoice() {
         val dir = folder.newFolder()
         File(dir, "metadata.json").writeText("記録")
