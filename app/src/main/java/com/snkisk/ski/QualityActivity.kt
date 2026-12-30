@@ -130,7 +130,7 @@ class QualityActivity : Activity() {
         label("記録品質", 28f, title = true)
         val stamp = DateFormat.format("MM/dd HH:mm:ss", saved.startMs)
         val reason = if (saved.reason.isEmpty()) "未完了" else MainActivity.resultLabel(saved.displayReason)
-        label("$stamp　$reason")
+        label("$stamp$separator$reason")
         val rate = report.requestedHz?.let { "$it Hz" } ?: "不明"
         val total = if (report.consistent) "${saved.samples} 件" else "未確定"
         label("開始時の設定 $rate${separator}合計 $total", 17f, teal)
@@ -145,6 +145,7 @@ class QualityActivity : Activity() {
         }
         if (!report.consistent) {
             label("終了情報と記録内容を照合できないため、集計は未確定です。", color = red)
+            if (report.suggestRecovery) label(getString(R.string.recovery_hint))
         }
         if (report.needsClockReview) {
             if (report.hasOutsideTimes) {
