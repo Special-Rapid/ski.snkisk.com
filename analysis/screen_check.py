@@ -192,11 +192,13 @@ def device_detail(source, screen):
             longest = max(snapshots, key=lambda item: item["duration_ns"])
             require(longest["duration_ns"] == screen["longest_ns"])
             screen["device_observation"] = longest["device_observation"]
-        if "intervals" in screen and "power_connected" in info:
+        if "intervals" in screen:
             require(len(snapshots) == len(screen["intervals"]))
             for item, snapshot in zip(screen["intervals"], snapshots):
                 require(item["duration_ns"] == snapshot["duration_ns"])
-                item["power_connected"] = snapshot["power_connected"]
+                item["power_save"] = snapshot["power_save"]
+                if "power_connected" in snapshot:
+                    item["power_connected"] = snapshot["power_connected"]
     return {
         "status": info["status"], "observations": info["observations"],
         "battery_change_points": battery.get("change"), "peak_thermal": level,
@@ -341,6 +343,8 @@ def show_intervals(intervals):
     if not intervals:
         print("確認できる消灯区間がありません。")
         return
+    if "power_save" in intervals[0]:
+        print("省電力モードの欄には、各状態を観測した回数を表示します。切り替え時刻や継続時間は分かりません。")
     labels = {"accelerometer": "加速度", "gyroscope": "角速度"}
     reasons = {"registration_failed": "再登録失敗", "inconsistent": "時刻や登録に矛盾あり",
                "unknown": "記録設定が不明", "empty": "測定なし"}
@@ -349,6 +353,11 @@ def show_intervals(intervals):
         phase = "記録区間不明" if segment is None else ("開始後" if segment == 0 else f"再開{segment}回目")
         setting = f'{item["requested_hz"]} Hz' if item["requested_hz"] else "不明"
         print(f'消灯{index}　{item["duration_ns"] / SECOND:.3f} 秒　{phase}　指定 {setting}')
+        if "power_save" in item:
+            counts = item["power_save"]
+            detail = (f'オン{counts["on"]}件　オフ{counts["off"]}件　不明{counts["unknown"]}件'
+                      if sum(counts.values()) else "観測なし")
+            print(f"　省電力モード　{detail}")
         if "power_connected" in item:
             show_power(item["power_connected"], "　")
         for name, label in labels.items():

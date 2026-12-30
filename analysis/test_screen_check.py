@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import screen_check as check
 import session_quality as quality
-from test_device_report import FULL, POWER
+from test_device_report import BASE, FULL, POWER
 from test_session_quality import PRIVATE
 from test_verify_backup import android
 
@@ -557,6 +557,60 @@ class ScreenCheckTests(unittest.TestCase):
         self.assertEqual([item["power_connected"] for item in report["screen_off"]["intervals"]], [
             {"connected": 1, "disconnected": 0, "unknown": 0},
             {"connected": 1, "disconnected": 1, "unknown": 0}])
+        self.assertEqual([item["power_save"]["off"] for item in report["screen_off"]["intervals"]], [1, 2])
+
+    def write_saver(self, columns, snapshots, events):
+        suffix = {BASE: "", FULL: ",700,none", POWER: ",700,none,false"}[columns]
+
+        def update(rows, files):
+            files["device-status.csv"] = columns + "\n" + "".join(
+                f"{ms * 1_000_000},false,70,{state}{suffix}\n" for ms, state in snapshots)
+            if (400, "pause") in events:
+                keep_measurements(rows, files, lambda ms: not 400 <= ms < 600)
+
+        self.path.write_bytes(trial(thermal=None, events=events, extra=update))
+
+    def test_saver_in_all_layouts_excludes_pauses_wake_and_stop(self):
+        for columns in (BASE, FULL, POWER):
+            with self.subTest(columns=columns):
+                self.write_saver(columns,
+                                 [(0, "true"), (399, "false"), (400, "true"), (599, "false"),
+                                  (600, "true"), (1000, "false"), (1500, "false"), (2000, "true")],
+                                 [(0, "screen_off"), (400, "pause"), (600, "resume"),
+                                  (1000, "screen_on"), (1500, "screen_off")])
+                parts = self.intervals()
+                self.assertEqual([item["power_save"] for item in parts], [
+                    {"on": 1, "off": 1, "unknown": 0}, {"on": 1, "off": 0, "unknown": 0},
+                    {"on": 0, "off": 1, "unknown": 0}])
+                self.assertEqual("power_connected" in parts[0], columns == POWER)
+                self.assertNotIn("省電力", self.run_check())
+                self.assertIn("省電力モード　オン1件　オフ1件　不明0件", self.run_check("--intervals"))
+
+    def test_saver_no_observations_differs_from_missing_values(self):
+        self.write_saver(BASE, [(0, "true"), (700, ""), (2000, "false")],
+                         [(20, "screen_off"), (300, "screen_on"), (500, "screen_off")])
+        self.assertEqual([item["power_save"] for item in self.intervals()], [
+            {"on": 0, "off": 0, "unknown": 0}, {"on": 0, "off": 0, "unknown": 1}])
+        text = self.run_check("--intervals")
+        self.assertIn("省電力モード　観測なし", text)
+        self.assertIn("省電力モード　オン0件　オフ0件　不明1件", text)
+        self.assertIn("missing_fields", json.loads(self.run_check("--json"))["device"]["issues"])
+
+    def test_saver_unusable_table_never_returns_partial_counts(self):
+        for snapshots in ([], [(0, "true"), (2000, "private")], [(700, "false"), (200, "true")]):
+            self.write_saver(POWER, snapshots, [(0, "screen_off")])
+            self.assertNotIn("power_save", self.intervals()[0])
+            self.assertNotIn("省電力モード", self.run_check("--intervals"))
+        self.path.write_bytes(trial(thermal=None))
+        self.assertNotIn("power_save", self.intervals()[0])
+
+    @patch.object(check, "MIN_DURATION", 2 * quality.SECOND)
+    def test_mixed_saver_observations_are_informational(self):
+        self.write_saver(FULL, [(0, "true"), (800, "false"), (2000, "false")], [(0, "screen_off")])
+        with patch.object(check, "compare", return_value={"status": "identical", "filesystem": "different"}):
+            report = json.loads(self.run_check("--copy", self.other, "--intervals", "--json", expected=0))
+        self.assertEqual(report["needs_review"], [])
+        self.assertEqual(report["screen_off"]["intervals"][0]["power_save"], {"on": 1, "off": 1, "unknown": 0})
 
     def test_power_is_optional_but_malformed_values_discard_device_counts(self):
         self.assertNotIn("power_connected", self.run_check("--intervals", "--json"))

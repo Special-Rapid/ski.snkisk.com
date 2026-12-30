@@ -21,6 +21,7 @@ BASE = {"session_elapsed_ns", "interactive", "battery_percent", "power_save"}
 FULL = BASE | {"available_mib", "thermal_status"}
 POWER = FULL | {"power_connected"}
 CONNECTION = {"true": "connected", "false": "disconnected", "": "unknown"}
+POWER_SAVE = {"true": "on", "false": "off", "": "unknown"}
 LEVELS = ("none", "light", "moderate", "severe", "critical", "emergency", "shutdown")
 FLAGS = ("true", "false")
 MAX_ROWS = 50_000
@@ -98,6 +99,7 @@ def read_status(archive, deadline, duration, pauses, issues, windows=None):
     power = dict.fromkeys(CONNECTION.values(), 0)
     index = 0
     intervals = [{"duration_ns": end - start, "device_observation": "unknown",
+                  "power_save": dict.fromkeys(POWER_SAVE.values(), 0),
                   "power_connected": power.copy()} for start, end in windows or ()]
     for row in read_csv(archive, TABLE, BASE, layouts=(BASE, FULL, POWER)):
         limit(coverage.count < MAX_ROWS and time.monotonic() <= deadline)
@@ -128,6 +130,7 @@ def read_status(archive, deadline, duration, pauses, issues, windows=None):
             index += 1
         if index < len(intervals) and t >= windows[index][0]:
             interval = intervals[index]
+            interval["power_save"][POWER_SAVE[row["power_save"]]] += 1
             if row["interactive"] == "true":
                 interval["device_observation"] = "conflict"
             elif row["interactive"] == "false" and interval["device_observation"] == "unknown":
