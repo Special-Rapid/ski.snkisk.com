@@ -6,6 +6,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 import java.time.Instant
 
 class SessionQualityTest {
@@ -295,5 +296,48 @@ class SessionQualityTest {
         assertNull(damaged.row().count)
         assertTrue(file.delete())
         assertFalse(SessionQuality.read(dir).consistent)
+    }
+
+    @Test fun suggestsPcInspectionOnlyIfTheEndFileIsMissing() {
+        val dir = record(100L to 400L)
+        val end = File(dir, "end.json")
+        val stream = File(dir, "gravity.csv")
+        val original = stream.readBytes()
+        assertFalse(SessionQuality.read(dir).suggestRecovery)
+        for (reason in listOf("interrupted", "time_limit", "error")) {
+            assertFalse(SessionQuality.read(record(100L to 400L, reason = reason)).suggestRecovery)
+        }
+        for (text in listOf("", "{", "{}", """{"reason":"unclean"}""")) {
+            end.writeText(text)
+            assertFalse(SessionQuality.read(dir).suggestRecovery)
+        }
+        assertTrue(end.delete())
+        assertTrue(File(dir, "recording-quality.json").delete())
+        val report = SessionQuality.read(dir)
+        assertFalse(report.consistent)
+        assertFalse(report.session.editable)
+        assertTrue(report.suggestRecovery)
+        assertArrayEquals(original, stream.readBytes())
+        assertFalse(end.exists())
+        Files.createSymbolicLink(end.toPath(), dir.toPath().resolve("absent"))
+        assertFalse(SessionQuality.read(dir).suggestRecovery)
+    }
+
+    @Test fun recoveryHintNeedsKnownSensorsAndAStandardExportSource() {
+        val dir = record(100L to 400L)
+        assertTrue(File(dir, "end.json").delete())
+        val caps = File(dir, "sensor-capabilities.json")
+        val original = caps.readText()
+        assertTrue(caps.delete())
+        assertFalse(SessionQuality.read(dir).suggestRecovery)
+        caps.writeText(original)
+        assertTrue(SessionQuality.read(dir).suggestRecovery)
+        File(dir, "gravity.csv").writeText("")
+        assertTrue(File(dir, "gyroscope.csv").delete())
+        assertFalse(SessionQuality.read(dir).suggestRecovery)
+        val other = record(100L to 400L)
+        assertTrue(File(other, "end.json").delete())
+        assertTrue(File(other, "metadata.json").delete())
+        assertFalse(SessionQuality.read(other).suggestRecovery)
     }
 }

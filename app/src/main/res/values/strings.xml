@@ -23,6 +23,7 @@
     <string name="storage_stop">空きが%1$d MiBを下回りました。履歴で保存できた範囲を確認してください。</string>
     <string name="screen_history">記録中の消灯</string>
     <string name="screen_unverified">消灯時間を確認できません。</string>
+    <string name="recovery_hint">PCで記録の一部を取り出せる場合があります。削除する前に、履歴の「ZIPを保存」で「標準で保存」を選んでください。</string>
     <string name="screen_none">消灯を確認した区間はありません。</string>
     <string name="screen_below_second">1秒未満</string>
     <string name="screen_seconds">%1$d秒</string>

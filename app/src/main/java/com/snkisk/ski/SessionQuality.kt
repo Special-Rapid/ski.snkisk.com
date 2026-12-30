@@ -2,6 +2,8 @@ package com.snkisk.ski
 
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 /** Statistics published at close. Missing fields in older logs stay unknown. */
 internal data class StreamQuality(
@@ -90,13 +92,24 @@ internal data class SessionQuality(
     val settings: RecordedSettings,
     val standardSize: MotionArchive.StoredFiles?,
     val travelSize: MotionArchive.StoredFiles?,
-    val ambientSize: MotionArchive.StoredFiles?
+    val ambientSize: MotionArchive.StoredFiles?,
+    val suggestRecovery: Boolean
 ) {
     val hasEarlyReceipts get() = streams.any { (it.earlyReceipts ?: 0) > 0 }
     val hasOutsideTimes get() = streams.any { it.outsideSession == true }
     val needsClockReview get() = hasOutsideTimes || hasEarlyReceipts || clockMismatch == true || (clockShifts ?: 0) > 0
 
     companion object {
+        // Only a missing end file gets the unclean marker during export. Leave row checks to the PC.
+        private fun missingEndWithMotion(dir: File, active: List<StreamQuality>): Boolean = try {
+            Files.notExists(dir.toPath().resolve("end.json"), NOFOLLOW_LINKS) && active.any {
+                val file = File(dir, "${it.sensor.stream}.csv")
+                Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) && file.length() > 0
+            }
+        } catch (_: SecurityException) {
+            false
+        }
+
         fun read(dir: File): SessionQuality {
             val session = SavedSession.read(dir)
             fun json(name: String) = runCatching {
@@ -144,13 +157,16 @@ internal data class SessionQuality(
                         quality?.optJSONObject(it.sensor.stream)?.has("outside_session") != true)
                 } && quality?.length() == active.size &&
                 end?.nonnegative("samples") == active.sumOf { it.count!! }
+            val standardSize = MotionArchive.standardSize(dir.toPath())
+            val suggestRecovery = end == null && metadata != null && session.sessionId != null &&
+                selectionMatches && standardSize != null && missingEndWithMotion(dir, active)
             return SessionQuality(session, hz, streams, consistent,
                 end?.nonnegative("clock_shifts"), end?.opt("sensor_clock_mismatch") as? Boolean,
                 pauses.takeIf { pauseSummary }, pausedNs.takeIf { pauseSummary },
                 changes.takeIf { validRates }, finalHz.takeIf { validRates },
                 RecordedSettings.from(metadata.takeIf { session.sessionId != null }),
-                MotionArchive.standardSize(dir.toPath()), MotionArchive.travelSize(dir.toPath()),
-                MotionArchive.ambientSize(dir.toPath()))
+                standardSize, MotionArchive.travelSize(dir.toPath()),
+                MotionArchive.ambientSize(dir.toPath()), suggestRecovery)
         }
     }
 }

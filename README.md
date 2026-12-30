@@ -94,7 +94,7 @@ Keep recordings outside the repository. Copy a ZIP to separate storage. From the
 python3 -B analysis/verify_backup.py /path/to/session.zip --copy /other/volume/session.zip
 ```
 
-Check the [transfer report](analysis/README.md#check-a-transfer-and-a-second-copy) for `crc_checked`, `counts_match` and `identical`. A second file on the same drive cannot protect against drive failure. Keep the originals even if the command reports a problem. Check measurement quality separately.
+After a normal or time-limit stop, check the [transfer report](analysis/README.md#check-a-transfer-and-a-second-copy) for `crc_checked`, `counts_match` and `identical`. A second file on the same drive cannot protect against drive failure. Keep the originals even if the command reports a problem. Check measurement quality separately.
 
 For an Android screen-off trial, one [summary](analysis/README.md#review-an-android-screen-off-trial) checks transfer, copies, continuous screen-off time, rates and phone status. Use a standard ZIP. The text is Japanese. Add `--json` for a machine-readable report.
 
@@ -118,6 +118,20 @@ python3 -B analysis/device_report.py /path/to/android.zip
 Check the longest screen-off interval, per-stream gaps, early receipts, actual rates and battery change. Device snapshots cover the whole phone. Unsupported thermal status is distinct from a report of no throttling. Keep reports private.
 
 For newer Android recordings, `--segments` also compares each requested rate with the [limits reported at the start](analysis/README.md#recording-intervals-and-rate-changes). After a resume, check the measured rate separately.
+
+### If an Android recording shows 未完了
+
+Keep the recording on the phone. In history, choose ZIPを保存, then 標準で保存. GPS is unnecessary. Keep the standard ZIP and a private copy on separate storage. Run `verify_backup.py` above. If it reports `crc_checked`, `identical` and `recording.status=interrupted`, [inspect the copy](analysis/README.md#inspect-an-interrupted-android-recording) on your computer.
+
+Run these commands one at a time. If the first reports readable gyroscope rows, save them to a new private ZIP, then check those rows against the original.
+
+```sh
+python3 -B analysis/recover_motion.py /other/volume/session.zip
+python3 -B analysis/recover_motion.py /other/volume/session.zip --stream gyroscope --output /path/to/recovered-gyro.zip
+python3 -B analysis/recover_motion.py /path/to/session.zip --stream gyroscope --check /path/to/recovered-gyro.zip
+```
+
+Exit code `1` is expected for an interrupted recording. Look for `recovery.status=saved` after saving and `recovery.status=prefix_matches` after checking. Exit code `2` confirms neither. The copy covers only the readable beginning of one stream. Keep it out of normal replay and scoring.
 
 ## Development
 

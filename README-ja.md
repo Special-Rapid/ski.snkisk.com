@@ -98,7 +98,7 @@ CIと同じXcode 26.3で[SkiMotion.xcodeproj](ios/Phone/SkiMotion.xcodeproj)を�
 python3 -B analysis/verify_backup.py /path/to/session.zip --copy /other/volume/session.zip
 ```
 
-[転送の検証結果](analysis/README.md#check-a-transfer-and-a-second-copy)で `crc_checked`、`counts_match`、`identical` を確認します。同じドライブ内での複製はドライブ故障への備えにはなりません。問題が出ても原本を残してください。計測の品質は別に確認します。
+正常終了または時間上限で終わった記録では、[転送の検証結果](analysis/README.md#check-a-transfer-and-a-second-copy)で `crc_checked`、`counts_match`、`identical` を確認します。同じドライブ内での複製はドライブ故障への備えにはなりません。問題が出ても原本を残してください。計測の品質は別に確認します。
 
 Androidの消灯テストでは、標準ZIPから[転送・コピー・連続消灯時間・頻度・端末状態をまとめて確認](analysis/README.md#review-an-android-screen-off-trial)できます。集計をJSONで取得する場合は `--json` を追加してください。
 
@@ -122,6 +122,20 @@ python3 -B analysis/device_report.py /path/to/android.zip
 最長の連続消灯時間、系列ごとの測定間隔の空き、受信時刻の先行、実測頻度、電池残量の変化を確認します。端末状態はスマートフォン全体の値です。熱状態の取得に非対応の場合と、熱による制限の報告がない場合を区別してください。結果も非公開で保管します。
 
 新しいAndroidの記録では、`--segments` で区間ごとの要求頻度と[記録開始時にセンサーが申告した対応範囲](analysis/README.md#recording-intervals-and-rate-changes)を比較できます。再開後も初回の申告値を使うので、実測頻度も確認してください。
+
+### Androidの記録が「未完了」のとき
+
+端末の記録を残したまま、履歴の「ZIPを保存」で「標準で保存」を選びます。GPSの追加は不要です。標準ZIPと別の保存先に置いた複製を非公開で保管します。上の `verify_backup.py` で `crc_checked`、`identical`、`recording.status=interrupted` を確認したら、PCで[複製から読み取れる範囲](analysis/README.md#inspect-an-interrupted-android-recording)を調べます。
+
+次のコマンドを1つずつ実行します。最初の結果で角速度（`gyroscope`）に読み取れる行があれば、新しい非公開のZIPに保存し、原本と照合します。
+
+```sh
+python3 -B analysis/recover_motion.py /other/volume/session.zip
+python3 -B analysis/recover_motion.py /other/volume/session.zip --stream gyroscope --output /path/to/recovered-gyro.zip
+python3 -B analysis/recover_motion.py /path/to/session.zip --stream gyroscope --check /path/to/recovered-gyro.zip
+```
+
+中断した記録では、処理が成功しても終了コードは `1` です。保存後に `recovery.status=saved`、照合後に `recovery.status=prefix_matches` を確認します。終了コード `2` の場合は、その処理の成功を確認できていません。回収したZIPには1種類のセンサーで先頭から読めた範囲だけが入ります。通常の再生や採点には使えません。
 
 ## 開発
 
