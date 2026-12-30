@@ -72,7 +72,8 @@ jobs:
           problem-matcher: true
       - name: Build and lint the Android debug APK and unsigned release bundle
         run: |
-          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug bundleRelease lintRelease
+          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug bundleRelease lintRelease \
+            :app:testReleaseUnitTest --tests com.snkisk.ski.ReleaseBundleTest
           bundle=app/build/outputs/bundle/release/app-release.aab
           test -s "$bundle"
           unzip -tqq "$bundle"

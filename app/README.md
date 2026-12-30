@@ -8,7 +8,14 @@ Use a three-part semantic version for compatible fixes, additions and breaking c
 
 ## Android build and display
 
-Use Android SDK Platform 36 and Build Tools 35.0.0 with JDK 17. The app targets Android 16 (API 36) and supports Android 8.0 (API 26) and later. Run `./gradlew testDebugUnitTest lintDebug assembleDebug bundleRelease lintRelease` from the repository root. CI checks the debug APK build and verifies that the unsigned release bundle contains the base manifest. It keeps both builds on the runner. Store signing and distribution require separate steps.
+Use Android SDK Platform 36 and Build Tools 35.0.0 with JDK 17. The app targets Android 16 (API 36) and supports Android 8.0 (API 26) and later. From the repository root run
+
+```sh
+./gradlew testDebugUnitTest lintDebug assembleDebug bundleRelease lintRelease \
+  :app:testReleaseUnitTest --tests com.snkisk.ski.ReleaseBundleTest
+```
+
+CI checks the debug APK build, ZIP integrity and absence of signing files in the release bundle. [ReleaseBundleTest](src/testRelease/java/com/snkisk/ski/ReleaseBundleTest.kt) reads the [final bundle](https://developer.android.com/reference/tools/gradle-api/8.13/com/android/build/api/artifact/SingleArtifact.BUNDLE) to check the permission list, optional location hardware, private recording service and backup settings. It follows the compiled resource ID to check the file exclusions for cloud backups and device transfers in every packaged version of the rules. The AAPT2 and protobuf dependencies in [build.gradle](build.gradle) are for Release unit tests only. Keep them aligned with the Android Gradle plugin when upgrading. These checks cover the declarations. Repeat the device tests below to verify recording behavior. CI keeps both builds on the runner. Store signing and distribution require separate steps.
 
 The recording, history details, waveform, notes and interval screens share [ScreenLayout](src/main/java/com/snkisk/ski/ScreenLayout.kt). On Android 11 and later the layout reserves the union of system bars, display cutouts and the keyboard. On Android 15 and later it adapts the navigation button background to the system appearance, rotation and navigation mode. Test text entry and saving in portrait and landscape with both navigation modes. Check that an active recording survives rotation, pausing and screen-off operation, and can be stopped from its notification.
 

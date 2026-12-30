@@ -1,3 +1,5 @@
+import com.android.build.api.artifact.SingleArtifact
+
 plugins {
     id 'com.android.application' version '8.13.1'
     id 'org.jetbrains.kotlin.android' version '2.1.20'
@@ -23,4 +25,20 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     // Mirror the Android framework JSON API in plain JVM tests.
     testImplementation 'org.json:json:20261213'
+    // Read packaged XML using the AAPT2 schema from our Android Gradle plugin.
+    testReleaseImplementation 'com.android.tools.build:aapt2-proto:8.13.1-13719691'
+    // AAPT2 declares its generated messages' base classes only at runtime.
+    testReleaseCompileOnly 'com.google.protobuf:protobuf-java:3.25.5'
+}
+
+androidComponents {
+    onVariants(selector().withBuildType('release')) { variant ->
+        def bundle = variant.artifacts.get(SingleArtifact.BUNDLE.INSTANCE)
+        variant.unitTest.configureTestTask { test ->
+            test.inputs.file(bundle)
+            test.doFirst { task ->
+                task.systemProperty 'ski.releaseBundle', bundle.get().asFile.absolutePath
+            }
+        }
+    }
 }
