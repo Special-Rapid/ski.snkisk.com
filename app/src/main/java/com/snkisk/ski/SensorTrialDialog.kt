@@ -94,7 +94,7 @@ class SensorTrialDialog(private val owner: Activity, private val eligible: Boole
             val preview = Trial()
             render(preview, false)
             if (preview.readings.values.all { it.state == TrialState.UNAVAILABLE }) {
-                val availability = MotionAvailability.check(profile.selection.sensors, manager.motionInventory())
+                val availability = manager.motionInventory().check(profile.selection.sensors)
                 if (availability != MotionAvailability.READY) {
                     status.setText(availability.notice)
                     status.setTextColor(red)
@@ -205,7 +205,7 @@ class SensorTrialDialog(private val owner: Activity, private val eligible: Boole
                 text.text = when (value.state) {
                     TrialState.READY -> limit
                     TrialState.UNAVAILABLE -> "非搭載"
-                    TrialState.FAILED -> "センサーを登録できませんでした"
+                    TrialState.FAILED -> "センサーの取得または登録に失敗しました"
                     TrialState.DENIED -> "許可がないため利用できません"
                     TrialState.LISTENING -> when {
                         value.count == 0 -> (if (done) "受信なし" else "受信待ち") + "　$limit"
@@ -226,16 +226,17 @@ class SensorTrialDialog(private val owner: Activity, private val eligible: Boole
         private inner class Trial : SensorEventListener {
             private val sensors = mutableMapOf<MotionSensors, Sensor>()
             val readings = profile.selection.sensors.associateWith { motion ->
-                try {
-                    val sensor = manager.getDefaultSensor(motion.type)
-                    if (sensor != null) sensors[motion] = sensor
-                    TrialReading(motion, sensor?.minDelay).apply {
-                        if (sensor == null) state = TrialState.UNAVAILABLE
+                val lookup = manager.lookup(motion)
+                val sensor = lookup.sensor
+                if (sensor != null) sensors[motion] = sensor
+                val minimum = try { sensor?.minDelay } catch (_: RuntimeException) { null }
+                TrialReading(motion, minimum).apply {
+                    state = when (lookup.support) {
+                        MotionSupport.AVAILABLE -> TrialState.READY
+                        MotionSupport.DENIED -> TrialState.DENIED
+                        MotionSupport.FAILED -> TrialState.FAILED
+                        MotionSupport.UNSUPPORTED -> TrialState.UNAVAILABLE
                     }
-                } catch (_: SecurityException) {
-                    TrialReading(motion, null).apply { state = TrialState.DENIED }
-                } catch (_: RuntimeException) {
-                    TrialReading(motion, null).apply { state = TrialState.FAILED }
                 }
             }
             var startNs = 0L

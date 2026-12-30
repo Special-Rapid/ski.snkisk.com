@@ -32,8 +32,11 @@
     <string name="sensors_extra">追加のセンサー</string>
     <string name="sensors_extra_hint">選んだ値は標準のZIPにも入ります。未校正の値には端末ごとの補正量が含まれることがあります。</string>
     <string name="sensors_selected">%1$d種類を選択</string>
-    <string name="sensors_absent">%1$s（非搭載）</string>
     <string name="sensors_not_found">この端末では、記録に使えるモーションセンサーが見つかりません。</string>
+    <string name="sensors_unconfirmed">センサーを確認できませんでした。もう一度確認するか、記録条件で別のセンサーを選んでください。</string>
+    <string name="sensors_retry">センサーを再確認</string>
+    <string name="sensors_unknown_size">確認できないセンサーも見積もりに含めています。</string>
+    <string name="sensors_status">%1$s（%2$s）</string>
     <string name="sensors_choose">記録条件で、利用できるセンサーを1種類以上選んでください。</string>
     <string name="sensors_choose_extra">記録条件の「追加のセンサー」から、利用できる項目を選んでください。</string>
     <string name="sensors_only_one">この端末で記録に使えるのは%1$sだけです。</string>

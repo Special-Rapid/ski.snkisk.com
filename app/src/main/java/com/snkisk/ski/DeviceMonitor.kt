@@ -1,6 +1,5 @@
 package com.snkisk.ski
 
-import android.hardware.SensorManager
 import android.os.Handler
 import android.os.Looper
 import android.text.SpannableStringBuilder
@@ -14,7 +13,7 @@ internal class DeviceMonitor(
     private val view: TextView, private val plan: TextView,
     private val ink: Int, private val red: Int
 ) {
-    private val sensors = view.context.getSystemService(SensorManager::class.java)
+    private var inventory: MotionInventory? = null
     private var ambient = AmbientSelection()
     private var profile: CaptureProfile? = null
     private var availableMiB: Long? = null
@@ -22,7 +21,8 @@ internal class DeviceMonitor(
     private var generation = 0
     private val refresh = Runnable { update() }
 
-    fun preview(next: CaptureProfile?, selection: AmbientSelection) {
+    fun preview(next: CaptureProfile?, selection: AmbientSelection, checked: MotionInventory?) {
+        inventory = checked
         ambient = selection
         profile = next
         showEstimate()
@@ -32,7 +32,8 @@ internal class DeviceMonitor(
         val next = profile
         plan.visibility = if (next == null) View.GONE else View.VISIBLE
         if (next == null) return
-        val amount = RecordingEstimate.forProfile(next, ambient) { sensors.getDefaultSensor(it.type) != null }
+        val checked = checkNotNull(inventory)
+        val amount = RecordingEstimate.forProfile(next, ambient) { it in checked.equipped || it in checked.uncertain }
         if (amount == null) {
             // The availability notice next to the profile already explains why recording is blocked.
             plan.visibility = View.GONE
@@ -46,7 +47,9 @@ internal class DeviceMonitor(
         }
         val estimate = plan.context.getString(R.string.capacity_estimate, amount.halfHourMiB, amount.twoHoursMiB)
         val detail = if (ambient.kinds.isEmpty()) "" else "\n照度・近接は選んだ項目ごとに10万件分を見込んでいます。"
-        plan.showStatus(estimate + detail, warning)
+        val unknown = if (next.selection.sensors.any { it in checked.uncertain })
+            "\n" + plan.context.getString(R.string.sensors_unknown_size) else ""
+        plan.showStatus(estimate + detail + unknown, warning)
     }
 
     private fun TextView.showStatus(summary: String, warning: String?) {
