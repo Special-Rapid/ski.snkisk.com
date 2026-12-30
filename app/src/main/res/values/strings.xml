@@ -2,6 +2,9 @@
     <string name="pressure_waiting">気圧からの推定高低差　計測待ち</string>
     <string name="pressure_change">気圧からの推定高低差　%1$s m\n基準 %2$s　測定 %3$s\n天候や風で変わります。基準は最長5分で更新します。</string>
     <string name="export_action">ZIPを保存</string>
+    <string name="history_title">記録履歴</string>
+    <string name="export_picking">保存先を選択中</string>
+    <string name="export_busy">ZIPを保存中</string>
     <string name="ambient_pair">標準ZIPと照合できるようにする</string>
     <string name="ambient_export">照度・近接のZIPを確認して保存</string>
     <string name="motion_export">動きだけをZIPで保存</string>
@@ -10,7 +13,7 @@
     <string name="export_writing">ZIPを書き出しています</string>
     <string name="export_saved">ZIPを保存しました</string>
     <string name="export_unavailable">保存先の選択画面を開けませんでした。</string>
-    <string name="export_failed">ZIPを保存できませんでした。履歴と保存先を確認してください。</string>
+    <string name="export_failed">ZIPを保存できませんでした。保存先に未完成のファイルが残る場合があります。</string>
     <string name="early_recording">測定時刻より早い受信があります。記録は続いています。</string>
     <string name="early_finished">受信時刻が測定時刻より早い記録です。履歴で記録品質を確認できます。</string>
     <string name="outside_recording">開始より前の時刻を検出しました。記録は続いています。</string>
