@@ -631,6 +631,25 @@ python3 -B analysis/compare_detectors.py session.zip --review review \
 - For example, if an estimate falls 5 ms before a safety stop and the measurement confirming it comes 250 ms into the stop, an unmatched prediction still counts against the earlier reviewed window. The same rule applies between adjacent windows of the same activity. These counts cannot identify the cause. Predictions inside safety stops, pauses or unknown time stay excluded. Batch comparisons sum the counts across recordings. Standalone two-column predictions lack these timings.
 - Exit 0 returns both aggregate scores. Exit 1 returns both with a detector quality warning. Neither status establishes an accuracy target. Exit 2 returns no comparison, for example if either method cannot run or the files change. Keep the JSON private. The command cannot verify the human observations or prove that a single recording represents other conditions.
 
+### Check linear acceleration at a decision
+
+Use `candidate_motion.py` to find out whether linear acceleration was available when one detector confirmed a candidate. The tool reuses the original matches from the [independent review](#prepare-an-independent-review). Run it once per detector with the same ZIP, worksheets, timing and tolerance.
+
+```sh
+python3 -B analysis/candidate_motion.py android.zip --review review-android --stream game-rotation-vector --timing zero-crossing --tolerance-ms 150
+python3 -B analysis/candidate_motion.py android.zip --review review-android --stream gyroscope --timing zero-crossing --tolerance-ms 150
+python3 -B analysis/candidate_motion.py iphone.zip --review review-iphone --stream rotation-rate --timing zero-crossing --tolerance-ms 150
+```
+
+On iPhone, `rotation-rate` uses gravity and works even when the attitude convention is unknown. The attitude detector still needs a verified direction. Use a standard or motion-only Android ZIP, or an iPhone motion ZIP with or without self-reported intervals. The existing `--long-android` option checks the declared counts of the selected streams in a larger standard Android ZIP.
+
+- `score` keeps every match, extra prediction and missed mark. Read `acceleration.by_activity` for the breakdown by reviewed activity. The `turns` group has `tp`, `fp` and `fn`. Other reviewed activities have only `fp`. Unreviewed time, pauses and safety stops contribute no probes.
+- For matched and extra predictions the tool checks the 250 ms ending at the confirming measurement, including both endpoints. Only measurements delivered by the time the detector's required inputs arrived can contribute. For missed marks, both cutoffs are the independent mark time. These have no detector confirmation.
+- Each event contributes to exactly one state. A window extending into another interval or a decision completed at or beyond the interval end is `boundary`. `not_recorded` means the channel was absent. `clock` flags early receipt. `gap` covers missing samples, skipped sequence numbers within the window and intervals over 100 ms including either edge. `late` means a missing prefix or tail coincided with delivery after the cutoff. No interpolation is applied.
+- An all-zero vector throughout an adequately covered window gives `zero`, any other fixed vector gives `constant`, and changes in any component give `varying`. For varying windows only, `mean_event_rms_m_s2` averages the per-event root mean square of the acceleration magnitude in m/s². Each event has equal weight and overlapping windows can share measurements.
+
+The report gives aggregate diagnostics. It cannot establish whether a change is useful for identifying turns. Test that separately on held-out recordings. Exit 0 means every reviewed decision or miss has varying input with no detector warning. Exit 1 also returns the report when no events can be checked, any state needs attention or the detector warns. Exit 2 emits no report for invalid inputs or processing limits. The tool enforces the existing 180-second deadline and a maximum of five million sample-to-window comparisons.
+
 ### Compare detectors across separate runs
 
 Keep tuning recordings out of the evaluation set. For each independent descent, choose one short local key (1–32 lowercase ASCII letters, digits, underscores or hyphens, starting with a letter or digit). Use the **same key** for captures or excerpts of that descent, even on different phones. Use one platform per command. Choose either a paired comparison with one attitude stream or the gravity and rate detector alone. Use the same timing rule and tolerance for every evaluation.

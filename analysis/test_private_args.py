@@ -18,6 +18,7 @@ TOOLS = {
     "prepare_review": ["a.zip", "--output", "out"],
     "replay": ["a.zip"],
     "turn_candidates": ["a.zip", "--stream", "gyroscope", "--output", "out"],
+    "candidate_motion": ["a.zip", "--review", "review", "--stream", "gyroscope", "--tolerance-ms", "150"],
     "waveform": ["a.zip", "--output", "out"],
     "evaluate_turns": ["a", "b", "c", "--algorithm", "test-v1", "--tolerance-ms", "50"],
     "review_rhythm": ["a", "b"],

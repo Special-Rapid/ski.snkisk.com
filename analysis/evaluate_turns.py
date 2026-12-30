@@ -227,9 +227,11 @@ def check_timings(predicted, confirmations, receipts, end):
 
 
 def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums=False,
-             confirmations=None, receipts=None, outcomes=None):
+             confirmations=None, receipts=None, outcomes=None, observe=None):
     """Score only within the independent review windows. No filtering by detector status."""
     check_timings(predicted, confirmations, receipts, periods[-1].end)
+    if observe is not None and receipts is None:
+        raise ValueError("A decision requires input receipt times.")
     reference_times = [e.time for e in reference]
     predicted_times = [e.time for e in predicted]
     if outcomes is not None:
@@ -300,11 +302,19 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
                     elif received < window.end:
                         receipt_offsets.append(received - expected.time)
                         delivery_delays.append(received - confirmed)
-        if receipts is not None and window.kind in SCORED and p1 - p0 > len(pairs):
+        if receipts is not None and window.kind in SCORED and (observe is not None or p1 - p0 > len(pairs)):
             # Keep the original matches and the estimate's window, even for a late decision.
             matched = {p0 + j for _, j in pairs}
+            if observe is not None:
+                # A miss has no decision time. Check evidence at its independent mark instead.
+                found_marks = {r0 + i for i, _ in pairs}
+                for index in range(r0, r1):
+                    if index not in found_marks:
+                        observe(window, "fn", reference[index].time, reference[index].time)
             timing = false_positive_timing[window.kind]
             for index in range(p0, p1):
+                if observe is not None:
+                    observe(window, "tp" if index in matched else "fp", *receipts[index])
                 if index in matched:
                     continue
                 timing["count"] += 1
@@ -350,7 +360,7 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
 
 
 def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable=None, *,
-            keep_sums=False, confirmations=None, receipts=None, outcomes=None):
+            keep_sums=False, confirmations=None, receipts=None, outcomes=None, observe=None):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", algorithm):
         raise ValueError
     if type(tolerance_ms) is not int or not 0 <= tolerance_ms <= 5000:
@@ -361,7 +371,8 @@ def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable
     predicted = events(predictions, end)
     withheld = abstentions(unavailable, end, [e.time for e in predicted])
     result = evaluate(periods, reference, predicted, tolerance_ms * MS, withheld,
-                      keep_sums=keep_sums, confirmations=confirmations, receipts=receipts, outcomes=outcomes)
+                      keep_sums=keep_sums, confirmations=confirmations, receipts=receipts, outcomes=outcomes,
+                      observe=observe)
     if unavailable is None:
         result["detector_abstention"] = None
     unknown = result["by_activity"]["unknown"]["duration_ns"]
