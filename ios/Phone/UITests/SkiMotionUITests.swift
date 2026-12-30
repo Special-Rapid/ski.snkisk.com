@@ -476,15 +476,28 @@ final class SkiMotionUITests: XCTestCase {
         XCTAssertEqual(option.value as? String, "オフ")
         expectSensor("accelerationResult", text: "保存しました", in: app)
         openSensorHistory(in: app)
-        let extra = app.buttons["exportAcceleration"]
-        XCTAssertTrue(extra.waitForExistence(timeout: 8), app.debugDescription)
-        extra.tap()
-        XCTAssertTrue(app.alerts["加速度だけのZIPを作成しますか？"].waitForExistence(timeout: 6))
-        app.alerts.buttons["キャンセル"].tap()
-        app.buttons["export"].tap()
-        XCTAssertTrue(app.alerts["記録のZIPを作成しますか？"].waitForExistence(timeout: 6))
-        app.alerts.buttons["キャンセル"].tap()
+        checkAndCancelExport(in: app, button: "exportAcceleration",
+                             title: "加速度だけのZIPを作成しますか？", contents: "重力を含む3軸の加速度だけ")
+        checkAndCancelExport(in: app, button: "export",
+                             title: "記録のZIPを作成しますか？", contents: "通常の4種類の動きだけ")
         closeHistory(in: app)
+    }
+
+    @MainActor
+    private func checkAndCancelExport(in app: XCUIApplication, button: String, title: String, contents: String) {
+        let share = app.buttons[button]
+        XCTAssertTrue(share.wait(for: \.readyForTap, toEqual: true, timeout: 8), app.debugDescription)
+        share.tap()
+        let alert = app.alerts[title]
+        XCTAssertTrue(alert.waitForExistence(timeout: 6), app.debugDescription)
+        let scope = NSPredicate(format: "label CONTAINS %@", contents)
+        XCTAssertTrue(alert.staticTexts.matching(scope).firstMatch.waitForExistence(timeout: 6), alert.debugDescription)
+        let cancel = alert.buttons["キャンセル"]
+        XCTAssertTrue(cancel.wait(for: \.readyForTap, toEqual: true, timeout: 8), alert.debugDescription)
+        cancel.tap()
+        // Both choices use one alert. Its title can change before the alert finishes closing.
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 8), app.debugDescription)
     }
 
     @MainActor
