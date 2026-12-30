@@ -30,6 +30,71 @@ def iphone(times, vectors=None, name="rotation-rate"):
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_delay_distribution_keeps_matches_and_elapsed_difference(self):
+        def compare(delay, enabled):
+            times = [700, 800, 900, 1000, 1130]
+            b = relative_ios([(t * MS, t * MS + delay, (0, 0, 0, 1)) for t in times],
+                             "unknown", {"rotation-rate": [AXIS] * len(times)})
+            return pair.compare(android([400, 500, 600, 700, 800]), b, RATE, WINDOW,
+                                check_at=(800 * MS, 1130 * MS), delay_distribution=enabled)
+
+        baseline = compare(3 * MS, False)
+        self.assertEqual(baseline["matched"], 3)
+        self.assertEqual(baseline["iphone_minus_android_elapsed_ns"], 30 * MS)
+        self.assertNotIn("delay_distribution", json.dumps(baseline))
+        for delay in (3 * MS, 250 * MS, 250 * MS + 1):
+            with patch.object(pair, "decode_stream", wraps=pair.decode_stream) as decoder:
+                report = compare(delay, True)
+            self.assertEqual(decoder.call_count, 2)
+            for phone, ns in (("android", 0), ("iphone", delay)):
+                side = report[phone]
+                for item, n in [(side, 3), (side["event_span"], 4)]:
+                    bound = ns // MS if ns <= 250 * MS else None
+                    self.assertEqual(item.pop("delay_distribution"), {
+                        "samples": n, "excluded_early": 0, "limit_ms": 250, "maximum_ns": ns,
+                        "above_reference": n if ns > 250 * MS else 0,
+                        "upper_ms": dict.fromkeys(("p50", "p95", "p99"), bound),
+                    })
+            self.assertEqual(report, baseline)
+
+    def test_delays_include_unmatched_samples_and_exclude_bracketing_rows(self):
+        # The short window includes 450 ms even though it has no match. The
+        # longer span ends between 700 and 710 ms. Neither uses the receipt as a boundary.
+        times = [399, 400, 450, 500, 600, 700, 710]
+        receipts = [399 * MS, 400 * MS, 700 * MS + 1, 750 * MS, 800 * MS, 820 * MS, 1100 * MS]
+        a = make({RATE: [(t * MS, r, AXIS) for t, r in zip(times, receipts)]})
+        report = pair.compare(a, iphone([700, 800, 900, 1000, 1010]), RATE, WINDOW,
+                              check_at=(705 * MS, 1005 * MS), delay_distribution=True)
+        self.assertEqual(report["issues"], ["android_unmatched"])
+        side = report["android"]
+        self.assertEqual(side["delay_distribution"], {
+            "samples": 4, "excluded_early": 0, "limit_ms": 250, "maximum_ns": 250 * MS + 1,
+            "above_reference": 1, "upper_ms": {"p50": 200, "p95": None, "p99": None},
+        })
+        self.assertEqual(side["event_span"]["delay_distribution"], {
+            "samples": 3, "excluded_early": 0, "limit_ms": 250, "maximum_ns": 250 * MS,
+            "above_reference": 0, "upper_ms": {"p50": 200, "p95": 250, "p99": 250},
+        })
+
+    def test_delay_distribution_distinguishes_empty_early_and_mixed(self):
+        raw = [(t * MS, t * MS - 1, AXIS) for t in (400, 500, 600)]
+        empty = pair.compare(make({RATE: raw}), iphone([650, 950]), RATE, WINDOW, delay_distribution=True)
+        self.assertIn("android_timing", empty["issues"])
+        for name, early in (("android", 3), ("iphone", 0)):
+            self.assertNotIn("event_span", empty[name])
+            self.assertEqual(empty[name]["delay_distribution"], {
+                "samples": 0, "excluded_early": early, "limit_ms": 250,
+                "maximum_ns": None, "above_reference": 0, "upper_ms": {},
+            })
+        raw.append((700 * MS, 700 * MS + 1, AXIS))
+        mixed = pair.compare(make({RATE: raw}), iphone([700, 800, 900, 1000]), RATE, WINDOW,
+                             check_at=(700 * MS, 1000 * MS), delay_distribution=True)
+        self.assertIn("android_event_span_timing", mixed["issues"])
+        self.assertEqual(mixed["android"]["event_span"]["delay_distribution"], {
+            "samples": 1, "excluded_early": 2, "limit_ms": 250, "maximum_ns": 1,
+            "above_reference": 0, "upper_ms": {"p50": 1, "p95": 1, "p99": 1},
+        })
+
     def test_second_event_reports_signed_intervals_without_changing_matches(self):
         def compare(offset, extra):
             a = android(list(range(400, 1300, 50)))
@@ -227,6 +292,8 @@ class ComparisonTests(unittest.TestCase):
                            events=((450, "pause"), (550, "resume")), change=metadata)
         with self.assertRaises(ValueError):
             pair.compare(source(), iphone([700, 800, 900]), RATE, WINDOW)
+        with self.assertRaises(ValueError):
+            pair.compare(source(), iphone([700, 800, 900]), RATE, WINDOW, delay_distribution=True)
         active = pair.Window(550 * MS, 700 * MS, 0, 50 * MS, 0)
         report = pair.compare(source(), iphone([700, 720, 750]), RATE, active)
         self.assertEqual(report["issues"], [])
@@ -264,7 +331,13 @@ class ComparisonTests(unittest.TestCase):
                     return
                 self.assertFalse(err.getvalue())
                 return json.loads(out.getvalue())
-            self.assertEqual(invoke(0)["matched"], 2)
+            original = invoke(0)
+            self.assertEqual(original["matched"], 2)
+            args.insert(2, "--delay-distribution")
+            extra = invoke(0)
+            for side in ("android", "iphone"):
+                self.assertEqual(extra[side].pop("delay_distribution")["samples"], 2)
+            self.assertEqual(extra, original)
             self.assertEqual(a.read_bytes(), first)
             self.assertEqual(b.read_bytes(), second)
             b.write_bytes(iphone([751, 851]).getvalue())
