@@ -39,7 +39,12 @@ def inclination(v):
 
 def rotation_vector(before, after):
     """Express the shortest step in the earlier device's axes."""
-    x, y, z, w = multiply(inverse(before), after)
+    return shortest_vector(multiply(inverse(before), after))
+
+
+def shortest_vector(delta):
+    """Convert a relative quaternion to radians without treating q and -q as different poses."""
+    x, y, z, w = delta
     sine = math.hypot(x, y, z)
     if not sine:
         return (0.0, 0.0, 0.0)
@@ -99,31 +104,43 @@ class Motion:
         return max(0.0, 1.0 - math.fsum((v / self.angle) ** 2 for v in self.matrix))
 
 
-def inspect(archive, deadline):
-    limit(sum(member.file_size for member in archive.infolist()) <= MAX_EXPANDED)
-    metadata, end, duration, active, count = checked_session(archive)
+def native_frames(archive, metadata, duration, count, deadline):
+    """Validate the four synchronized iPhone channels without assuming a transform direction."""
     require(metadata["schema"] in (2, 8) and metadata["attitude_frame"] == "xArbitraryZVertical")
     require(metadata["attitude_direction"] in (DEVICE, REFERENCE, "unknown"))
-    limit(duration <= MAX_SPAN and count * len(active) <= MAX_ROWS)
-    excluded = end.get("excluded_before_start", 0)
-    warnings = end.get("timing_warnings", 0)
-    require(type(excluded) is int and 0 <= excluded <= MAX_ROWS)
-    require(type(warnings) is int and 0 <= warnings <= count + excluded)
     names = ("attitude", "gravity", "rotation-rate", "linear-acceleration")
     sources = [decode_stream(archive, metadata, name, duration, count, diagnose_ios=True)
                for name in names]
-    forward, reverse = Comparison(), Comparison()
-    motion = Motion()
-    previous = None
-    gaps = flagged = early = invalid = discarded = 0
-    last_ns = None
-    peak_tilt = 0.0
     for quat, gravity, angular, linear in checked_frames(sources, count):
         if quat.sequence % 1024 == 0:
             limit(time.monotonic() <= deadline)
         require(quat.status == gravity.status == angular.status == linear.status)
         flags = quat.status.split("|")
         require(quat.status == "ok" or (len(flags) == len(set(flags)) and set(flags) <= FLAGS))
+        yield quat, gravity, angular, flags
+
+
+def timing_counts(end, count):
+    excluded = end.get("excluded_before_start", 0)
+    warnings = end.get("timing_warnings", 0)
+    require(type(excluded) is int and 0 <= excluded <= MAX_ROWS)
+    require(type(warnings) is int and 0 <= warnings <= count + excluded)
+    return excluded, warnings
+
+
+def inspect(archive, deadline):
+    limit(sum(member.file_size for member in archive.infolist()) <= MAX_EXPANDED)
+    metadata, end, duration, active, count = checked_session(archive)
+    require(metadata["schema"] in (2, 8))
+    limit(duration <= MAX_SPAN and count * len(active) <= MAX_ROWS)
+    excluded, warnings = timing_counts(end, count)
+    forward, reverse = Comparison(), Comparison()
+    motion = Motion()
+    previous = None
+    gaps = flagged = early = invalid = discarded = 0
+    last_ns = None
+    peak_tilt = 0.0
+    for quat, gravity, angular, flags in native_frames(archive, metadata, duration, count, deadline):
         now = quat.measured_ns
         is_early = quat.received_ns < now
         flagged += int(quat.status != "ok")

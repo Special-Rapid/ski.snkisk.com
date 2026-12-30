@@ -6,8 +6,9 @@ import sys
 import time
 from zipfile import ZipFile
 
+import check_attitude
 from private_args import PrivateParser
-from replay import ANDROID, IOS, checked_session, replay
+from replay import ANDROID, IOS, checked_session, inverse, multiply, replay
 from session_quality import SECOND, number, read_csv, read_json, recording_plan, require, timeline
 from turn_candidates import GravityProjection, GYRO_STREAMS
 from verify_backup import READ_ERRORS, identity, snapshot
@@ -106,14 +107,31 @@ def window_samples(source, names, bounds, deadline):
         yield sample
 
 
-def motion(source, names, bounds, platform, deadline, warnings):
+def iphone_samples(source, bounds, deadline, poses):
+    """Check complete frames, retaining only the bounded poses used with these exact rates."""
+    start, stop = bounds
+    with ZipFile(source) as archive:
+        meta, end, duration, active, frames = checked_session(archive)
+        check_attitude.timing_counts(end, frames)
+        limit(frames * len(active) <= MAX_SOURCE_ROWS)
+        for quat, gravity, angular, _ in check_attitude.native_frames(archive, meta, duration, frames, deadline):
+            if start <= quat.measured_ns <= stop:
+                limit((len(poses) + 1) * len(active) <= MAX_ROWS)
+                poses.append((quat.measured_ns, quat.values))
+                yield gravity
+                yield angular
+
+
+def motion(source, names, bounds, platform, deadline, warnings, poses=None):
     start, stop = bounds
     projection = GravityProjection(platform)
     previous = {}
     start_up = None
     tilt = 0.0
     pairs = []
-    for sample in window_samples(source, names, bounds, deadline):
+    samples = (window_samples(source, names, bounds, deadline) if poses is None
+               else iphone_samples(source, bounds, deadline, poses))
+    for sample in samples:
         t = sample.measured_ns
         interval = None if sample.stream not in previous else t - previous[sample.stream]
         if sample.missing or (interval is not None and interval > MAX_GAP):
@@ -212,20 +230,67 @@ def summarize(pairs, tilt, sign, suggest_anchor=False):
     return result
 
 
-def inspect(source, direction, *, suggest_anchor=False, window=None):
+def attitude_comparison(poses, sign):
+    """Compare both interpretations with the observer's direction. Never select a convention."""
+    comparisons = {}
+    angle_matches = 0
+    plausible = False
+    start, stop = poses[0][0], poses[-1][0]
+    for convention in (check_attitude.DEVICE, check_attitude.REFERENCE):
+        vertical = side = opposite = 0.0
+        previous = None
+        for t, q in poses:
+            current = q if convention == check_attitude.DEVICE else inverse(q)
+            if previous is not None:
+                last, before = previous
+                # Left multiplication expresses each step in the fixed reference axes.
+                step = check_attitude.shortest_vector(multiply(current, inverse(before)))
+                dt = (t - last) / SECOND
+                angle = math.hypot(*step)
+                if angle > min(check_attitude.MAX_STEP, dt * check_attitude.MAX_RATE):
+                    return {"status": "insufficient", "reasons": ["attitude_jump"]}
+                if (t <= start + STILL or last >= stop - STILL) and angle > dt * MAX_STILL_RATE:
+                    return {"status": "insufficient", "reasons": ["attitude_not_still"]}
+                vertical += step[2]
+                side += math.hypot(*step[:2])
+                opposite += max(0, -sign * step[2])
+            previous = t, current
+        vertical, side, opposite = map(math.degrees, (vertical, side, opposite))
+        error = abs(vertical - sign * 90)
+        if error <= MAX_ERROR_DEG:
+            angle_matches += 1
+            if side <= MAX_SIDE_DEG and opposite <= MAX_RETURN_DEG:
+                plausible = True
+        comparisons[convention] = {"vertical_deg": round(vertical, 2), "absolute_error_deg": round(error, 2),
+                                   "off_axis_deg": round(side, 2), "opposite_deg": round(opposite, 2)}
+    # With the phone nearly upside down, even the inverse can agree with the observed angle.
+    reasons = ["ambiguous"] if angle_matches == 2 else ([] if plausible else ["no_match"])
+    return {"comparisons": comparisons, "status": "review" if reasons else "compared", "reasons": reasons}
+
+
+def inspect(source, direction, *, suggest_anchor=False, window=None, compare_attitude=False):
     require(direction in DIRECTIONS)
     deadline = time.monotonic() + (240 if window is not None else 30)
     platform, names, bounds, warnings, recording_warnings = open_window(source, window, deadline)
     warnings.update(recording_warnings)
-    pairs, tilt = motion(source, names, bounds, platform, deadline, warnings)
+    require(not compare_attitude or platform == IOS)
+    poses = [] if compare_attitude else None
+    pairs, tilt = motion(source, names, bounds, platform, deadline, warnings, poses)
     limit(time.monotonic() <= deadline)
     result = {"method": "vertical-quarter-v1", "rate": names[1], "expected": direction,
               "paired_rates": len(pairs)}
     if window is not None:
         result["window_duration_ns"] = bounds[1] - bounds[0]
     if warnings:
-        return dict(result, status="insufficient", reasons=sorted(warnings))
-    return {**result, **summarize(pairs, tilt, DIRECTIONS[direction], suggest_anchor)}
+        result.update(status="insufficient", reasons=sorted(warnings))
+    else:
+        result.update(summarize(pairs, tilt, DIRECTIONS[direction], suggest_anchor))
+    if compare_attitude:
+        result["attitude"] = (attitude_comparison(poses, DIRECTIONS[direction])
+                              if result["status"] == "consistent" else
+                              {"status": "insufficient", "reasons": ["check_reference_motion"]})
+    limit(time.monotonic() <= deadline)
+    return result
 
 
 def main(argv=None):
@@ -236,15 +301,19 @@ def main(argv=None):
                         help="Check a closed interval up to 30 s long using elapsed session seconds.")
     parser.add_argument("--suggest-anchor", action="store_true",
                         help="Show a possible elapsed time for comparing one continuous turn manually.")
+    parser.add_argument("--compare-attitude", action="store_true",
+                        help="Compare both iPhone quaternion conventions with the observed turn.")
     args = parser.parse_args(argv)
     try:
         require(args.archive.is_file())
         with args.archive.open("rb") as source:
             before = identity(snapshot(args.archive, source))
-            result = inspect(source, args.direction, suggest_anchor=args.suggest_anchor, window=args.window)
+            result = inspect(source, args.direction, suggest_anchor=args.suggest_anchor, window=args.window,
+                             compare_attitude=args.compare_attitude)
             require(before == identity(snapshot(args.archive, source)))
         print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
-        return 0 if result["status"] == "consistent" else 1
+        return int(result["status"] != "consistent" or
+                   (args.compare_attitude and result["attitude"]["status"] != "compared"))
     except READ_ERRORS:
         print("Cannot check this recording. Check the completed ZIP and the selected interval.", file=sys.stderr)
         return 2

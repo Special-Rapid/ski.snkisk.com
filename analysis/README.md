@@ -395,6 +395,23 @@ python3 -B analysis/check_quarter_turn.py session.zip --window 3596 3600 --direc
 
 Both selected channels are checked through their last row, including their counts and timeline. The calculation does not borrow gravity, rates or stillness from outside the chosen interval. A pause touching the interval blocks a candidate. Reported session-wide timing warnings on iPhone still need review. The result describes only that window. Always check the full ZIP separately. With `--window`, the limits are 3 hours of recording, 2 GiB compressed, 4 GiB expanded, 4 million rows across the two channels, 24,000 rows inside the window and 240 seconds of processing.
 
+#### Compare iPhone attitude with an observed quarter turn
+
+Mark two directions 90° apart on a table. From above, watch the phone move from one mark to the other and record the direction independently. Keep it still before and after the turn. Repeat in the other direction. Use a separate window for each turn in a standard iPhone ZIP (schema 2 or 8).
+
+```sh
+python3 -B analysis/check_quarter_turn.py iphone.zip --window 0 4 --direction clockwise --compare-attitude
+python3 -B analysis/check_quarter_turn.py iphone.zip --window 6 10 --direction counterclockwise --compare-attitude
+```
+
+The optional `attitude` result requires a consistent gravity and rate check. It interprets the [quaternion](https://developer.apple.com/documentation/coremotion/cmquaternion) both ways. Each interpretation expresses the shortest step `q_current × inverse(q_previous)` in fixed reference axes. The sum about +Z is positive for counterclockwise motion. A change of quaternion sign leaves the result unchanged. Compare the signed angle, error from the observed quarter turn, cumulative off-axis motion and reverse motion under both interpretations.
+
+- `compared` means only one angle is within 15° of the target and that interpretation has at most 15° off-axis and 8° reverse motion. The limits use unrounded values.
+- `review` means both angles fit (`ambiguous`, possible with the phone upside down) or no interpretation passes (`no_match`).
+- `insufficient` withholds the comparison if the reference check fails, a step exceeds 1.2 radians or 8 rad/s, or attitude changes faster than 0.12 rad/s within either half-second of stillness.
+
+With this option, exit 0 requires `compared`. Exit 1 calls for another observation. Exit 2 means input or processing checks failed. All four streams must agree on sequence, times and status through the last row. The 24,000 selected rows and 4 million source rows with a window now count all four channels. The command never chooses a convention or enables replay. Compare several trials with the separate multi-axis check below before drawing conclusions.
+
 ### Compare a short Android and iPhone recording
 
 Secure both phones in the same orientation on a rigid support indoors. Identify one common physical event independently in both recordings and read each measurement time in seconds from that session's start. Do not use wall time, delivery time or two unrelated button taps as a common event.
