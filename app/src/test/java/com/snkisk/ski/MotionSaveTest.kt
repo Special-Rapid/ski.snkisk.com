@@ -30,6 +30,51 @@ class MotionSaveTest {
         return SavedSession.read(log.dir.toFile())
     }
 
+    private fun invalidRotation(withGyroscope: Boolean): SavedSession {
+        val sensors = listOfNotNull(MotionSensors.RELATIVE, MotionSensors.GYROSCOPE.takeIf { withGyroscope })
+        val profile = CaptureProfile(selection = MotionSelection.from(sensors))
+        val log = Session(folder.root.toPath(), 0, Instant.EPOCH, false, profile)
+        log.configure(sensors.associate { it.stream to "active" })
+        log.sample(MotionSensors.RELATIVE.stream, 1, 2, Instant.EPOCH, 3, FloatArray(4))
+        if (withGyroscope) log.sample("gyroscope", 2, 3, Instant.EPOCH, 3, FloatArray(3))
+        log.finish("stopped", 4, Instant.EPOCH)
+        return SavedSession.read(log.dir.toFile())
+    }
+
+    @Test fun noPickerWhenInvalidRotationIsTheOnlyChannelOrAnExclusionIsDeclined() {
+        job.inspect(invalidRotation(withGyroscope = false))
+        deliver()
+        assertEquals(Stage.UNAVAILABLE, job.stage)
+        assertEquals(1L, job.plan!!.excludedRotationRows)
+        assertFalse(job.pick())
+        job.dismiss()
+        val saved = invalidRotation(withGyroscope = true)
+        job.inspect(saved)
+        deliver()
+        assertEquals(Stage.CONFIRM, job.stage)
+        assertEquals(1L, job.plan!!.excludedRotationRows)
+        job.observe(null)
+        job.observe { if (job.stage == Stage.CONFIRM) assertEquals(1L, job.plan!!.samples) }
+        job.dismiss()
+        assertFalse(job.pick())
+        job.write { error("Unconfirmed exclusion") }
+        assertTrue(tasks.isEmpty())
+        assertFalse(control.state.filesBusy)
+    }
+
+    @Test fun excludedRotationStillParticipatesInTheCheckBeforeOpeningTheDestination() {
+        val saved = invalidRotation(withGyroscope = true)
+        pick(saved)
+        assertEquals(1L, job.plan!!.excludedRotationRows)
+        File(saved.dir, MotionSensors.RELATIVE.stream + ".csv").appendText("extra")
+        var opened = false
+        job.write { opened = true; ByteArrayOutputStream() }
+        deliver()
+        assertEquals(Stage.CHANGED, job.stage)
+        assertFalse(opened)
+        assertFalse(control.state.filesBusy)
+    }
+
     private fun ambientRecording(): SavedSession {
         val saved = recording()
         val light = AmbientLog(saved.dir.toPath(), AmbientKind.LIGHT, 0)

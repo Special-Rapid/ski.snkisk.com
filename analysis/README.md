@@ -273,6 +273,8 @@ Invalid or repeated settings, or a change count mismatch, prevent the reader fro
 
 Schema 4 carries relative Android measurements. Keep the full schema 1 export separately for device diagnostics, timestamps, labels and recovery. Movement patterns can still be recognizable. Use a trusted destination. The reader cannot establish who created a ZIP or prove that its ID was regenerated.
 
+Android checks the relative rotation samples before offering a destination. If a quaternion fails the length check, the user can confirm an export without the entire `game-rotation-vector` channel when other motion channels remain. Neither the reason for omission nor the excluded count travels in the ZIP. Use the standard backup to investigate missing channels.
+
 ```sh
 python3 -B analysis/verify_backup.py motion.zip
 python3 -B analysis/replay.py motion.zip --order received

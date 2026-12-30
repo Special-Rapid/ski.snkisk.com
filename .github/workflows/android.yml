@@ -118,6 +118,17 @@ jobs:
           python3 -B analysis/verify_backup.py "$recording"
           python3 -B analysis/replay.py "$recording" --order received
           python3 -B analysis/waveform.py "$recording" --stream gyroscope --output "$RUNNER_TEMP/gyro-wave"
+          filtered=app/build/test-recordings/android-motion-filtered.zip
+          python3 -B analysis/replay.py "$filtered" --order received
+          python3 -B analysis/verify_backup.py "$filtered" > "$RUNNER_TEMP/filtered-motion.json"
+          python3 -B - "$RUNNER_TEMP/filtered-motion.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as report:
+              recording = json.load(report)["recording"]
+          assert recording["streams"] == {"gravity": 2, "gyroscope": 2}
+          assert recording["pause_count"] == recording["rate_changes"] == 2
+          assert recording["quality_warnings"] == ["resume_failure"]
+          PY
       - name: Check Kotlin light and proximity exports with the Python readers
         run: |
           exports=app/build/test-recordings

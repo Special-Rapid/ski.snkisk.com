@@ -65,14 +65,14 @@ internal class MotionSave(
             val result = runCatching {
                 if (sensors) Preview.Ambient(SavedSession.read(saved.dir),
                     AmbientPlan.inspect(saved.dir) { ticket != next })
-                else Preview.Motion(MotionOnlyPlan.inspect(saved.dir))
+                else Preview.Motion(MotionOnlyPlan.inspect(saved.dir) { ticket != next })
             }.getOrNull()
             main.execute {
                 if (next == ticket && stage == Stage.CHECKING) {
                     if (result?.session != saved || control.state !== initial) show(Stage.UNAVAILABLE)
                     else {
                         preview = result
-                        show(Stage.CONFIRM)
+                        show(if (plan?.counts?.isEmpty() == true) Stage.UNAVAILABLE else Stage.CONFIRM)
                     }
                 }
             }
@@ -132,7 +132,7 @@ internal class MotionSave(
                 if (cancelled) throw CancellationException()
                 val dir = confirmed.session.dir
                 when (confirmed) {
-                    is Preview.Motion -> require(MotionOnlyPlan.inspect(dir) == confirmed.result)
+                    is Preview.Motion -> confirmed.result.requireCurrent()
                     is Preview.Ambient -> {
                         require(SavedSession.read(dir) == confirmed.session)
                         require(AmbientPlan.inspect(dir) { cancelled } == confirmed.result)

@@ -43,6 +43,8 @@ In history, tap 区間を編集 on a completed session to label spans such as wa
 
 For a smaller [motion-only ZIP](analysis/README.md#android-motion-only-zip), open 記録品質を見る and tap 動きだけをZIPで保存. Review the sensors and counts before choosing a trusted destination. This copy keeps elapsed times and omits the recording date, original ID, GPS, device details, annotations and notes. Movement patterns may still be recognizable. Keep the standard ZIP for screen-off and battery checks.
 
+If a relative rotation sample cannot represent an orientation, the app asks before leaving out the entire channel. Choose 除いて進む to save the remaining measurements or 戻る to cancel. The standard ZIP keeps the original values.
+
 To free space, first check that you have saved the data you need. Open 記録品質を見る for one recording, then この記録を端末から削除. Confirming permanently removes that recording, its GPS data, label history, local notes, skiing conditions and markers from this device. ZIPs already saved elsewhere remain available.
 
 ## iPhone

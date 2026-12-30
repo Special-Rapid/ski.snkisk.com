@@ -182,6 +182,91 @@ class MotionOnlyZipTest {
         assertTrue(",clock_mismatch," in files.getValue("gyroscope.csv"))
     }
 
+    @Test fun excludeTheWholeRotationStreamForAnInvalidFirstMiddleOrLastOrientation() {
+        val bad = listOf(FloatArray(4), floatArrayOf(0f, 0f, 0f, 0f, -1f), floatArrayOf(1.1f, 0f, 0f))
+        for ((index, invalid) in bad.withIndex()) {
+            val session = log(rotation, gyro)
+            session.put(10)
+            for (i in 0..2) {
+                session.put(20L + i, rotation, values = if (i == index) invalid else FloatArray(3))
+            }
+            val dir = session.stop()
+            val source = File(dir, rotation.stream + ".csv")
+            val original = source.readText()
+            val plan = MotionOnlyPlan.inspect(dir)
+            assertEquals(3L, plan.excludedRotationRows)
+            assertEquals(mapOf(gyro to 1L), plan.counts)
+            val files = export(plan)
+            assertTrue(files.none { (key, text) -> rotation.stream in key || rotation.stream in text })
+            assertEquals(1L, JSONObject(files.getValue("end.json")).getLong("samples"))
+            assertEquals(original, source.readText())
+        }
+    }
+
+    @Test fun exportOnlyRelevantResumeFailuresAfterExclusionForThePythonReader() {
+        val session = log(rotation, gyro, MotionSensors.GRAVITY)
+        session.put(10, rotation, values = FloatArray(4))
+        session.put(20)
+        session.put(25, MotionSensors.GRAVITY)
+        session.pause(base + 50 * ms)
+        session.resume(base + 100 * ms, Rate.ECONOMY) { it == MotionSensors.GRAVITY.stream }
+        session.put(120, MotionSensors.GRAVITY)
+        session.pause(base + 150 * ms)
+        session.resume(base + 200 * ms, Rate.HIGH) { true }
+        session.put(210, rotation, values = FloatArray(3))
+        session.put(220)
+        val plan = MotionOnlyPlan.inspect(session.stop(t = 230))
+        assertEquals(2L, plan.excludedRotationRows)
+        assertEquals(setOf(gyro.stream), plan.periods[1].failed)
+        val out = ByteArrayOutputStream()
+        MotionOnlyZip.write(plan, out)
+        val files = members(out)
+        assertEquals("session_elapsed_ns,event\n50000000,pause\n100000000,resume\n" +
+            "100000000,resume_failed_gyroscope\n100000000,rate_25hz\n150000000,pause\n" +
+            "200000000,resume\n200000000,rate_100hz\n", files["events.csv"])
+        assertTrue(files.none { (key, text) -> rotation.stream in key || rotation.stream in text })
+        val fixture = File("build/test-recordings/android-motion-filtered.zip")
+        fixture.parentFile!!.mkdirs()
+        fixture.writeBytes(out.toByteArray())
+    }
+
+    @Test fun invalidOrientationCannotHideLaterDamageOrMissingRows() {
+        val dir = log(rotation, gyro).apply {
+            put(10, rotation, values = FloatArray(4))
+            put(20, rotation, values = FloatArray(3))
+            put(30)
+        }.stop()
+        val file = File(dir, rotation.stream + ".csv")
+        val text = file.readText()
+        val row = text.lines()[2]
+        fun change(index: Int, value: String) = text.replace(row,
+            row.split(',').toMutableList().apply { set(index, value) }.joinToString(","))
+        for (variant in listOf(change(2, "3"), change(4, "0"), change(5, "1"), change(7, "4"),
+                change(8, "unknown"), change(9, "0 0"), change(9, "NaN 0 0"), text.dropLast(1),
+                text.replace(row + "\n", ""), text + row + "\n")) {
+            file.writeText(variant)
+            assertThrows(IllegalArgumentException::class.java) { MotionOnlyPlan.inspect(dir) }
+        }
+        assertTrue(file.delete())
+        assertThrows(IOException::class.java) { MotionOnlyPlan.inspect(dir) }
+    }
+
+    @Test fun cancelInspectionAndRejectChangesToAnExcludedFile() {
+        val dir = log(rotation, gyro).apply {
+            put(10)
+            for (i in 1L..600) put(i, rotation, values = FloatArray(4))
+        }.stop()
+        var calls = 0
+        assertThrows(CancellationException::class.java) { MotionOnlyPlan.inspect(dir) { ++calls == 2 } }
+        val plan = MotionOnlyPlan.inspect(dir)
+        assertEquals(600L, plan.excludedRotationRows)
+        val out = ByteArrayOutputStream()
+        assertThrows(IllegalArgumentException::class.java) {
+            MotionOnlyZip.write(plan, out, progress = { File(dir, rotation.stream + ".csv").appendText("extra") })
+        }
+        assertFalse("end.json" in members(out))
+    }
+
     @Test fun refuseUnfinishedInterruptedUnusableOrEmptyMotion() {
         val open = log(gyro)
         open.put(1)

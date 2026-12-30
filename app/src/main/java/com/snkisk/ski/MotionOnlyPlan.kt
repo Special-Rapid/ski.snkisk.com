@@ -23,7 +23,8 @@ internal data class MotionOnlyPlan private constructor(
     val pausedNs: Long,
     val rateChanges: Int,
     val finalHz: Int,
-    private val files: Map<String, Source>
+    private val files: Map<String, Source>,
+    val excludedRotationRows: Long = 0
 ) {
     data class Period(val start: Long, val until: Long, val failed: Set<String>)
     data class Source(val length: Long, val modified: FileTime, val key: Any?)
@@ -31,11 +32,36 @@ internal data class MotionOnlyPlan private constructor(
     val samples: Long get() = counts.values.sum()
     fun length(name: String) = files.getValue(name).length
 
+    // Keep the original file snapshot, even for a channel the user agrees to leave out.
+    private fun withoutRotation(): MotionOnlyPlan {
+        val rotation = MotionSensors.RELATIVE
+        return copy(
+            counts = counts - rotation,
+            events = events.lineSequence().filterNot { it.endsWith(",resume_failed_" + rotation.stream) }
+                .joinToString("\n"),
+            periods = periods.map { it.copy(failed = it.failed - rotation.stream) },
+            excludedRotationRows = counts.getValue(rotation)
+        )
+    }
+
+    fun requireCurrent() {
+        val latest = snapshot(session.dir)
+        require(this == if (excludedRotationRows == 0L) latest else latest.withoutRotation())
+    }
+
     companion object {
         private val allowed = setOf(MotionSensors.ACCELERATION, MotionSensors.GYROSCOPE,
             MotionSensors.GRAVITY, MotionSensors.LINEAR, MotionSensors.RELATIVE)
 
-        fun inspect(directory: File): MotionOnlyPlan {
+        fun inspect(directory: File, cancelled: () -> Boolean = { false }): MotionOnlyPlan {
+            val plan = snapshot(directory)
+            if (MotionSensors.RELATIVE !in plan.counts) return plan
+            val valid = MotionOnlyZip.checkRotations(plan, cancelled)
+            plan.requireCurrent()
+            return if (valid) plan else plan.withoutRotation()
+        }
+
+        private fun snapshot(directory: File): MotionOnlyPlan {
             require(Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS))
             val files = mutableMapOf<String, Source>()
             fun check(name: String, limit: Long): File {
