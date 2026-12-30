@@ -327,6 +327,82 @@ class ScreenCheckTests(unittest.TestCase):
         self.assertIsNone(item["receipt_delay"]["maximum_ns"])
         self.assertIsNone(self.intervals()[0]["streams"]["accelerometer"]["receipt_delay"])
 
+    def test_delay_distribution_uses_nearest_ranks_without_changing_checks_or_rescanning(self):
+        def edit(rows, files):
+            # Exactly 100 in the window. The final measurement is on its end boundary.
+            delays = [0] * 50 + [1] * 45 + [1_000_001] * 4 + [250_000_001]
+            for row, delay in zip(rows, delays):
+                row["received_elapsed_ns"] += delay
+
+        self.path.write_bytes(trial(extra=edit))
+        baseline = json.loads(self.run_check("--json", "--intervals"))
+        self.assertNotIn("delay_distribution", json.dumps(baseline))
+        self.assertNotIn("50%が", self.run_check())
+        with patch.object(quality, "read_csv", wraps=quality.read_csv) as reader:
+            report = json.loads(self.run_check("--delay-distribution", "--json", "--intervals"))
+        for name in quality.PRIMARY:
+            self.assertEqual(sum(call.args[1] == name + ".csv" for call in reader.call_args_list), 1)
+            item = report["screen_off"]["streams"][name]
+            self.assertEqual(item["receipt_delay"]["above_reference"], 1)
+            self.assertEqual(item.pop("delay_distribution"), {
+                "samples": 100, "excluded_early": 0, "limit_ms": 250,
+                "upper_ms": {"p50": 0, "p95": 1, "p99": 2},
+            })
+        self.assertEqual(report, baseline)
+        self.assertIn("50%が0 ms以内　95%が1 ms以内　99%が2 ms以内", self.run_check("--delay-distribution"))
+
+    def test_delay_distribution_rounds_up_and_counts_overflow(self):
+        for delay, bound in [(0, 0), (1, 1), (1_000_000, 1), (1_000_001, 2),
+                             (250_000_000, 250), (250_000_001, None)]:
+            with self.subTest(delay=delay):
+                def edit(rows, files):
+                    rows[0]["received_elapsed_ns"] = delay
+
+                self.path.write_bytes(trial(duration=700, step=350, events=[(0, "screen_off"), (300, "screen_on")],
+                                            extra=edit))
+                report = json.loads(self.run_check("--delay-distribution", "--json"))
+                item = report["screen_off"]["streams"]["accelerometer"]["delay_distribution"]
+                self.assertEqual(item["samples"], 1)
+                self.assertEqual(item["upper_ms"], dict.fromkeys(("p50", "p95", "p99"), bound))
+        self.assertIn("50%点は250 ms超　95%点は250 ms超　99%点は250 ms超", self.run_check("--delay-distribution"))
+
+    def test_delay_distribution_uses_measurements_in_first_longest_window_and_excludes_early(self):
+        events = [(100, "screen_off"), (400, "pause"), (600, "resume"), (900, "screen_on")]
+        # The first window has one early sample, one at 250 ms and one above.
+        # The 300 ms sample arrives during the pause. The report keeps its timing warning.
+        arrivals = [0, 99, 450, 551, 600, 600, 600, 700, 800, 900, 1000]
+        self.path.write_bytes(trial(duration=1000, step=100, events=events, receive=arrivals))
+        report = json.loads(self.run_check("--delay-distribution", "--json"))
+        self.assertIn("screen_off", report["needs_review"])
+        item = report["screen_off"]["streams"]["gyroscope"]
+        self.assertIn("sample_during_pause", item["whole_session_issues"])
+        self.assertEqual(item["delay_distribution"], {
+            "samples": 2, "excluded_early": 1, "limit_ms": 250,
+            "upper_ms": {"p50": 250, "p95": None, "p99": None},
+        })
+        self.assertIn("対象 2件　受信先行 1件を除外", self.run_check("--delay-distribution"))
+
+    def test_delay_distribution_does_not_infer_missing_delays(self):
+        for start, early in [(100, 1), (110, 0)]:
+            self.path.write_bytes(trial(duration=300, step=100, receive=[0, 99, 200, 300],
+                                        events=[(start, "screen_off"), (200, "screen_on")]))
+            report = json.loads(self.run_check("--delay-distribution", "--json"))
+            self.assertEqual(report["screen_off"]["streams"]["gyroscope"]["delay_distribution"],
+                             {"samples": 0, "excluded_early": early, "limit_ms": 250, "upper_ms": {}})
+            self.assertIn("対象がないため分布は不明です", self.run_check("--delay-distribution"))
+        self.path.write_bytes(trial(events=[(0, "screen_on")]))
+        self.assertNotIn("delay_distribution", self.run_check("--delay-distribution", "--json"))
+        self.path.write_bytes(trial(csv_override=PRIVATE))
+        self.run_check("--delay-distribution", "--json", expected=2)
+
+    @patch.object(check, "MIN_DURATION", 2 * quality.SECOND)
+    def test_delay_distribution_preserves_pass_and_ignores_secondary_sensors(self):
+        with patch.object(check, "compare", return_value={"status": "identical", "filesystem": "different"}):
+            self.run_check("--copy", self.other, "--delay-distribution", expected=0)
+        data = android(times=[0, 100, 200], stream="gravity")
+        report = quality.inspect(data, include_screen_span=True, delay_distribution=True)
+        self.assertNotIn("screen_delay_distribution", report["streams"]["gravity"])
+
     def test_short_recording_and_missing_copy(self):
         report = json.loads(self.run_check("--json", "--progress"))
         self.assertEqual(report["needs_review"], ["screen_off", "copy"])

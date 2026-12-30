@@ -20,8 +20,10 @@ else:
 
 
 SECOND = 1_000_000_000
+MILLISECOND = 1_000_000
 GAP = SECOND // 4
 RECEIPT_REFERENCE_NS = 250_000_000
+DELAY_LIMIT_MS = RECEIPT_REFERENCE_NS // MILLISECOND
 MAX_ROW_BYTES = 8192
 MAX_COLUMNS = 32
 PRIMARY = ("accelerometer", "gyroscope")
@@ -390,7 +392,24 @@ def count_excess(boundary, measured, received):
             item["max_ns"] = max(item["max_ns"] or 0, excess)
 
 
-def measure(archive, name, metadata, windows, duration, pauses, plan, progress=None, *, include_span=False):
+def delay_bounds(counts, early):
+    """Nearest ranks in whole-ms upper bounds. The last bin is open ended."""
+    total = sum(counts)
+    upper = {}
+    if total:
+        cumulative = 0
+        for ms, count in enumerate(counts):
+            cumulative += count
+            for percent in (50, 95, 99):
+                if 100 * cumulative >= percent * total:
+                    upper.setdefault(f"p{percent}", ms if ms <= DELAY_LIMIT_MS else None)
+            if len(upper) == 3:
+                break
+    return {"samples": total, "excluded_early": early, "limit_ms": DELAY_LIMIT_MS, "upper_ms": upper}
+
+
+def measure(archive, name, metadata, windows, duration, pauses, plan, progress=None, *,
+            include_span=False, delay_distribution=False):
     recording = [RecordingInterval(item, name) for item in plan]
     intervals = [Interval(start, end) for start, end in windows]
     starts = [interval.start for interval in intervals]
@@ -398,6 +417,8 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
     # measurement time even if the callback arrives after the screen wakes.
     selected = max(intervals, key=lambda part: part.end - part.start, default=None) if include_span else None
     all_delays = include_span and name in PRIMARY
+    delay_counts = ([0] * (DELAY_LIMIT_MS + 2)
+                    if delay_distribution and all_delays and selected is not None else None)
     anchor = number(metadata["start_ns"])
     anchor_utc = instant(metadata["start_utc"])
     anchor_elapsed = 0
@@ -478,6 +499,9 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
             interval.sample(t, level)
             if all_delays or interval is selected:
                 interval.record_delay(delay)
+            if delay_counts is not None and interval is selected and delay >= 0:
+                ceiling = (delay + MILLISECOND - 1) // MILLISECOND
+                delay_counts[min(ceiling, DELAY_LIMIT_MS + 1)] += 1
     if progress is not None:
         progress(count % 8192)
     if pauses.starts:
@@ -517,6 +541,8 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         "segments": segments,
         "screen_off": [item.report(include_span=include_span, include_delay=all_delays) for item in intervals],
         **({"screen_receipt_delay": selected.receipt_delay()} if selected is not None else {}),
+        **({"screen_delay_distribution": delay_bounds(delay_counts, selected.early)}
+           if delay_counts is not None else {}),
         "issues": sorted(issues),
     }
 
@@ -584,7 +610,7 @@ def compare_target(part, sensor):
     return "within_range" if fastest and slowest else "unknown"
 
 
-def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=False):
+def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=False, delay_distribution=False):
     issues = set()
     with ZipFile(source) as archive:
         names = checked_members(archive)
@@ -623,7 +649,7 @@ def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=
                     issues.add("unexpected_stream")
                 continue
             stream = measure(archive, name, metadata, windows, duration, pauses, plan, progress,
-                             include_span=include_screen_span)
+                             include_span=include_screen_span, delay_distribution=delay_distribution)
             streams[name] = stream
             if stream["issues"]:
                 issues.add("stream_inconsistent")

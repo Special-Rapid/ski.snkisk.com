@@ -132,6 +132,8 @@ def stream_detail(item, requested):
         "requested_hz": requested if stable else None,
         "sample_span_ns": span, "fraction_of_request": ratio,
         "receipt_delay": item.get("screen_receipt_delay"),
+        **({"delay_distribution": item["screen_delay_distribution"]}
+           if "screen_delay_distribution" in item else {}),
         "whole_session_early_receipts": item["early_receipts"],
         "whole_session_outside_times": item["outside_times"],
         "whole_session_issues": item["issues"],
@@ -207,14 +209,15 @@ def device_detail(source, screen):
     }
 
 
-def trial(path, copy=None, verbose=False, *, intervals=False):
+def trial(path, copy=None, verbose=False, *, intervals=False, delay_distribution=False):
     progress = Progress(verbose)
     require(path.is_file())
     with path.open("rb") as source:
         before = snapshot(path, source)
         limit(before.st_size <= MAX_BYTES)
         transfer = {}
-        captured = recording(source, progress, transfer, include_android_quality=True)
+        captured = recording(source, progress, transfer, include_android_quality=True,
+                             delay_distribution=delay_distribution)
         require(transfer["platform"] == "android" and not captured.get("motion_only"))
         report = {
             "method": "screen-check-v1", "archive": transfer["archive"]["status"],
@@ -317,6 +320,21 @@ def show_delay(delay):
     reference = delay["reference_ns"] // 1_000_000
     print(f"　消灯中の受信遅れ（参考）　最大 {maximum}　{reference} ms超 {delay['above_reference']}件"
           f"　受信先行 {delay['early']}件")
+
+
+def show_distribution(distribution):
+    print(f"　最長消灯中の受信遅れ　対象 {distribution['samples']}件"
+          f"　受信先行 {distribution['excluded_early']}件を除外")
+    if not distribution["samples"]:
+        print("　対象がないため分布は不明です。")
+        return
+    bounds = distribution["upper_ms"]
+    limit = distribution["limit_ms"]
+    parts = []
+    for percent in (50, 95, 99):
+        ms = bounds[f"p{percent}"]
+        parts.append(f"{percent}%が{ms} ms以内" if ms is not None else f"{percent}%点は{limit} ms超")
+    print("　" + "　".join(parts) + "（1 ms単位で切り上げ）")
 
 
 def show_power(counts, prefix):
@@ -422,6 +440,8 @@ def show(report):
             delay = item.get("receipt_delay")
             if delay is not None:
                 show_delay(delay)
+            if "delay_distribution" in item:
+                show_distribution(item["delay_distribution"])
             show_accuracy(item)
             show_outside_times(item["whole_session_outside_times"])
         for name, state in screen["inactive"].items():
@@ -451,10 +471,14 @@ def main(argv=None):
     parser.add_argument("--copy", type=Path, help="Existing second copy to compare")
     parser.add_argument("--progress", action="store_true")
     parser.add_argument("--intervals", action="store_true", help="Show primary measurements, delivery and available power observations for each screen-off interval")
+    parser.add_argument("--delay-distribution", action="store_true",
+                        help="Show 50th, 95th and 99th percentile delivery bounds for acceleration and "
+                             "angular velocity in the first longest screen-off interval")
     parser.add_argument("--json", action="store_true", help="Print a machine-readable summary")
     args = parser.parse_args(argv)
     try:
-        report = trial(args.archive, args.copy, args.progress, intervals=args.intervals)
+        report = trial(args.archive, args.copy, args.progress, intervals=args.intervals,
+                       delay_distribution=args.delay_distribution)
         if args.json:
             print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
         else:
