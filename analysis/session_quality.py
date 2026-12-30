@@ -8,7 +8,7 @@ import sys
 import zlib
 from datetime import datetime
 from bisect import bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Optional
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
@@ -35,6 +35,17 @@ CLEAN_ENDS = {"stopped", "time_limit"}
 END_REASONS = CLEAN_ENDS | {"interrupted", "unclean", "error", "overloaded", "notifications_disabled"}
 COLUMNS = {"session_id", "stream_id", "sequence", "native_timestamp_ns",
            "session_elapsed_ns", "received_elapsed_ns", "received_utc", "values_native"}
+ACCURACY = {"-1": "no_contact", "0": "unreliable", "1": "low", "2": "medium", "3": "high", "": "blank"}
+
+
+def count_accuracy(counts, level):
+    # These are per-event labels. A missing column in an older archive supplies no evidence.
+    if level is not None:
+        counts[level] = counts.get(level, 0) + 1
+
+
+def accuracy_fields(counts):
+    return {"accuracy_counts": counts} if counts else {}
 
 
 def require(condition):
@@ -237,8 +248,10 @@ class Interval:
     maximum_delay: Optional[int] = None
     late: int = 0
     early: int = 0
+    accuracy_counts: dict = field(default_factory=dict)
 
-    def sample(self, t):
+    def sample(self, t, accuracy=None):
+        count_accuracy(self.accuracy_counts, accuracy)
         if self.count and t <= self.last:
             self.ordered = False
         self.longest = max(self.longest, t - (self.last if self.count else self.start))
@@ -264,6 +277,7 @@ class Interval:
         return {
             "duration_ns": self.end - self.start,
             "count": self.count,
+            **accuracy_fields(self.accuracy_counts),
             **({"sample_span_ns": self.last - self.first if self.ordered and self.count > 1 else None}
                if include_span else {}),
             **({"receipt_delay": self.receipt_delay()} if include_delay else {}),
@@ -336,8 +350,8 @@ class RecordingInterval:
         self.first_receipt = self.last_receipt = None
         self.invalid = False
 
-    def sample(self, t, received):
-        self.window.sample(t)
+    def sample(self, t, received, accuracy):
+        self.window.sample(t, accuracy)
         if self.first_receipt is None:
             self.first_receipt = received
         if (not self.plan.start <= t <= self.plan.end or not self.plan.start <= received <= self.plan.end
@@ -358,6 +372,7 @@ class RecordingInterval:
         metrics = window.report()
         return {"segment": index, "start_ns": window.start, "end_ns": window.end,
                 "requested_hz": self.plan.requested, "state": state, "count": window.count,
+                **accuracy_fields(window.accuracy_counts),
                 "first_receipt_after_start_ns": delay,
                 "measured_hz": None if invalid else metrics["measured_hz"],
                 "max_gap_including_edges_ns": None if invalid else metrics["max_gap_including_edges_ns"]}
@@ -396,10 +411,13 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
     last = max_delay = max_interval = None
     pairs = elapsed = segment = 0
     observed = set()
+    accuracy_counts = {}
     issues = set()
     for row in read_csv(archive, name + ".csv", COLUMNS):
         require(row["session_id"] == metadata["session_id"] and row["stream_id"] == name)
         count += 1
+        level = ACCURACY.get(row["accuracy"], "unknown") if "accuracy" in row else None
+        count_accuracy(accuracy_counts, level)
         if progress is not None and count % 8192 == 0:
             progress(8192)
         sequence = number(row["sequence"])
@@ -436,7 +454,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         else:
             observed.add(current)
             if recording:
-                recording[current].sample(t, received)
+                recording[current].sample(t, received, level)
         if last is None and current:
             max_interval = pauses.span(None, 0, t, current)
             gaps += max_interval > GAP
@@ -457,7 +475,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         index = bisect_right(starts, t) - 1
         if index >= 0 and t < intervals[index].end:
             interval = intervals[index]
-            interval.sample(t)
+            interval.sample(t, level)
             if all_delays or interval is selected:
                 interval.record_delay(delay)
     if progress is not None:
@@ -489,6 +507,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         issues.add("non_increasing_time")
     return {
         "count": count, "sequence_mismatches": breaks,
+        **accuracy_fields(accuracy_counts),
         "duplicates": duplicates, "reversals": reversals, "gaps": gaps,
         "max_interval_ns": max_interval, "max_delay_ns": max_delay, "min_delay_ns": min_delay,
         "early_receipts": early, "clock_shifts": clock_shifts,
@@ -679,6 +698,14 @@ def display_outside_times(outside):
             print(f"    {label}  " + ", ".join(parts))
 
 
+def display_accuracy(item, indent):
+    counts = item.get("accuracy_counts")
+    if counts:
+        detail = ", ".join(f"{name} {counts[name]}" for name in (*ACCURACY.values(), "unknown")
+                           if name in counts)
+        print(f"{indent}Reported accuracy (rows): {detail}")
+
+
 def display(report, segments=False):
     print("End:", report["end_reason"], "| Initial requested Hz:", report["requested_hz"] or "unknown")
     if report["pause_count"]:
@@ -700,6 +727,7 @@ def display(report, segments=False):
                   "| early receipts:", item["early_receipts"], "| min lag (ms):", ms(item["min_delay_ns"]),
                   "| UTC shifts:", item["clock_shifts"])
         display_outside_times(item["outside_times"])
+        display_accuracy(item, "  ")
         if segments:
             sensor = item.get("initial_sensor")
             if sensor:
@@ -717,10 +745,12 @@ def display(report, segments=False):
                       f"target {target} Hz, measured {hz if hz is not None else 'unknown'} Hz, {comparison}"
                       f"first receipt after {ms(part['first_receipt_after_start_ns'])} ms, "
                       f"max gap incl. edges {ms(part['max_gap_including_edges_ns'])} ms")
+                display_accuracy(part, "    ")
         for i, r in enumerate(item["screen_off"], 1):
             print(f"  Off {i}: {r['duration_ns'] / SECOND:.3f} s, {r['count']} samples, "
                   f"max gap incl. edges {ms(r['max_gap_including_edges_ns'])} ms, "
                   f"within limit: {r['within_gap_limit']}")
+            display_accuracy(r, "    ")
     if report["unselected"]:
         print("Unselected:", ", ".join(report["unselected"]))
     for name, state in report["inactive"].items():
