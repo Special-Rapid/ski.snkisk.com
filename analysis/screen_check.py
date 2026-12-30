@@ -9,7 +9,8 @@ from zipfile import ZipFile
 
 import device_report
 from private_args import PrivateParser
-from session_quality import PRIMARY, SECOND, excess_ms, instant, number, read_csv, read_json, require
+from session_quality import (PRIMARY, SECOND, accuracy_fields, excess_ms, instant, number,
+                             read_csv, read_json, require)
 from verify_backup import (MAX_BYTES, READ_ERRORS, Progress, compare, identity,
                            recording, snapshot)
 from waveform import LimitError, limit
@@ -107,6 +108,7 @@ def interval_detail(quality):
                     state = "empty"
             streams[name] = {
                 "state": state, "samples": window["count"],
+                **accuracy_fields(window.get("accuracy_counts")),
                 "measured_hz": window_rate(window) if state == "observed" else None,
                 "max_gap_ns": window["max_gap_including_edges_ns"] if state == "observed" else None,
                 "receipt_delay": window["receipt_delay"] if state == "observed" else None,
@@ -124,6 +126,7 @@ def stream_detail(item, requested):
     ratio = measured / requested if measured is not None and stable and not item["issues"] else None
     return {
         "samples": window.get("count"), "measured_hz": measured,
+        **accuracy_fields(window.get("accuracy_counts")),
         "max_gap_ns": window.get("max_gap_including_edges_ns"),
         "within_gap_limit": window.get("within_gap_limit"),
         "requested_hz": requested if stable else None,
@@ -322,6 +325,17 @@ def show_power(counts, prefix):
     print(f"{prefix}外部電源　{detail}")
 
 
+def show_accuracy(item):
+    counts = item.get("accuracy_counts")
+    if not counts:
+        return
+    levels = {"no_contact": "接触なし", "unreliable": "信頼性なし", "low": "低", "medium": "中",
+              "high": "高", "blank": "空欄", "unknown": "不明"}
+    detail = "、".join(f"{label} {counts[key]}件" for key, label in levels.items() if key in counts)
+    caution = "　注意" if counts.keys() - {"high", "medium"} else ""
+    print(f"　センサーの申告精度（参考）　{detail}{caution}")
+
+
 def show_intervals(intervals):
     print("消灯区間ごとの測定（参考）")
     if not intervals:
@@ -345,11 +359,13 @@ def show_intervals(intervals):
             summary = f'　{label}　{stream["samples"]}件'
             if stream["state"] != "observed":
                 print(summary, reasons[stream["state"]])
+                show_accuracy(stream)
                 continue
             measured = stream["measured_hz"]
             rate = f"{measured:.8g} Hz" if measured is not None else "不明"
             print(f'{summary}　実測 {rate}　最大間隔 {stream["max_gap_ns"] / 1e6:.2f} ms（端を含む）')
             show_delay(stream["receipt_delay"])
+            show_accuracy(stream)
 
 
 def show(report):
@@ -374,6 +390,8 @@ def show(report):
             print("消灯区間に端末が操作可能だった記録があります。")
         elif screen["device_observation"] == "unknown":
             print("端末状態の記録からは消灯を確認できません。")
+        if any("accuracy_counts" in item for item in screen["streams"].values()):
+            print("申告精度は測定ごとに集計します。消灯試験の判定には使いません。")
         print("センサー　実測 / 指定　最大間隔（端を含む）　全体の受信先行")
         for name, item in screen["streams"].items():
             measured = item["measured_hz"]
@@ -395,6 +413,7 @@ def show(report):
             delay = item.get("receipt_delay")
             if delay is not None:
                 show_delay(delay)
+            show_accuracy(item)
             show_outside_times(item["whole_session_outside_times"])
         for name, state in screen["inactive"].items():
             print(name, "非対応" if state == "unsupported" else "登録失敗")
