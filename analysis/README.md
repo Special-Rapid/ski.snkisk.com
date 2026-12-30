@@ -96,6 +96,20 @@ On success the command returns **1** with `status=interrupted` and `recovery.sta
 
 The tool stages the ZIP under a private `.ski-recovery-*` folder beside the destination, flushes it, reads it back and rechecks the source. Creating a hard link at the requested path commits the complete file without replacing any existing entry. Canceling before that step leaves no published copy. After a crash or forced exit, check the destination before retrying. An abandoned staging folder can contain private data. Remove only the temporary folder belonging to a stopped run.
 
+### Check a recovery copy against the original
+
+Keep the interrupted standard ZIP. After moving a private recovery ZIP, compare it with the same stream in the original.
+
+```sh
+python3 -B analysis/recover_motion.py interrupted.zip --stream gyroscope --check recovered-gyro.zip
+```
+
+This reads both files without creating or replacing a copy. Use one stream and one of `--check` or `--output`. The check regenerates each recoverable row up to the first unreadable boundary. It compares the exact contents of `interrupted.csv` and `recovery.json`, including the reason, final elapsed times and warning count. Recompressing the two unchanged members or changing their order is fine.
+
+Exit **1** with `status=interrupted` and `recovery.status=prefix_matches` means the recovered portion matches. The copy omits the source ID. Matching contents cannot establish which recording produced it or how many samples were lost. Keep it out of ordinary replay and scoring.
+
+Exit **2** means no match was confirmed. Check the selected stream and files for `recovery_mismatch`. For `cannot_check_recovery`, check for an unreadable, changing or unsupported archive. The same processing limits still apply. Canceling returns **130**.
+
 ## Review an Android screen-off trial
 
 Record at a single requested rate with the accelerometer and gyroscope for at least 30 continuous minutes with the screen off. Stop from the notification. Keep the standard ZIP and a second copy private. This read-only check combines the transfer report, screen-off measurements and phone status without scanning the motion CSVs twice.

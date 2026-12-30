@@ -19,6 +19,7 @@ from waveform import LimitError, check_directory
 
 HEADER = (b"session_id,stream_id,sequence,native_timestamp_ns,session_elapsed_ns,"
           b"received_elapsed_ns,received_utc,accuracy,status,values_native\n")
+RECOVERY_HEADER = b"sequence,session_elapsed_ns,received_elapsed_ns,accuracy,status,values_native\n"
 STATUSES = {"ok", "before_start", "reversed", "duplicate", "gap", "clock_mismatch"}
 UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z")
 MEMBERS = (backup.ANDROID_FILES | backup.TRAVEL_FILES | {"annotations.json"}
@@ -150,17 +151,21 @@ def member(name):
     return info
 
 
+def recovery_details(stream, reason, item):
+    details = {"format": "interrupted-android-motion", "version": 1, "status": "interrupted",
+               "reason": reason, "stream": stream, **item}
+    return (json.dumps(details, sort_keys=True) + "\n").encode("ascii")
+
+
 def interrupted_zip(target, stream, reason, read_stream):
     """Build a research copy. Never represent it as a playable mobile recording."""
     with ZipFile(target, "w", allowZip64=False) as archive:
         with archive.open(member("interrupted.csv"), "w") as csv:
-            csv.write(b"sequence,session_elapsed_ns,received_elapsed_ns,accuracy,status,values_native\n")
+            csv.write(RECOVERY_HEADER)
             item = read_stream(stream, csv)
             if not item["rows"]:
                 raise EmptyStream
-        details = {"format": "interrupted-android-motion", "version": 1, "status": "interrupted",
-                   "reason": reason, "stream": stream, **item}
-        archive.writestr(member("recovery.json"), json.dumps(details, sort_keys=True) + "\n")
+        archive.writestr(member("recovery.json"), recovery_details(stream, reason, item))
     return item
 
 
@@ -186,10 +191,55 @@ def save_copy(output, stream, reason, read_stream, progress, check_source):
     return item
 
 
-def inspect(path, verbose=False, *, stream=None, output=None):
+class RecoveryMismatch(ValueError):
+    pass
+
+
+class CompareBytes:
+    """Consume the same bytes that the recovery writer would emit, one row at a time."""
+
+    def __init__(self, source):
+        self.source = source
+
+    def write(self, expected):
+        if self.source.read(len(expected)) != expected:
+            raise RecoveryMismatch
+
+    def finish(self):
+        if self.source.read(1):
+            raise RecoveryMismatch
+
+
+def check_copy(path, stream, reason, read_stream, progress, check_source):
+    quality.require(path.is_file())
+    with path.open("rb") as source:
+        before = backup.snapshot(path, source)
+        check_directory(source, progress.deadline, max_bytes=backup.MAX_BYTES)
+        with ZipFile(source) as archive:
+            names, _ = backup.check_members(archive, progress)
+            quality.require(names == {"interrupted.csv", "recovery.json"})
+            with archive.open("interrupted.csv") as csv:
+                compare = CompareBytes(csv)
+                compare.write(RECOVERY_HEADER)
+                item = read_stream(stream, compare)
+                if not item["rows"]:
+                    raise EmptyStream
+                compare.finish()
+            with archive.open("recovery.json") as metadata:
+                details = CompareBytes(metadata)
+                details.write(recovery_details(stream, reason, item))
+                details.finish()
+        progress.check("Finished", 1)
+        quality.require(backup.identity(backup.snapshot(path, source)) == backup.identity(before))
+        check_source()
+    return item
+
+
+def inspect(path, verbose=False, *, stream=None, output=None, check=None):
     progress = backup.Progress(verbose)
     try:
-        quality.require((stream is None) == (output is None))
+        quality.require(output is None or check is None)
+        quality.require((stream is None) == (output is None and check is None))
         quality.require(path.is_file())
         with path.open("rb") as source:
             before = backup.snapshot(path, source)
@@ -205,28 +255,37 @@ def inspect(path, verbose=False, *, stream=None, output=None):
                 def read_stream(name, destination=None):
                     return inspect_stream(archive, names, key, start, duration, name, progress, destination)
 
-                if output is None:
+                if stream is None:
                     streams = {s: read_stream(s) for s in active}
                     check_source()
                     progress.check("Finished", 1)
                 else:
                     if stream not in active:
                         raise EmptyStream
-                    item = save_copy(output, stream, reason, read_stream, progress, check_source)
+                    if check is not None:
+                        item = check_copy(check, stream, reason, read_stream, progress, check_source)
+                    else:
+                        item = save_copy(output, stream, reason, read_stream, progress, check_source)
                     streams = {stream: item}
     except LimitError:
         return {"status": "limit_reached"}, 2
     except EmptyStream:
         return {"status": "no_recoverable_rows"}, 2
+    except RecoveryMismatch:
+        return {"status": "recovery_mismatch"}, 2
     except FileExistsError:
         return {"status": "destination_exists"}, 2
     except backup.READ_ERRORS:
+        if check is not None:
+            return {"status": "cannot_check_recovery"}, 2
         status = "unreadable_changed_or_unsupported" if output is None else "cannot_recover"
         return {"status": status}, 2
     report = {"status": "interrupted", "reason": reason, "motion_rows": progress.total_rows,
               "streams": streams}
     if output is not None:
         report["recovery"] = {"status": "saved", "stream": stream}
+    if check is not None:
+        report["recovery"] = {"status": "prefix_matches", "stream": stream}
     return report, 1
 
 
@@ -235,15 +294,19 @@ def main(argv=None):
     parser.add_argument("recording", type=Path, help="private standard Android ZIP")
     parser.add_argument("--progress", action="store_true", help="report progress to stderr")
     parser.add_argument("--stream", choices=quality.SENSORS, action="append",
-                        help="one private sensor to save, requires --output")
-    parser.add_argument("--output", type=Path, action="append", help="new private recovery ZIP")
+                        help="one sensor to save or check")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--output", type=Path, action="append", help="new private recovery ZIP")
+    mode.add_argument("--check", type=Path, action="append",
+                      help="compare an existing recovery ZIP against the original")
     args = parser.parse_args(argv)
-    if args.stream or args.output:
-        if len(args.stream or []) != 1 or len(args.output or []) != 1:
-            parser.error("Specify one stream and one output together.")
+    if args.stream or args.output or args.check:
+        if len(args.stream or []) != 1 or len(args.output or args.check or []) != 1:
+            parser.error("Specify one stream and one recovery file together.")
     try:
         report, code = inspect(args.recording, args.progress, stream=args.stream[0] if args.stream else None,
-                               output=args.output[0] if args.output else None)
+                               output=args.output[0] if args.output else None,
+                               check=args.check[0] if args.check else None)
     except KeyboardInterrupt:
         print("Cancelled. Check the destination before retrying." if args.output else
               "Inspection cancelled. No result.", file=sys.stderr)
