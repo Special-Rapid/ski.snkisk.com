@@ -13,16 +13,18 @@ SECOND = ((145, "pause"), (200, "resume"))
 RATES = FIRST + ((100, "rate_100hz"),) + SECOND + ((200, "rate_50hz"),)
 
 
-def changed_rate():
+def changed_rate(sensor=None):
     def update(rows, files):
         files["metadata.json"]["requested_hz"] = 25
+        if sensor is not None:
+            files["recording-quality.json"][NAME]["initial_sensor"] = sensor
         files["end.json"]["rate_changes"] = 2
         files["end.json"]["final_requested_hz"] = 50
     return session((0, 40, 101, 111, 121, 201, 221, 241), duration=260, events=RATES,
                    receive=(1, 42, 104, 114, 124, 210, 230, 250), change=update)
 
 
-def partial_failure(*, include_failed_row=False, failures=1):
+def partial_failure(*, include_failed_row=False, failures=1, sensor=None):
     def update(rows, files):
         files["sensor-capabilities.json"]["gyroscope"] = "active"
         series = rows if include_failed_row else [rows[0], rows[-1]]
@@ -33,12 +35,64 @@ def partial_failure(*, include_failed_row=False, failures=1):
             writer.writerow(dict(row, stream_id="gyroscope", sequence=number))
         files["gyroscope.csv"] = table.getvalue()
         files["recording-quality.json"]["gyroscope"] = {"count": len(series), "resume_failures": failures}
+        if sensor is not None:
+            files["recording-quality.json"]["gyroscope"]["initial_sensor"] = sensor
         files["end.json"]["samples"] += len(series)
     return session((20, 105, 220), events=FIRST + ((100, "resume_failed_gyroscope"),) + SECOND,
                    duration=260, change=update)
 
 
 class SegmentTests(unittest.TestCase):
+    def test_targets_use_initial_reported_limits_not_observed_frequency(self):
+        sensor = dict(reporting_mode=0, min_delay_us=20_000, max_delay_us=30_000,
+                      fifo_reserved_events=0, fifo_max_events=120, vendor=PRIVATE)
+        report = inspect(changed_rate(sensor))
+        stream = report["streams"][NAME]
+        self.assertEqual(stream["initial_sensor"], {k: v for k, v in sensor.items() if k != "vendor"})
+        self.assertEqual([s["target_vs_initial_sensor"] for s in stream["segments"]],
+                         ["below_min_hz", "above_max_hz", "within_range"])
+        self.assertEqual([s["measured_hz"] for s in stream["segments"]], [25, 100, 50])
+        self.assertFalse(report["issues"])
+        self.assertNotIn(PRIVATE, repr(report))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            display(report, segments=True)
+        self.assertIn("initial sensor", output.getvalue())
+        self.assertIn("above_max_hz", output.getvalue())
+        self.assertIn("target 100 Hz, measured 100.0 Hz", output.getvalue())
+
+    def test_incomplete_or_contradictory_limits_never_imply_support(self):
+        for mode, low, high in [(1, 20000, 30000), (True, 20000, 30000), (0, 0, -1),
+                                (None, 1, 80000), (0, 40001, 40000), (0, True, 2 ** 31),
+                                (0, PRIVATE, []), (0, 10000, 0)]:
+            with self.subTest(mode=mode, low=low, high=high):
+                sensor = dict(reporting_mode=mode, min_delay_us=low, max_delay_us=high,
+                              fifo_reserved_events=False, fifo_max_events=PRIVATE)
+                result = inspect(changed_rate(sensor))
+                self.assertFalse(result["issues"])
+                self.assertNotIn(PRIVATE, repr(result))
+                stream = result["streams"][NAME]
+                self.assertIsNone(stream["initial_sensor"]["fifo_reserved_events"])
+                self.assertIsNone(stream["initial_sensor"]["fifo_max_events"])
+                self.assertEqual([s["target_vs_initial_sensor"] for s in stream["segments"]], ["unknown"] * 3)
+
+    def test_one_limit_can_exclude_a_target_but_cannot_confirm_support(self):
+        for bounds, expected in [
+                (dict(min_delay_us=10001), ["unknown", "above_max_hz", "unknown"]),
+                (dict(max_delay_us=39999), ["below_min_hz", "unknown", "unknown"]),
+                (dict(min_delay_us=10000, max_delay_us=40000), ["within_range"] * 3)]:
+            stream = inspect(changed_rate(dict(reporting_mode=0, **bounds)))["streams"][NAME]
+            self.assertEqual([s["target_vs_initial_sensor"] for s in stream["segments"]], expected)
+
+    def test_registration_failure_and_legacy_summary_get_no_comparison(self):
+        sensor = dict(reporting_mode=0, min_delay_us=10000, max_delay_us=40000)
+        streams = inspect(partial_failure(sensor=sensor))["streams"]
+        self.assertNotIn("initial_sensor", streams[NAME])
+        self.assertNotIn("target_vs_initial_sensor", streams[NAME]["segments"][0])
+        self.assertEqual([s["target_vs_initial_sensor"] for s in streams["gyroscope"]["segments"]],
+                         ["within_range", "unknown", "within_range"])
+        self.assertNotIn("initial_sensor", inspect(changed_rate(PRIVATE))["streams"][NAME])
+
     def test_rate_and_receipt_origin_follow_each_resume(self):
         report = inspect(changed_rate())
         self.assertEqual(report["requested_hz"], 25)

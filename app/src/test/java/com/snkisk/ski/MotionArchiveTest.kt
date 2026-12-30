@@ -32,7 +32,8 @@ class MotionArchiveTest {
     @Test fun powerSnapshotsStayInStandardExportsWithOrWithoutTravel() {
         val profile = CaptureProfile(selection = MotionSelection.from(listOf(MotionSensors.GYROSCOPE)))
         val log = Session(folder.root.toPath(), 0L, Instant.EPOCH, true, profile)
-        log.configure(mapOf("gyroscope" to "active"))
+        log.configure(mapOf("gyroscope" to "active"),
+            mapOf("gyroscope" to InitialSensor(0, 25_000, 100_000, 0, 128)))
         val status = DeviceStatus(85, false, 900L, ThermalState.NONE, false)
         log.event(0, "start")
         log.event(0, "screen_on")
@@ -54,6 +55,11 @@ class MotionArchiveTest {
         File(gps, "travel.csv").writeText("private")
         val standard = export(dir)
         assertFalse(standard.containsKey("travel.csv"))
+        val quality = standard.getValue("recording-quality.json")
+        assertEquals(quality, export(dir, withTravel = true)["recording-quality.json"])
+        val sensor = JSONObject(quality).getJSONObject("gyroscope").getJSONObject("initial_sensor")
+        assertEquals(25_000, sensor.getInt("min_delay_us"))
+        assertEquals(128, sensor.getInt("fifo_max_events"))
         val csv = standard.getValue("device-status.csv")
         assertTrue(csv.contains("20000000,false,85,false,900,none,true\n"))
         assertEquals(csv, export(dir, withTravel = true)["device-status.csv"])
@@ -69,6 +75,29 @@ class MotionArchiveTest {
             assertEquals(old, export(dir)["device-status.csv"])
             assertEquals(old, file.readText())
         }
+    }
+
+    @Test fun initialSensorFieldsCanFailIndependentlyAndDoNotReplaceRegistrationState() {
+        val info = InitialSensor.read({ 0 }, { throw SecurityException() }, { 60_000 },
+            { throw IllegalStateException() }, { 0 })
+        val session = Session(folder.root.toPath(), 0L, Instant.EPOCH, true)
+        session.configure(mapOf("gyroscope" to "active", "pressure" to "failed"),
+            mapOf("gyroscope" to info, "pressure" to info))
+        session.pause(100)
+        session.resume(200, Rate.HIGH) { true }
+        session.finish("stopped", 300, Instant.EPOCH)
+        val files = export(session.dir.toFile())
+        val summary = JSONObject(files.getValue("recording-quality.json"))
+        assertFalse(summary.has("pressure"))
+        assertEquals("failed", JSONObject(files.getValue("sensor-capabilities.json")).getString("pressure"))
+        val sensor = summary.getJSONObject("gyroscope").getJSONObject("initial_sensor")
+        assertEquals(setOf("reporting_mode", "min_delay_us", "max_delay_us", "fifo_reserved_events",
+            "fifo_max_events"), sensor.keys().asSequence().toSet())
+        assertEquals(0, sensor.getInt("reporting_mode"))
+        assertTrue(sensor.isNull("min_delay_us"))
+        assertEquals(60_000, sensor.getInt("max_delay_us"))
+        assertTrue(sensor.isNull("fifo_reserved_events"))
+        assertEquals(0, sensor.getInt("fifo_max_events"))
     }
 
     @Test fun sizesCountOnlyTheStoredMembersOfEachExportChoice() {

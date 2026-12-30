@@ -530,6 +530,41 @@ def screen_segments(windows, pauses, plan):
                "requested_hz": requested if requested in (25, 50, 100) else None}
 
 
+REPORTING_MODES = {0: "continuous", 1: "on change", 2: "one shot", 3: "special trigger"}
+
+
+def initial_sensor(raw):
+    """Keep only declared timing fields. Optional diagnostics cannot invalidate measured rows."""
+    if not isinstance(raw, dict):
+        return None
+
+    def field(name, minimum=0, maximum=2 ** 31 - 1):
+        value = raw.get(name)
+        return value if type(value) is int and minimum <= value <= maximum else None
+
+    return {
+        "reporting_mode": field("reporting_mode", maximum=3),
+        "min_delay_us": field("min_delay_us", minimum=1),
+        "max_delay_us": field("max_delay_us", minimum=1),
+        "fifo_reserved_events": field("fifo_reserved_events"),
+        "fifo_max_events": field("fifo_max_events"),
+    }
+
+
+def compare_target(part, sensor):
+    """Use exact period bounds, including when only one side can exclude the target."""
+    hz = part["requested_hz"]
+    fastest, slowest = sensor["min_delay_us"], sensor["max_delay_us"]
+    if (sensor["reporting_mode"] != 0 or hz is None or part["state"] != "observed"
+            or (fastest and slowest and fastest > slowest)):
+        return "unknown"
+    if fastest and fastest * hz > 1_000_000:
+        return "above_max_hz"
+    if slowest and slowest * hz < 1_000_000:
+        return "below_min_hz"
+    return "within_range" if fastest and slowest else "unknown"
+
+
 def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=False):
     issues = set()
     with ZipFile(source) as archive:
@@ -575,6 +610,11 @@ def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=
                 issues.add("stream_inconsistent")
             if quality is not None:
                 require(isinstance(quality.get(name), dict))
+                sensor = initial_sensor(quality[name].get("initial_sensor"))
+                if sensor is not None:
+                    stream["initial_sensor"] = sensor
+                    for part in stream["segments"]:
+                        part["target_vs_initial_sensor"] = compare_target(part, sensor)
                 if duration is not None and "outside_session" in quality[name]:
                     outside = quality[name]["outside_session"]
                     if type(outside) is not bool or outside != ("outside_session" in stream["issues"]):
@@ -661,12 +701,20 @@ def display(report, segments=False):
                   "| UTC shifts:", item["clock_shifts"])
         display_outside_times(item["outside_times"])
         if segments:
+            sensor = item.get("initial_sensor")
+            if sensor:
+                mode = REPORTING_MODES.get(sensor["reporting_mode"], "unknown")
+                values = {k: v if v is not None else "?" for k, v in sensor.items()}
+                print(f"  Initial sensor: {mode}, min/max period (us) "
+                      f"{values['min_delay_us']}/{values['max_delay_us']}, FIFO reserved/max events "
+                      f"{values['fifo_reserved_events']}/{values['fifo_max_events']}")
             for part in item["segments"]:
                 hz = part["measured_hz"]
                 target = part["requested_hz"] or "unknown"
+                comparison = f"target vs initial sensor: {part['target_vs_initial_sensor']}, " if sensor else ""
                 print(f"  Segment {part['segment']} ({part['start_ns'] / SECOND:.3f}–"
                       f"{part['end_ns'] / SECOND:.3f} s): {part['state']}, {part['count']} samples, "
-                      f"target {target} Hz, measured {hz if hz is not None else 'unknown'} Hz, "
+                      f"target {target} Hz, measured {hz if hz is not None else 'unknown'} Hz, {comparison}"
                       f"first receipt after {ms(part['first_receipt_after_start_ns'])} ms, "
                       f"max gap incl. edges {ms(part['max_gap_including_edges_ns'])} ms")
         for i, r in enumerate(item["screen_off"], 1):

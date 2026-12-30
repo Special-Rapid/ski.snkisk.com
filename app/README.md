@@ -126,6 +126,12 @@ Tap 保存先を選ぶ and select a private destination. The system picker sugge
 
 Every export uses a new ID, fixed member names and a fixed ZIP timestamp. The export omits the original ID, wall clock, device details, motion, GPS, labels, annotations and notes. A caller can opt in to a [recording match](../analysis/README.md#android-light-and-proximity) when the original ID is available. The readings and their relative times may still reveal patterns of use. Keep the ZIP private.
 
+## Sensor timing at registration
+
+After each successful registration at the start of a recording, the writer reads five [Android Sensor properties](https://developer.android.com/reference/android/hardware/Sensor). The per-stream `initial_sensor` object in `recording-quality.json` stores the reported `reporting_mode`, `min_delay_us`, `max_delay_us`, `fifo_reserved_events` and `fifo_max_events`. Each property is an integer or null if the query failed. A resume leaves these initial values unchanged, even if the requested frequency changes. No sensor name, vendor or hardware ID is collected here.
+
+The summary travels in standard and GPS-inclusive ZIPs. It can be absent after interruption. Older recordings may have no timing declarations. The motion-only and light/proximity exports omit them. See [how to compare requested and reported rates](../analysis/README.md#recording-intervals-and-rate-changes).
+
 ## Device diagnostics
 
 The visible activity checks the [battery percentage](https://developer.android.com/training/monitoring-device-state/battery-monitoring), [available space at the recording directory](https://developer.android.com/reference/android/os/StatFs#getAvailableBytes()), power saver and [thermal status](https://developer.android.com/reference/android/os/PowerManager#getCurrentThermalStatus()) when opened and about every 15 seconds while visible. These checks run off the UI thread. Battery level uses the last system battery report, with the capacity property as a fallback. Free space is rounded down to whole MiB. Android 10 and later report thermal throttling levels. A value of `none` means there is no throttling report. It does not measure temperature.

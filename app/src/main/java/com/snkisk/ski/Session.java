@@ -24,6 +24,7 @@ final class Session {
 
     private static final class Stream {
         BufferedWriter writer;
+        final InitialSensor initial;
         long count, previous, received, anomalies, gaps, earlyReceipts;
         long pairs, pairedNs, beforePause;
         boolean hasCurrent, pauseWarning, resumeFailed, outsideSession, pauseConflict;
@@ -32,7 +33,10 @@ final class Session {
         long reversals, duplicates, maxEarlyNs;
         boolean strictlyIncreasing = true;
         long maxInterval = Long.MIN_VALUE, maxDelay = Long.MIN_VALUE;
-        Stream(BufferedWriter writer) { this.writer = writer; }
+        Stream(BufferedWriter writer, InitialSensor initial) {
+            this.writer = writer;
+            this.initial = initial;
+        }
 
         Double measuredHz() {
             if (outsideSession || pauseConflict || pairs == 0 || !strictlyIncreasing) return null;
@@ -94,13 +98,17 @@ final class Session {
     }
 
     void configure(Map<String,String> capabilities) throws IOException {
+        configure(capabilities, Collections.emptyMap());
+    }
+
+    void configure(Map<String,String> capabilities, Map<String,InitialSensor> initial) throws IOException {
         StringJoiner json = new StringJoiner(",", "{", "}");
         for (String name : capabilities.keySet()) {
             String state = capabilities.get(name);
             json.add("\"" + name + "\":\"" + state + "\"");
             if (state.equals("active")) {
                 BufferedWriter writer = Files.newBufferedWriter(dir.resolve(name + ".csv"));
-                streams.put(name, new Stream(writer));
+                streams.put(name, new Stream(writer, initial.get(name)));
                 if ("pressure".equals(name)) pressure = new PressureWindows();
                 writer.write(HEADER);
                 writer.flush();
@@ -270,6 +278,7 @@ final class Session {
             // A measurement already included in these totals may belong to a later
             // pause. Keep its native row, but do not call the paused time a dropout.
             quality.add("\"" + entry.getKey() + "\":{\"count\":" + s.count
+                    + (s.initial == null ? "" : ",\"initial_sensor\":" + s.initial.json())
                     + ",\"measured_hz\":" + hz + ",\"anomalies\":" + s.anomalies
                     + ",\"outside_session\":" + s.outsideSession
                     + ",\"resume_failures\":" + s.resumeFailures
