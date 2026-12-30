@@ -236,6 +236,12 @@ Use `--segments` for the text breakdown. JSON always includes `streams.<name>.se
 
 Each entry contains the segment number, start and end offsets in ns, requested Hz, sample count, measured Hz, wait from recording start or resume to first receipt, and longest measurement gap including both boundaries. Zero or one measurement supplies no measured rate. The state is `observed`, `empty`, `registration_failed` or `inconsistent`. Check the other timing warnings independently. Rows that overlap a pause remain in the overall count and are excluded from segment counts. They trigger a review warning.
 
+If the Android summary includes [timing declarations](../app/README.md#sensor-timing-at-registration), `--segments` also shows the reporting mode, minimum and maximum periods in microseconds, and reserved and maximum FIFO event counts. These values describe the sensor at the start of the recording. FIFO capacity cannot tell you the actual batch size or delivery delay. JSON keeps the five fields in `streams.<name>.initial_sensor`. Unavailable values and nonpositive periods appear as null. Older summaries omit the comparison.
+
+Each observed segment compares its requested Hz with those initial limits, including after a resume. For a continuous sensor, `target_vs_initial_sensor` is `above_max_hz` when the requested period is shorter than the minimum and `below_min_hz` when it is longer than the maximum. A single bound can rule out a target. `within_range` requires both bounds and includes equality. All other cases, including contradictory periods, a failed registration or a noncontinuous sensor, give `unknown`.
+
+For example, a minimum period of 25,000 µs implies a reported maximum of 40 Hz. A 50 Hz request exceeds that limit even if the archive contains 50 samples per second. The comparison does not change the measured result, quality warnings or exit code. A later registration might use a different sensor.
+
 The top-level `requested_hz` is the initial target. Immediately after a `resume`, the writer can record the following events at the same session-relative ns.
 
 - `rate_25hz`, `rate_50hz` or `rate_100hz` changes the request for that and subsequent intervals. An unchanged target needs no event. The reader checks `rate_changes` and `final_requested_hz` in `end.json` when present.

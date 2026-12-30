@@ -113,6 +113,8 @@ python3 -B analysis/device_report.py /path/to/android.zip
 
 Check the longest screen-off interval, per-stream gaps, early receipts, actual rates and battery change. Device snapshots cover the whole phone. Unsupported thermal status is distinct from a report of no throttling. Keep reports private.
 
+For newer Android recordings, `--segments` also compares each requested rate with the [limits reported at the start](analysis/README.md#recording-intervals-and-rate-changes). After a resume, check the measured rate separately.
+
 ## Development
 
 [Android implementation and format](app/README.md) · [iOS capture and export](ios/README.md) · [Project](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)

@@ -117,6 +117,8 @@ python3 -B analysis/device_report.py /path/to/android.zip
 
 最長の連続消灯時間、系列ごとの測定間隔の空き、受信時刻の先行、実測頻度、電池残量の変化を確認します。端末状態はスマートフォン全体の値です。熱状態の取得に非対応の場合と、熱による制限の報告がない場合を区別してください。結果も非公開で保管します。
 
+新しいAndroidの記録では、`--segments` で区間ごとの要求頻度と[記録開始時にセンサーが申告した対応範囲](analysis/README.md#recording-intervals-and-rate-changes)を比較できます。再開後も初回の申告値を使うので、実測頻度も確認してください。
+
 ## 開発
 
 [Androidの設計と保存形式](app/README.md) · [iOSのセンサー取得と書き出し](ios/README.md) · [開発計画](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)

@@ -82,14 +82,21 @@ jobs:
             echo "Expected an unsigned bundle"
             exit 1
           fi
-      - name: Check external power on the Android screen-off timeline
+      - name: Check sensor timing and external power on the Android screen-off timeline
         run: |
           python3 -B - <<'PY'
           from pathlib import Path
           import sys
           sys.path.insert(0, "analysis")
           from screen_check import trial
-          report = trial(Path("app/build/test-recordings/power-standard.zip"), intervals=True)
+          from session_quality import inspect
+          recording = Path("app/build/test-recordings/power-standard.zip")
+          stream = inspect(recording)["streams"]["gyroscope"]
+          assert stream["initial_sensor"]["min_delay_us"] == 25_000
+          part, = stream["segments"]
+          assert part["target_vs_initial_sensor"] == "above_max_hz"
+          assert part["measured_hz"] == 50
+          report = trial(recording, intervals=True)
           assert report["recording"] == "counts_match"
           assert report["device"]["power_connected"] == {"connected": 1, "disconnected": 3, "unknown": 0}
           interval, = report["screen_off"]["intervals"]

@@ -23,7 +23,8 @@ class AmbientZipTest {
     private fun recording(): File {
         val session = Session(folder.root.toPath(), start, utc, false,
             CaptureProfile(selection = MotionSelection.from(listOf(MotionSensors.GYROSCOPE))))
-        session.configure(mapOf("gyroscope" to "active"))
+        session.configure(mapOf("gyroscope" to "active"),
+            mapOf("gyroscope" to InitialSensor(0, 5000, 200_000, 0, 192)))
         session.event(start, "start")
         session.deviceStatus(start, true, DeviceStatus(80, false, 800, ThermalState.NONE, true))
         for (ms in 0L..80L step 20) {
@@ -72,7 +73,8 @@ class AmbientZipTest {
         val another = export(plan, pair = true)
         val keys = listOf(standalone, paired, another).map { files ->
             assertEquals(setOf("metadata.json", "end.json", "light.csv", "proximity.csv"), files.keys)
-            for (token in listOf(id, "private-comment", "unrelated", "gyroscope", "power_connected", start.toString(), "2026-07")) {
+            for (token in listOf(id, "private-comment", "unrelated", "gyroscope", "power_connected",
+                    "initial_sensor", "min_delay_us", start.toString(), "2026-07")) {
                 assertFalse(files.values.any { token in it })
             }
             val meta = JSONObject(files.getValue("metadata.json"))

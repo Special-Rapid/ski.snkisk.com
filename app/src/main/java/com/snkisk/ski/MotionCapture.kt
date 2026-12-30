@@ -54,12 +54,15 @@ internal class MotionCapture(
                 val log = Session(root, window.startNs, startedAt, screenOff, profile)
                 session = log
                 val current = Subscription().also { listener = it }
+                val initial = mutableMapOf<String, InitialSensor>()
                 for (motion in profile.selection.sensors) {
-                    capabilities[motion.stream] = sensors.lookup(motion).registration {
-                        register(it, current, profile.rate)
+                    capabilities[motion.stream] = sensors.lookup(motion).registration { sensor ->
+                        val active = register(sensor, current, profile.rate)
+                        if (active) initial[motion.stream] = InitialSensor.read(sensor)
+                        active
                     }
                 }
-                log.configure(capabilities)
+                log.configure(capabilities, initial)
                 log.event(elapsedRealtimeNanos(), "start")
                 travel?.start(log.dir.toFile(), travelBlocked)
                 for (kind in ambientSelection.kinds) {

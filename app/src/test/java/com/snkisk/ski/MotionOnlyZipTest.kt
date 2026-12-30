@@ -27,7 +27,8 @@ class MotionOnlyZipTest {
     private fun log(vararg sensors: MotionSensors): Session {
         val profile = CaptureProfile(position = Position.CHEST, selection = MotionSelection.from(sensors.asList()))
         return Session(folder.root.toPath(), base, utc, false, profile).apply {
-            configure(sensors.associate { it.stream to "active" })
+            configure(sensors.associate { it.stream to "active" },
+                sensors.associate { it.stream to InitialSensor(0, 5000, 200_000, 0, 192) })
         }
     }
 
@@ -104,6 +105,11 @@ class MotionOnlyZipTest {
         notes.save(SavedSession.read(dir), SessionNote(), "", "", SkiConditions(area = "private-hill"))
         fun snapshot() = dir.walk().filter(File::isFile).associate { it.name to it.readText() }
         val original = snapshot()
+        val quality = original.getValue("recording-quality.json")
+        assertTrue(quality.toByteArray().size < 65536)
+        for (sensor in MotionSensors.entries) {
+            assertTrue(JSONObject(quality).getJSONObject(sensor.stream).has("initial_sensor"))
+        }
         val plan = MotionOnlyPlan.inspect(dir)
         val files = export(plan)
         val channels = setOf("gyroscope", "accelerometer", "gravity", "linear-acceleration", rotation.stream)
@@ -118,7 +124,8 @@ class MotionOnlyZipTest {
         val id = metadata.getString("session_id")
         assertEquals(4, UUID.fromString(id).version())
         assertNotEquals(id, JSONObject(export(plan).getValue("metadata.json")).getString("session_id"))
-        for (token in listOf("2026-", "chest", "private", "screen_off", "power_connected", base.toString(), plan.session.sessionId!!))
+        for (token in listOf("2026-", "chest", "private", "screen_off", "power_connected", "initial_sensor",
+                "min_delay_us", base.toString(), plan.session.sessionId!!))
             assertTrue(files.values.none { token in it })
         for (name in channels) {
             val rows = files.getValue("$name.csv").lines()
