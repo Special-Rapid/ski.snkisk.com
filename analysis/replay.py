@@ -12,6 +12,7 @@ import zlib
 
 from activity_hints import iphone_intervals
 import android_motion
+import android_rotation
 import iphone_channel
 import motion_zip
 from private_args import PrivateParser
@@ -53,18 +54,16 @@ def inverse(q):
 def device_to_reference(values, metadata):
     """Use xyzw. Android may omit w or append heading accuracy after it."""
     if metadata["source"] == ANDROID:
-        require(3 <= len(values) <= 5)
-        q = values[:4]
-        if len(q) == 3:
-            q += (math.sqrt(max(0, 1 - math.fsum(v*v for v in q))),)
-    else:
-        require(len(values) == 4)
-        require(metadata.get("attitude_frame") == "xArbitraryZVertical")
-        direction = metadata.get("attitude_direction")
-        if direction == "unknown":
-            raise TimelineError("Unverified attitude direction. Select non-attitude streams explicitly.")
-        require(direction in ("device_to_reference", "reference_to_device"))
-        q = values if direction == "device_to_reference" else inverse(values)
+        q, error = android_rotation.quaternion(values)
+        require(error is None)
+        return q
+    require(len(values) == 4)
+    require(metadata.get("attitude_frame") == "xArbitraryZVertical")
+    direction = metadata.get("attitude_direction")
+    if direction == "unknown":
+        raise TimelineError("Unverified attitude direction. Select non-attitude streams explicitly.")
+    require(direction in ("device_to_reference", "reference_to_device"))
+    q = values if direction == "device_to_reference" else inverse(values)
     norm = math.hypot(*q)
     require(abs(norm - 1) <= 0.001)
     return tuple(v / norm for v in q)

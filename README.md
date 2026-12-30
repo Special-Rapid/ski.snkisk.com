@@ -121,6 +121,8 @@ Check the longest screen-off interval, per-stream gaps, early receipts, actual r
 
 For newer Android recordings, `--segments` also compares each requested rate with the [limits reported at the start](analysis/README.md#recording-intervals-and-rate-changes). After a resume, check the measured rate separately.
 
+If a rotation channel cannot be replayed, add `--rotation-quality` to the session check for the standard ZIP. The [rotation counts](analysis/README.md#check-android-rotation-values) show whether unusable values were observed at the start, after a resume or later. Check them even if the transfer succeeded.
+
 ### If an Android recording shows 未完了
 
 Keep the recording on the phone. In history, choose ZIPを保存, then 標準で保存. GPS is unnecessary. Keep the standard ZIP and a private copy on separate storage. Run `verify_backup.py` above. If it reports `crc_checked`, `identical` and `recording.status=interrupted`, [inspect the copy](analysis/README.md#inspect-an-interrupted-android-recording) on your computer.
