@@ -77,13 +77,14 @@ def check_members(archive, progress):
     return names, total
 
 
-def android(source, names, end, progress, *, include_quality=False):
+def android(source, names, end, progress, *, include_quality=False, delay_distribution=False):
     if end.get("reason") not in quality.CLEAN_ENDS:
         require(end.get("reason") in quality.END_REASONS)
         return {"status": "interrupted", "reason": end["reason"]}
     missing = ANDROID_FILES - names
     travel = names & TRAVEL_FILES
-    result = quality.inspect(source, progress=progress.motion, include_screen_span=include_quality)
+    result = quality.inspect(source, progress=progress.motion, include_screen_span=include_quality,
+                             delay_distribution=delay_distribution)
     streams = result["streams"]
     expected = ANDROID_FILES | TRAVEL_FILES | {"annotations.json"} | {s + ".csv" for s in streams}
     problems = set()
@@ -254,7 +255,7 @@ def android_motion(archive, progress):
     }
 
 
-def recording(source, progress, report, *, include_android_quality=False):
+def recording(source, progress, report, *, include_android_quality=False, delay_distribution=False):
     check_directory(source, progress.deadline, max_bytes=MAX_BYTES)
     with ZipFile(source) as archive:
         names, total = check_members(archive, progress)
@@ -279,7 +280,8 @@ def recording(source, progress, report, *, include_android_quality=False):
         if meta["schema"] == 4:
             return android_motion(archive, progress)
         end = read_json(archive, "end.json")
-    return android(source, names, end, progress, include_quality=include_android_quality)
+    return android(source, names, end, progress, include_quality=include_android_quality,
+                   delay_distribution=delay_distribution)
 
 
 def compare(original, before, path, progress):

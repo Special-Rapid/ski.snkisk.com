@@ -104,6 +104,8 @@ python3 -B analysis/screen_check.py /path/to/android.zip --copy /other/volume/an
 
 Add `--intervals` to see measured rates and battery saver observations for each screen-off interval. If both on and off appear, the rate covers the whole interval. The snapshots do not tell you how long battery saver was on.
 
+Use `--delay-distribution` to see how quickly the app received 50%, 95% and 99% of acceleration and angular velocity samples in the longest screen-off interval. Check the excluded count first. Samples with a receipt time earlier than their measurement time are left out. These figures do not affect the checklist.
+
 Before comparing battery levels, check the external power observations in the same report. Older ZIPs omit this information. A snapshot can miss a brief connection and cannot tell you how much the battery charged.
 
 For individual recording intervals and detailed device readings, use these commands.
