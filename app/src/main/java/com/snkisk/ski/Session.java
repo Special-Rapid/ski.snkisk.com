@@ -243,7 +243,7 @@ final class Session {
 
     String state(String name, long now) {
         Stream s = streams.get(name);
-        if (s == null) return "登録失敗";
+        if (s == null) return "取得・登録失敗";
         if (!finished && paused()) return "一時停止中 ・ " + s.count + " 件";
         if (s.resumeFailed) return "再開失敗 ・ " + s.count + " 件";
         if (s.count == 0 || (!finished && !receiving(name, now))) return "受信なし · " + s.count;

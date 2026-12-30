@@ -111,6 +111,26 @@ public class SessionTest {
         assertTrue(data.contains("\"pause_coverage_warning\":false,"));
     }
 
+    @Test public void failedLookupDoesNotCreateAnEmptyChannelOrHideOtherSensors() throws IOException {
+        session.configure(Map.of("gravity", "active", "gyroscope", "failed", "pressure", "unsupported"));
+        measured(10);
+        assertEquals("取得・登録失敗", session.state("gyroscope", base + 11_000_000L));
+        session.finish("stopped", base + 20_000_000L, Instant.EPOCH.plusMillis(20));
+        Map<String,String> files = archive();
+        assertTrue(files.get("sensor-capabilities.json").contains("\"gyroscope\":\"failed\""));
+        assertTrue(files.get("sensor-capabilities.json").contains("\"pressure\":\"unsupported\""));
+        assertFalse(files.containsKey("gyroscope.csv"));
+        assertFalse(files.containsKey("pressure.csv"));
+        assertEquals(2, files.get("gravity.csv").lines().count());
+    }
+
+    @Test public void noMotionChannelCannotStartAnAuxiliaryOnlyRecording() throws IOException {
+        assertThrows(IOException.class, () ->
+                session.configure(Map.of("gyroscope", "failed", "pressure", "unsupported")));
+        session.finish("error", base + 1, Instant.EPOCH);
+        assertTrue(archive().get("end.json").contains("\"reason\":\"error\""));
+    }
+
     @Test public void registrationFailureIsLocalToOneStreamAndTheNextResumeRetriesIt() throws IOException {
         session.configure(Map.of("gravity", "active", "gyroscope", "active", "pressure", "unsupported"));
         measured(10);

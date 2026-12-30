@@ -190,7 +190,7 @@ class QualityActivity : Activity() {
             val state = when (row.registration) {
                 "unselected" -> "未選択"
                 "unsupported" -> "非搭載"
-                "failed" -> "登録失敗"
+                "failed" -> "取得・登録失敗"
                 "active" -> when (row.count) {
                     null -> "集計なし"
                     0L -> "受信なし"

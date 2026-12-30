@@ -9,7 +9,6 @@ import android.provider.Settings;
 import java.util.function.Consumer;
 import android.net.Uri;
 import android.provider.DocumentsContract;
-import android.hardware.*;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
@@ -34,6 +33,7 @@ public final class MainActivity extends Activity {
     private AmbientSelection ambient = new AmbientSelection(), restoredAmbient;
     private SensorTrialDialog trial;
     private boolean resumed;
+    private boolean recheckRequired;
     private DeviceMonitor monitor;
     private ProfileEditor editor;
     private CaptureProfile profile = new CaptureProfile();
@@ -166,7 +166,6 @@ public final class MainActivity extends Activity {
         sensorCheck.setTextColor(TEAL);
         sensorCheck.setMinHeight(dp(48));
         sensorTitle = label("モーションセンサー", 20, INK);
-        SensorManager sensors = getSystemService(SensorManager.class);
         for (MotionSensors motion : MotionSensors.values()) {
             LinearLayout row = new LinearLayout(this);
             row.setPadding(0, dp(5), 0, dp(5));
@@ -181,7 +180,7 @@ public final class MainActivity extends Activity {
             value.setTextSize(16);
             value.setGravity(Gravity.END);
             value.setMaxWidth(dp(Math.max(120, (getResources().getConfiguration().screenWidthDp - 48) * 3 / 5)));
-            value.setTag(sensors.getDefaultSensor(motion.getType()) == null ? "非搭載" : "利用可");
+            value.setTag("確認中");
             row.addView(value);
             rows.put(motion.getType(), value);
         }
@@ -261,8 +260,6 @@ public final class MainActivity extends Activity {
             ambient = extras;
             profileButton.setText(profileSummary(control.getState()));
             updateAction(control.getState());
-            monitor.preview(profile, ambient);
-            if (control.getState().getProgress().getStreams().isEmpty()) showSelectedSensors();
             return true;
         });
     }
@@ -293,18 +290,29 @@ public final class MainActivity extends Activity {
 
     private void updateAction(RecordingState state) {
         boolean active = state.getActive();
-        int notice = active ? 0 : editor.startNotice(profile);
+        MotionInventory inventory = active ? null : editor.inventory();
+        monitor.preview(active ? null : profile, ambient, inventory);
+        if (!active) {
+            for (MotionSensors sensor : MotionSensors.values())
+                rows.get(sensor.getType()).setTag(inventory.label(sensor));
+            if (state.getProgress().getStreams().isEmpty()) showSelectedSensors();
+        }
+        int notice = active ? 0 : inventory.notice(profile);
+        recheckRequired = notice == R.string.sensors_unconfirmed;
         if (notice != 0) sensorNotice.setText(notice);
         sensorNotice.setVisibility(notice == 0 ? View.GONE : View.VISIBLE);
-        action.setText(active ? "記録を終了" : "記録を開始");
-        action.setBackgroundColor(active ? RED : notice == 0 ? TEAL : 0xff546b78);
-        action.setEnabled(notice == 0 && !state.getFilesBusy()
+        action.setText(active ? "記録を終了" : recheckRequired ? getString(R.string.sensors_retry) : "記録を開始");
+        boolean canAct = notice == 0 || recheckRequired;
+        action.setBackgroundColor(active ? RED : canAct ? TEAL : 0xff546b78);
+        action.setEnabled(canAct && !state.getFilesBusy()
                 && state.getPhase() != Phase.STARTING && state.getPhase() != Phase.STOPPING);
     }
 
     private void requestStart() {
+        boolean retry = recheckRequired;
         updateAction(control.getState());
-        if (!action.isEnabled()) return;
+        // A successful retry only restores the start button, even if access just returned.
+        if (retry || recheckRequired || !action.isEnabled()) return;
         if (screenOff.isChecked() && !RecordingService.notificationsEnabled(this)) {
             if (Build.VERSION.SDK_INT >= 33 && !notificationDenied &&
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -403,7 +411,6 @@ public final class MainActivity extends Activity {
             editor.dismiss();
         }
         profileButton.setEnabled(!active);
-        monitor.preview(active ? null : profile, ambient);
         editor.showResumeOptions(state);
         String summary = profileSummary(state);
         if (!summary.contentEquals(profileButton.getText())) profileButton.setText(summary);
@@ -417,12 +424,12 @@ public final class MainActivity extends Activity {
                 : active ? "全区間の受信件数と平均頻度" : "前回の受信件数と平均頻度";
         if (paused) heading = "開始から " + elapsed(progress.getSeconds());
         if (!heading.contentEquals(sensorTitle.getText())) sensorTitle.setText(heading);
-        rows.forEach((type, row) -> {
+        if (!progress.getStreams().isEmpty()) rows.forEach((type, row) -> {
             String text = progress.getStreams().getOrDefault(type, (String) row.getTag());
             row.setText(text);
             row.setTextColor(text.contains("なし") || text.contains("失敗") || text.contains("要確認") || text.contains("受信先行") ? RED : INK);
         });
-        if (progress.getStreams().isEmpty()) showSelectedSensors();
+        else if (active) showSelectedSensors();
         message.setTextColor(TEAL);
         switch (state.getPhase()) {
             case IDLE:

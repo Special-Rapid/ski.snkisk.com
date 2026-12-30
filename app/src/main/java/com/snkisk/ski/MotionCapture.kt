@@ -55,11 +55,8 @@ internal class MotionCapture(
                 session = log
                 val current = Subscription().also { listener = it }
                 for (motion in profile.selection.sensors) {
-                    val sensor = sensors.getDefaultSensor(motion.type)
-                    capabilities[motion.stream] = when {
-                        sensor == null -> "unsupported"
-                        register(sensor, current, profile.rate) -> "active"
-                        else -> "failed"
+                    capabilities[motion.stream] = sensors.lookup(motion).registration {
+                        register(it, current, profile.rate)
                     }
                 }
                 log.configure(capabilities)
@@ -167,7 +164,7 @@ internal class MotionCapture(
                 val current = Subscription().also { listener = it }
                 log.resume(now, rate) { stream ->
                     val motion = MotionSensors.entries.first { it.stream == stream }
-                    val sensor = try { sensors.getDefaultSensor(motion.type) } catch (_: RuntimeException) { null }
+                    val sensor = sensors.lookup(motion).sensor
                     sensor != null && register(sensor, current, rate)
                 }
                 ambient.forEach { it.start() }

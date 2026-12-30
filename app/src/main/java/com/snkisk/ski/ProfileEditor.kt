@@ -15,6 +15,7 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import java.util.function.BiPredicate
 import kotlin.math.roundToInt
 
@@ -32,8 +33,9 @@ class ProfileEditor(private val owner: Activity) {
 
     private fun dp(n: Int) = (n * owner.resources.displayMetrics.density).roundToInt()
 
-    fun startNotice(profile: CaptureProfile) =
-        MotionAvailability.check(profile.selection.sensors, manager.motionInventory()).notice
+    fun inventory() = manager.motionInventory()
+
+    fun startNotice(profile: CaptureProfile) = inventory().notice(profile)
 
     @JvmOverloads fun summary(profile: CaptureProfile, state: RecordingState? = null): String {
         val active = state?.takeIf { it.active }
@@ -165,7 +167,8 @@ class ProfileEditor(private val owner: Activity) {
             setPadding(dp(4), dp(4), dp(4), dp(4))
             column.addView(this)
         }
-        val equipped = manager.motionInventory()
+        val inventory = inventory()
+        val equipped = inventory.equipped
         val checks = MotionSensors.entries.associateWith { sensor ->
             if (sensor == MotionSensors.RAW_ACCELERATION) {
                 heading(R.string.sensors_extra)
@@ -177,7 +180,8 @@ class ProfileEditor(private val owner: Activity) {
                 })
             }
             CheckBox(owner).apply {
-                text = if (sensor in equipped) sensor.label else owner.getString(R.string.sensors_absent, sensor.label)
+                text = if (sensor in equipped) sensor.label else
+                    owner.getString(R.string.sensors_status, sensor.label, inventory.label(sensor))
                 textSize = 16f
                 minHeight = dp(48)
                 setTextColor(ink)
@@ -219,8 +223,9 @@ class ProfileEditor(private val owner: Activity) {
             checks.forEach { (sensor, box) -> box.isEnabled = sensor != required }
             dialog?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = usable.isNotEmpty() && preset.ready()
             hint.text = when {
-                usable.isEmpty() -> owner.getString(MotionAvailability.check(chosen, equipped).notice)
-                equipped.size == 1 -> owner.getString(R.string.sensors_only_one, usable.single().label)
+                usable.isEmpty() -> owner.getString(inventory.check(chosen).notice)
+                equipped.size == 1 && inventory.uncertain.isEmpty() ->
+                    owner.getString(R.string.sensors_only_one, usable.single().label)
                 usable.size == 1 -> owner.getString(R.string.sensors_last, usable.single().label)
                 else -> owner.getString(R.string.sensors_hint)
             }
@@ -239,7 +244,9 @@ class ProfileEditor(private val owner: Activity) {
             .setView(ScrollView(owner).apply { addView(column) })
             .setPositiveButton(R.string.profile_confirm) { _, _ ->
                 val profile = current()
-                if (startNotice(profile) == 0 && apply.test(profile, chosenAmbient())) preset.confirm(profile)
+                val notice = startNotice(profile)
+                if (notice != 0) Toast.makeText(owner, notice, Toast.LENGTH_LONG).show()
+                else if (apply.test(profile, chosenAmbient())) preset.confirm(profile)
             }
             .setNegativeButton(R.string.profile_cancel, null)
             .setOnDismissListener {
@@ -253,7 +260,7 @@ class ProfileEditor(private val owner: Activity) {
             frequencies.check(frequencies.getChildAt(saved.rate.ordinal).id)
             checks.forEach { (sensor, box) -> box.isChecked = saved.selection.includes(sensor) }
             refreshChecks()
-            MotionAvailability.check(saved.selection.sensors, equipped)
+            inventory.check(saved.selection.sensors)
         }
     }
 }
