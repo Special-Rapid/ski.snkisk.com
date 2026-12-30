@@ -88,7 +88,7 @@ internal class PresetOptions(
         }
     }
 
-    fun load(current: () -> Boolean, refresh: () -> Unit, choose: (CapturePreset) -> Boolean) {
+    fun load(current: () -> Boolean, refresh: () -> Unit, choose: (CapturePreset) -> MotionAvailability) {
         val context = owner.applicationContext
         io.execute {
             val result = runCatching { PresetStore(checkNotNull(context.noBackupFilesDir)).read() }
@@ -107,7 +107,8 @@ internal class PresetOptions(
                     recall.text = owner.getString(R.string.preset_use, loaded.rate.hz, loaded.selection.sensors.size)
                     recall.setOnClickListener {
                         if (!current()) return@setOnClickListener
-                        inform(if (choose(loaded)) R.string.preset_chosen else R.string.sensors_unavailable)
+                        val availability = choose(loaded)
+                        inform(if (availability == MotionAvailability.READY) R.string.preset_chosen else availability.notice)
                         recalled = true
                     }
                 }
