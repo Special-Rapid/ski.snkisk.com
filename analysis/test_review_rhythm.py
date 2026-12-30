@@ -45,10 +45,42 @@ class RhythmTests(unittest.TestCase):
             self.assertNotIn("PrivateValue", error.getvalue())
         else:
             self.assertEqual(error.getvalue(), "")
-            return json.loads(output.getvalue())
+            return output.getvalue() if "--text" in args else json.loads(output.getvalue())
 
     def beat(self):
         return self.run_cli("--bpm", "120", "--beats", "2", "--anchors", self.anchors)["windows"][0]
+
+    def test_summary_separates_steady_lag_from_skipped_beats(self):
+        args = ("--bpm", "120", "--beats", "2", "--anchors", self.anchors, "--text")
+        self.marks([i * SECOND + 125 * MS for i in range(5)])
+        text = self.run_cli(*args)
+        self.assertIn("120 BPMで2拍ごと（間隔 1,000 ms）", text)
+        self.assertIn("目標間隔との差　平均 0 ms　最大 0 ms", text)
+        self.assertIn("拍からのずれ　平均 125 ms　最大 125 ms", text)
+        self.marks([i * SECOND * 2 for i in range(5)])
+        text = self.run_cli(*args)
+        self.assertIn("目標間隔との差　平均 1,000 ms　最大 1,000 ms", text)
+        self.assertIn("拍からのずれ　平均 0 ms　最大 0 ms", text)
+
+    def test_summary_without_target_shows_an_isolated_long_gap_and_small_nonzero_values(self):
+        self.marks([0, SECOND, 2 * SECOND, 3 * SECOND, 6 * SECOND])
+        text = self.run_cli("--text")
+        self.assertIn("間隔の中央値　1,000 ms", text)
+        self.assertIn("中央値からのずれ　中央値 0 ms　最大 2,000 ms", text)
+        self.assertNotIn("目標", text)
+        self.assertNotIn("拍", text)
+        self.marks([0, 1, 3, 6, 11])
+        self.assertEqual(self.run_cli("--text").count("0.1 ms未満"), 3)
+
+    def test_summary_of_many_marks_stays_short_and_omits_identifiers(self):
+        self.windows.write_text("start_ns,end_ns,kind\n0,7200000000000,turns\n")
+        self.marks([i * SECOND + 123456789 for i in range(7200)])
+        text = self.run_cli("--text", "--bpm", "120", "--beats", "2", "--anchors", self.anchors)
+        self.assertIn("切り替え 7,200回　間隔 7,199件", text)
+        self.assertIn("拍からのずれ　平均 123.5 ms　最大 123.5 ms", text)
+        self.assertLess(len(text), 400)
+        for value in [str(self.root), "123456789", "7200000000000", ".csv", "signed_ns"]:
+            self.assertNotIn(value, text)
 
     def test_natural_includes_uncertain_direction_and_exposes_outlier_when_mad_is_zero(self):
         self.marks([0, SECOND, 2 * SECOND, 3 * SECOND, 6 * SECOND])
@@ -135,6 +167,20 @@ class RhythmTests(unittest.TestCase):
         self.assertEqual(windows[1]["phase_error"]["signed_ns"], [-100 * MS])
         self.assertIsNone(windows[2]["interval_error"])
         self.assertEqual(windows[3]["interval_error"]["signed_ns"], [0, 0])
+        text = self.run_cli("--text", "--bpm", "300", "--beats", "1", "--anchors", self.anchors)
+        head, first, second, third, last = text.split("\n\n")
+        self.assertIn("4区間", head)
+        self.assertIn("間隔の中央値（参考）　200 ms", first)
+        self.assertIn("基準の拍が未指定", first)
+        self.assertIn("間隔を測るには切り替えが2回以上必要", second)
+        self.assertIn("拍からのずれ　平均 100 ms", second)
+        self.assertNotIn("目標間隔との差", second)
+        self.assertIn("切り替えの記録がありません", third)
+        self.assertNotIn("ms", third)
+        self.assertIn("切り替え 3回　間隔 2件", last)
+        self.assertIn("ばらつきを見るには間隔が3件以上必要", last)
+        self.assertIn("拍からのずれ　平均 0 ms", last)
+        self.assertNotIn("中央値からのずれ", text)
 
     def test_no_observed_window_and_no_marks_are_distinct(self):
         w = self.beat()
@@ -142,11 +188,17 @@ class RhythmTests(unittest.TestCase):
         self.assertIsNone(w["phase_error"])
         self.windows.write_text("start_ns,end_ns,kind\n0,10000000000,safety\n")
         self.assertEqual(self.run_cli()["windows"], [])
+        self.assertEqual(self.run_cli("--text"), "確認済みのターン区間がありません。\n")
         self.marks([0])
         self.run_cli(expected=2)
+        self.run_cli("--text", expected=2)
+        self.windows.write_text("start_ns,end_ns,kind\n0,1000000000,turns\n1000000000,2000000000,safety\n")
+        self.marks([0, SECOND])
+        self.run_cli("--text", expected=2)
 
     def test_argument_parse_errors_never_echo_paths_or_unexpected_values(self):
-        for args in [("--origins", self.anchors), ("PrivateValue",), ("--anc", self.anchors), ("--beats",)]:
+        for args in [("--origins", self.anchors), ("PrivateValue",), ("--anc", self.anchors),
+                     ("--te",), ("--beats",)]:
             out, err = io.StringIO(), io.StringIO()
             with redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as failure:
                 rhythm.main(list(map(str, [self.windows, self.reference, *args])))

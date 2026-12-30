@@ -123,6 +123,54 @@ def review(windows, reference, bpm=None, beats=None, anchors=None):
     }
 
 
+def milliseconds(ns):
+    """Keep a small nonzero difference distinct from an exact match."""
+    if 0 < ns < 100_000:
+        return "0.1 ms未満"
+    return f"{ns / 1_000_000:,.1f}".removesuffix(".0") + " ms"
+
+
+def show_difference(label, result):
+    mean = milliseconds(result["mean_absolute_ns"])
+    maximum = milliseconds(result["max_absolute_ns"])
+    print(f"  {label}　平均 {mean}　最大 {maximum}")
+
+
+def show(report):
+    """Summarize the same reviewed windows without listing per-event times."""
+    windows = report["windows"]
+    if not windows:
+        print("確認済みのターン区間がありません。")
+        return
+    print(f"リズムの振り返り　{len(windows)}区間")
+    target = report["target"]
+    if target:
+        print(f'目標　{target["bpm"]:g} BPMで{target["beats_per_transition"]}拍ごと'
+              f'（間隔 {milliseconds(target["interval_ns"])}）')
+        print("差とずれは絶対値で示します。")
+    for index, part in enumerate(windows, 1):
+        print(f'\n区間 {index}　切り替え {part["transitions"]:,}回　間隔 {part["intervals"]:,}件')
+        if not part["transitions"]:
+            print("  この区間には切り替えの記録がありません。")
+            continue
+        natural = part["natural"]
+        if natural is None:
+            print("  間隔を測るには切り替えが2回以上必要です。")
+        elif part["status"] == "insufficient_intervals":
+            print(f'  間隔の中央値（参考）　{milliseconds(natural["median_ns"])}')
+            print("  ばらつきを見るには間隔が3件以上必要です。")
+        else:
+            print(f'  間隔の中央値　{milliseconds(natural["median_ns"])}')
+            print(f'  中央値からのずれ　中央値 {milliseconds(natural["median_absolute_deviation_ns"])}'
+                  f'　最大 {milliseconds(natural["max_absolute_deviation_ns"])}')
+        if part["interval_error"] is not None:
+            show_difference("目標間隔との差", part["interval_error"])
+        if part["phase_error"] is not None:
+            show_difference("拍からのずれ", part["phase_error"])
+        elif target:
+            print("  拍からのずれ　基準の拍が未指定です。")
+
+
 def main(argv=None):
     parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("windows", type=Path, help="contiguous review windows in nanoseconds")
@@ -130,6 +178,7 @@ def main(argv=None):
     parser.add_argument("--bpm", help="fixed tempo from 1 to 400 with up to three decimal places")
     parser.add_argument("--beats", help="beats per transition from 1 to 64, required with --bpm")
     parser.add_argument("--anchors", type=Path, help="independent grid origins per window in elapsed seconds")
+    parser.add_argument("--text", action="store_true", help="Print a Japanese summary for each reviewed window")
     args = parser.parse_args(argv)
     try:
         report = review(args.windows, args.reference, args.bpm, args.beats, args.anchors)
@@ -137,7 +186,10 @@ def main(argv=None):
         print("Check the reviewed windows, marks and anchors. Supply --bpm and --beats together or omit both.",
               file=sys.stderr)
         return 2
-    print(json.dumps(report, allow_nan=False, sort_keys=True, indent=2))
+    if args.text:
+        show(report)
+    else:
+        print(json.dumps(report, allow_nan=False, sort_keys=True, indent=2))
     return 0
 
 

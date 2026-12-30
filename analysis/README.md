@@ -564,6 +564,10 @@ python3 -B analysis/review_rhythm.py verified/windows.csv verified/reference.csv
   --bpm 120 --beats 2 --anchors origins.csv
 ```
 
+Add `--text` to either command for a short Japanese summary of each reviewed window in order. It shows the median spacing and the median and maximum distances from that median. With a target, it separates absolute interval errors from absolute beat offsets. Only windows with a supplied origin can show beat offsets. A single mark can have a beat offset even when there is no interval to measure.
+
+The summary rounds milliseconds to one decimal place. A positive difference smaller than 0.1 ms appears as `0.1 ms未満`. It omits event times and individual errors. Omit `--text` for the full JSON report with signed errors in nanoseconds.
+
 Each `turns` window stands alone, including adjacent windows. Transitions of uncertain direction still count. All other durations appear in `excluded_ns`. Never include a mark in them. No reviewed turns window gives an empty list. A reviewed span with zero marks still appears. A window with fewer than three intervals reports `insufficient_intervals`. Its measured intervals, if any, still contribute descriptive timing.
 
 - Natural timing reports the median interval. With at least three intervals it also reports the median absolute deviation from that median (MAD), the ratio MAD/median and the greatest absolute deviation. The maximum can expose an isolated long interval even when the MAD is zero.
