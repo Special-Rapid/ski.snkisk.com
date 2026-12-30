@@ -135,7 +135,9 @@ Every export uses a new ID, fixed member names and a fixed ZIP timestamp. The ex
 
 ## Sensor timing at registration
 
-After each successful registration at the start of a recording, the writer reads five [Android Sensor properties](https://developer.android.com/reference/android/hardware/Sensor). The per-stream `initial_sensor` object in `recording-quality.json` stores the reported `reporting_mode`, `min_delay_us`, `max_delay_us`, `fifo_reserved_events` and `fifo_max_events`. Each property is an integer or null if the query failed. A resume leaves these initial values unchanged, even if the requested frequency changes. No sensor name, vendor or hardware ID is collected here.
+After each successful registration at the start of a recording, the writer reads five [timing and FIFO properties](https://developer.android.com/reference/android/hardware/Sensor). The per-stream `initial_sensor` object in `recording-quality.json` stores the reported `reporting_mode`, `min_delay_us`, `max_delay_us`, `fifo_reserved_events` and `fifo_max_events`. Each property is an integer or null if the query failed. A resume leaves these initial values unchanged, even if the requested frequency changes. No sensor name, vendor or hardware ID is collected here.
+
+For the accelerometer and gyroscope, the writer also asks for the [maximum range](https://developer.android.com/reference/android/hardware/Sensor#getMaximumRange()) and [resolution](https://developer.android.com/reference/android/hardware/Sensor#getResolution()). It saves each positive, finite value as an optional number (`maximum_range`, `resolution`) in the sensor's native unit. The decimal representation follows the same conversion as the sample CSV. The recording continues if either property is unavailable.
 
 The summary travels in standard and GPS-inclusive ZIPs. It can be absent after interruption. Older recordings may have no timing declarations. The motion-only and light/proximity exports omit them. See [how to compare requested and reported rates](../analysis/README.md#recording-intervals-and-rate-changes).
 

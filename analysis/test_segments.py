@@ -2,6 +2,8 @@
 import contextlib
 import csv
 import io
+import json
+import math
 import unittest
 
 from session_quality import display, inspect, COLUMNS
@@ -43,6 +45,69 @@ def partial_failure(*, include_failed_row=False, failures=1, sensor=None):
 
 
 class SegmentTests(unittest.TestCase):
+    def test_axis_peaks_count_either_sign_once_per_row_only_until_the_first_pause(self):
+        for stream, unit in [(NAME, "m/s²"), ("gyroscope", "rad/s")]:
+            def update(rows, files):
+                sensor = dict(maximum_range=10.1, resolution=0.001, vendor=PRIVATE)
+                files["recording-quality.json"][stream]["initial_sensor"] = sensor
+                for row, vector in zip(rows, ("-10.09999 10 0", "10.1 -10.1 0", "0 0 -10.10001",
+                                              "0 -10.1 3", "50 60 70")):
+                    row["values_native"] = vector
+
+            report = inspect(session((5, 25, 45, 65, 110), duration=130, events=FIRST,
+                                     change=update, stream=stream))
+            self.assertFalse(report["issues"])
+            result = report["streams"][stream]
+            first, after = result["segments"]
+            self.assertEqual(first["max_abs_by_axis"], [10.1, 10.1, 10.10001])
+            self.assertEqual(first["at_or_above_range"], 3)
+            self.assertNotIn("at_or_above_range", after)
+            self.assertNotIn("max_abs_by_axis", after)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                display(report, segments=True)
+            self.assertIn(unit, output.getvalue())
+            self.assertIn("resolution 0.001", output.getvalue())
+            self.assertEqual(output.getvalue().count("samples at or above the initial range 3"), 1)
+            self.assertNotIn(PRIVATE, output.getvalue() + json.dumps(report))
+
+    def test_unknown_declarations_are_independent_and_old_reports_are_unchanged(self):
+        timing = dict(reporting_mode=0, min_delay_us=10000, max_delay_us=200000)
+        baseline = inspect(changed_rate(timing))
+        for bad in (None, True, -1, 0, "10", {}, [], 1e-50, 1e39, math.inf, math.nan):
+            report = inspect(changed_rate(dict(timing, maximum_range=bad, resolution=bad)))
+            self.assertEqual(report, baseline)
+        only_range = inspect(changed_rate(dict(maximum_range=2, resolution=-1)))["streams"][NAME]
+        self.assertEqual(only_range["segments"][0]["at_or_above_range"], 0)
+        self.assertNotIn("resolution", only_range["initial_sensor"])
+        only_step = inspect(changed_rate(dict(maximum_range=0, resolution=0.01)))["streams"][NAME]
+        self.assertEqual(only_step["initial_sensor"]["resolution"], 0.01)
+        self.assertNotIn("at_or_above_range", only_step["segments"][0])
+
+    def test_shape_nonfinite_and_inconsistent_rows_cannot_give_partial_peaks(self):
+        for first, times, events in [("1 2", (25, 50), ()), ("1 2 3 4", (25, 50), ()),
+                                     ("1 nan 3", (25, 50), ()), ("1 2 3", (25, 25), ()),
+                                     ("1 2 3", (25, 90, 120), FIRST)]:
+            def update(rows, files):
+                rows[0]["values_native"] = first
+                files["recording-quality.json"][NAME]["initial_sensor"] = {"maximum_range": 1}
+
+            item = inspect(session(times, events=events, change=update))["streams"][NAME]
+            self.assertNotIn("max_abs_by_axis", item["segments"][0])
+            self.assertNotIn("at_or_above_range", item["segments"][0])
+            if "nan" in first:
+                self.assertIn("invalid_values", item["issues"])
+
+    def test_range_comparison_is_limited_to_the_two_primary_streams(self):
+        for name in ("gravity", "gyroscope-uncalibrated", "magnetometer", "rotation-vector"):
+            def update(rows, files):
+                files["recording-quality.json"][name]["initial_sensor"] = dict(maximum_range=1, resolution=1)
+
+            item = inspect(session(change=update, stream=name))["streams"][name]
+            self.assertNotIn("maximum_range", item["initial_sensor"])
+            self.assertNotIn("resolution", item["initial_sensor"])
+            self.assertNotIn("at_or_above_range", item["segments"][0])
+
     def test_targets_use_initial_reported_limits_not_observed_frequency(self):
         sensor = dict(reporting_mode=0, min_delay_us=20_000, max_delay_us=30_000,
                       fifo_reserved_events=0, fifo_max_events=120, vendor=PRIVATE)
