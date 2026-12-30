@@ -2,7 +2,7 @@
 import XCTest
 
 private extension XCUIElement {
-    var readyForTrialTap: Bool { exists && isEnabled && isHittable }
+    var readyForTap: Bool { exists && isEnabled && isHittable }
 }
 
 final class SkiMotionUITests: XCTestCase {
@@ -130,13 +130,21 @@ final class SkiMotionUITests: XCTestCase {
         XCTAssertEqual(area.value as? String, "456")
         title.tap()
         title.typeText("4")
-        app.buttons["closeNote"].tap()
-        let discard = app.alerts.buttons["変更を破棄"]
-        XCTAssertTrue(discard.waitForExistence(timeout: 6))
+        let close = app.buttons["closeNote"]
+        close.tap()
+        let alert = app.alerts["変更を破棄しますか？"]
+        let discard = alert.buttons["変更を破棄"]
+        XCTAssertTrue(discard.wait(for: \.readyForTap, toEqual: true, timeout: 8))
         discard.tap()
+        // The saved heading can still be visible to XCTest behind the alert and editor.
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(close.waitForNonExistence(timeout: 8))
         XCTAssertTrue(heading.waitForExistence(timeout: 6))
         XCTAssertEqual(heading.label, "123")
+        XCTAssertTrue(edit.wait(for: \.isEnabled, toEqual: true, timeout: 8))
         edit.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        XCTAssertEqual(title.value as? String, "123")
         let clear = app.buttons["clearNote"]
         XCTAssertTrue(clear.waitForExistence(timeout: 6))
         clear.tap()
@@ -213,11 +221,11 @@ final class SkiMotionUITests: XCTestCase {
     private func checkTrialBeforeRecording(in app: XCUIApplication) {
         // These two controls are visible without scrolling in the default-size fixture.
         let open = app.buttons["openTrial"]
-        XCTAssertTrue(open.wait(for: \.readyForTrialTap, toEqual: true, timeout: 6),
+        XCTAssertTrue(open.wait(for: \.readyForTap, toEqual: true, timeout: 6),
                       "Cannot open the sensor check\n\(app.debugDescription)")
         open.tap()
         let run = app.buttons["runTrial"]
-        XCTAssertTrue(run.wait(for: \.readyForTrialTap, toEqual: true, timeout: 6),
+        XCTAssertTrue(run.wait(for: \.readyForTap, toEqual: true, timeout: 6),
                       "Cannot start the sensor check\n\(app.debugDescription)")
         run.tap()
         XCTAssertTrue(app.staticTexts["trialRunning"].waitForExistence(timeout: 4))
