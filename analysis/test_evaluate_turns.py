@@ -78,7 +78,37 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(result.pop("receipt_offset"), dict(scoring.errors([10, -15]),
                                                           outside_window=0, before_confirmation=0))
         self.assertEqual(result.pop("receipt_delay"), scoring.errors([14, 3]))
+        self.assertEqual(result.pop("false_positive_timing")["turns"], {
+            "count": 1, "confirmation_at_or_after_end": 0, "receipt_only_at_or_after_end": 0,
+        })
         self.assertEqual(result, self.confirmed(confirmations, 1))
+
+    def test_unmatched_prediction_times_use_the_original_window_and_match_indices(self):
+        # Two adjacent turns windows. The matched event points the wrong way and confirms late.
+        self.prepare("0,20,walking\n20,50,turns\n50,70,turns\n70,80,safety\n"
+                     "80,85,pause\n85,90,unknown\n90,100,handling\n", "33,right\n",
+                     "".join(f"{t},left\n" for t in (10, 12, 21, 28, 33, 45, 60, 74, 83, 89, 91)))
+        confirmations = [(t, "left", c) for t, c in (
+            (10, 19), (12, 20), (21, 25), (28, 49), (33, 50), (45, 51),
+            (60, 70), (74, 80), (83, 85), (89, 90), (91, 99))]
+        receipts = [(19, 20), (20, 21), (25, 24), (49, 50), (50, 55), (51, 56),
+                    (70, 69), (80, 80), (85, 85), (90, 90), (99, 100)]
+        score = self.confirmed(confirmations, receipts=receipts)
+        self.assertEqual(score["detection"], scoring.detection(1, 7, 0))
+        self.assertEqual(score["confirmation_offset"]["outside_window"], 1)
+        timing = score["false_positive_timing"]
+        self.assertEqual(set(timing), {"turns", "walking", "handling", "stationary", "lift"})
+        self.assertEqual(timing["turns"], {
+            "count": 4, "confirmation_at_or_after_end": 2, "receipt_only_at_or_after_end": 1,
+        })
+        self.assertEqual(timing["walking"], {
+            "count": 2, "confirmation_at_or_after_end": 1, "receipt_only_at_or_after_end": 1,
+        })
+        self.assertEqual(timing["handling"], {
+            "count": 1, "confirmation_at_or_after_end": 0, "receipt_only_at_or_after_end": 1,
+        })
+        self.assertEqual(sum(item["count"] for item in timing.values()), score["detection"]["fp"])
+        self.assertNotIn("false_positive_timing", self.score())
 
     def test_receipt_at_or_beyond_window_end_is_excluded_once(self):
         for kind in ("pause", "safety", "unknown", "turns", "stationary"):

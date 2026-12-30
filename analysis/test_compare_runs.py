@@ -27,6 +27,16 @@ def short_recording():
                  "gyroscope": rows(ticks, lambda t: (0, 0, signed(t)))}, duration_ns=1000 * MS)
 
 
+def delayed_recording():
+    ticks = list(range(0, 2000, 20))
+
+    def delayed(values):
+        return [(t, min(t + 12 * MS, 2000 * MS), v) for t, _, v in values]
+
+    return make({STREAM: delayed(data(ticks)), "gravity": delayed(rows(ticks, lambda _: UP)),
+                 "gyroscope": rows(ticks, lambda t: (0, 0, signed(t)))})
+
+
 class Runs(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
@@ -408,6 +418,21 @@ class Runs(unittest.TestCase):
                     total = sum(s[kind + "_sum_ns"] for s in summaries)
                     self.assertEqual(total / count, score[metric]["mean_" + kind + "_ns"])
 
+    def test_false_positive_timing_adds_separate_recordings_without_reclassifying_events(self):
+        # Both confirm at 840 ms. The first receipt is exactly on the 852 ms boundary.
+        first = self.run_input(delayed_recording(), windows="0,0.852,handling,\n0.852,2,safety,\n", marks="")
+        second = self.run_input(short_recording(), windows="0,0.7,handling,\n", marks="")
+        both = self.invoke(first, second)
+        self.assertEqual(both["gravity_rate"], self.invoke(second, first, attitude=None)["gravity_rate"])
+        for method in ("attitude", "gravity_rate"):
+            score = both[method]["score"]
+            self.assertEqual(score["detection"]["fp"], 2)
+            self.assertEqual(score["confirmation_offset"]["outside_window"], 0)
+            self.assertEqual(score["by_activity"]["safety"]["predictions"], 1)
+            self.assertEqual(score["false_positive_timing"]["handling"], {
+                "count": 2, "confirmation_at_or_after_end": 1, "receipt_only_at_or_after_end": 1,
+            })
+
     def test_outside_window_confirmations_stay_separate_across_runs(self):
         first = self.run_input(recording(), windows="0,0.7,turns,1\n0.7,1,safety,\n1,2,turns,1\n")
         second = self.run_input(short_recording(), windows="0,0.7,turns,1\n", marks="0.6,right\n")
@@ -423,12 +448,7 @@ class Runs(unittest.TestCase):
             self.assertEqual(score["receipt_delay"]["count"], 1)
 
     def test_delivery_averages_weight_matches_and_reset_between_recordings(self):
-        ticks = list(range(0, 2000, 20))
-        def delayed(values):
-            return [(t, min(t + 12 * MS, 2000 * MS), v) for t, _, v in values]
-
-        first = self.run_input(make({STREAM: delayed(data(ticks)), "gravity": delayed(rows(ticks, lambda _: UP)),
-                                     "gyroscope": rows(ticks, lambda t: (0, 0, signed(t)))}))
+        first = self.run_input(delayed_recording())
         second = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.6,right\n")
         combined = self.invoke(first, second)
         for method in ("attitude", "gravity_rate"):

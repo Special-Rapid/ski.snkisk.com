@@ -22,7 +22,9 @@ MAX_CANDIDATES = 250_000
 DIRECTIONS = ("left", "right", "unknown")
 NEGATIVES = ("stationary", "walking", "lift", "handling")
 EXCLUDED = ("unknown", "pause", "safety")
-KINDS = ("turns",) + NEGATIVES + EXCLUDED
+SCORED = ("turns",) + NEGATIVES
+KINDS = SCORED + EXCLUDED
+FALSE_POSITIVE_TIMING = ("count", "confirmation_at_or_after_end", "receipt_only_at_or_after_end")
 
 
 @dataclass(frozen=True)
@@ -233,6 +235,7 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
     if outcomes is not None:
         outcomes[:] = [ReferenceOutcome(mark) for mark in reference]
     groups = {k: {"duration_ns": 0, "predictions": 0, "windows": 0} for k in KINDS}
+    false_positive_timing = {k: dict.fromkeys(FALSE_POSITIVE_TIMING, 0) for k in SCORED}
     matrix = {r: {p: 0 for p in DIRECTIONS} for r in DIRECTIONS}
     phase, intervals, offsets = [], [], []
     receipt_offsets, delivery_delays = [], []
@@ -268,6 +271,7 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
                     for index in range(first, stop):
                         outcomes[index].inside_abstention = True
                 k += 1
+        pairs = ()
         if window.kind == "turns":
             pairs, used = match(reference_times[r0:r1], predicted_times[p0:p1], tolerance, budget)
             budget -= used
@@ -296,6 +300,18 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
                     elif received < window.end:
                         receipt_offsets.append(received - expected.time)
                         delivery_delays.append(received - confirmed)
+        if receipts is not None and window.kind in SCORED and p1 - p0 > len(pairs):
+            # Keep the original matches and the estimate's window, even for a late decision.
+            matched = {p0 + j for _, j in pairs}
+            timing = false_positive_timing[window.kind]
+            for index in range(p0, p1):
+                if index in matched:
+                    continue
+                timing["count"] += 1
+                if confirmations[index][2] >= window.end:
+                    timing["confirmation_at_or_after_end"] += 1
+                elif receipts[index][1] >= window.end:
+                    timing["receipt_only_at_or_after_end"] += 1
         r0, p0 = r1, p1
 
     hits = len(phase)
@@ -326,6 +342,7 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
     if confirmations is not None:
         result["confirmation_offset"] = dict(errors(offsets, keep_sums), outside_window=hits - len(offsets))
     if receipts is not None:
+        result["false_positive_timing"] = false_positive_timing
         result["receipt_offset"] = dict(errors(receipt_offsets, keep_sums), before_confirmation=early_receipts,
                                         outside_window=hits - len(receipt_offsets) - early_receipts)
         result["receipt_delay"] = errors(delivery_delays, keep_sums)

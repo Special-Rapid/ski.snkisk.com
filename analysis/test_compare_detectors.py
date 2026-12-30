@@ -97,6 +97,10 @@ class DetectorComparison(unittest.TestCase):
                     expected["confirmation_offset"] = dict(evaluate_turns.errors(offsets), outside_window=0)
                     expected["receipt_offset"] = dict(expected["confirmation_offset"], before_confirmation=0)
                     expected["receipt_delay"] = evaluate_turns.errors([0, 0])
+                    expected["false_positive_timing"] = {
+                        kind: dict(count=0, confirmation_at_or_after_end=0, receipt_only_at_or_after_end=0)
+                        for kind in ("turns", "stationary", "walking", "lift", "handling")
+                    }
                     self.assertEqual(result[name], {"detector": raw[0], "score": expected})
                     self.assertEqual(expected["detection"]["tp"], 2)
                     self.assertEqual(expected["reviewed_ns"], 1700 * MS)
