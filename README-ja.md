@@ -125,6 +125,8 @@ python3 -B analysis/device_report.py /path/to/android.zip
 
 新しいAndroidの記録では、`--segments` で区間ごとの要求頻度と[記録開始時にセンサーが申告した対応範囲](analysis/README.md#recording-intervals-and-rate-changes)を比較できます。再開後も初回の申告値を使うので、実測頻度も確認してください。
 
+回転を再生できないときは、標準ZIPの検査で `session_quality.py` に `--rotation-quality` を追加します。姿勢を表せない値が記録開始時や再開時の先頭にあったか、途中にもあったかを[系列ごとの件数](analysis/README.md#check-android-rotation-values)で確認できます。転送に成功しても、この件数を確認してください。
+
 ### Androidの記録が「未完了」のとき
 
 端末の記録を残したまま、履歴の「ZIPを保存」で「標準で保存」を選びます。GPSの追加は不要です。標準ZIPと別の保存先に置いた複製を非公開で保管します。上の `verify_backup.py` で `crc_checked`、`identical`、`recording.status=interrupted` を確認したら、PCで[複製から読み取れる範囲](analysis/README.md#inspect-an-interrupted-android-recording)を調べます。

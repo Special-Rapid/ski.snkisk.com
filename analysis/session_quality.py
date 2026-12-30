@@ -14,8 +14,10 @@ from typing import Optional
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 if __package__:
+    from . import android_rotation
     from .private_args import PrivateParser
 else:
+    import android_rotation
     from private_args import PrivateParser
 
 
@@ -459,7 +461,7 @@ class AxisRange:
 
 
 def measure(archive, name, metadata, windows, duration, pauses, plan, progress=None, *,
-            include_span=False, delay_distribution=False, maximum_range=None):
+            include_span=False, delay_distribution=False, maximum_range=None, rotations=None):
     recording = [RecordingInterval(item, name) for item in plan]
     axes = AxisRange(maximum_range) if maximum_range is not None and recording else None
     intervals = [Interval(start, end) for start, end in windows]
@@ -518,10 +520,13 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         max_delay = delay if max_delay is None else max(delay, max_delay)
         current = pauses.segment(t, received)
         values = row["values_native"].split()
-        if not values or not all(math.isfinite(float(v)) for v in values):
+        finite = all(math.isfinite(float(v)) for v in values)
+        if not values or not finite:
             issues.add("invalid_values")
         elif axes is not None and current == 0:
             axes.observe(values)
+        if rotations is not None:
+            rotations.observe(values, finite, current, current not in observed)
         if current is None:
             issues.add("sample_during_pause")
         else:
@@ -669,7 +674,8 @@ def compare_target(part, sensor):
     return "within_range" if fastest and slowest else "unknown"
 
 
-def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=False, delay_distribution=False):
+def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=False, delay_distribution=False,
+            rotation_quality=False):
     issues = set()
     with ZipFile(source) as archive:
         names = checked_members(archive)
@@ -701,6 +707,8 @@ def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=
         active = {key for key, state in capabilities.items() if state == "active"}
         plan = recording_plan(pauses, duration, requested, active, end, issues)
         streams = {}
+        rotations = {name: android_rotation.RotationQuality() for name in android_rotation.STREAMS
+                     if rotation_quality and name in active}
         quality = read_json(archive, "recording-quality.json") if "recording-quality.json" in names else None
         for name in SENSORS:
             if capabilities.get(name) != "active":
@@ -713,7 +721,8 @@ def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=
                 sensor = initial_sensor(quality[name].get("initial_sensor"), calibrated=name in PRIMARY)
             stream = measure(archive, name, metadata, windows, duration, pauses, plan, progress,
                              include_span=include_screen_span, delay_distribution=delay_distribution,
-                             maximum_range=sensor.get("maximum_range") if sensor else None)
+                             maximum_range=sensor.get("maximum_range") if sensor else None,
+                             rotations=rotations.get(name))
             streams[name] = stream
             if stream["issues"]:
                 issues.add("stream_inconsistent")
@@ -741,6 +750,13 @@ def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=
             issues.add("summary_mismatch")
         if quality is not None and set(quality) != set(streams):
             issues.add("summary_mismatch")
+        for name, counts in rotations.items():
+            # A late contradiction can invalidate even the apparent first sample.
+            uncertain = {"sequence_mismatch", "clock_inconsistent", "outside_session",
+                         "non_increasing_time", "inconsistent_segment", "sample_during_pause"}
+            assigned = (bool(plan) and "events.csv" in names and "summary_mismatch" not in issues
+                        and uncertain.isdisjoint(streams[name]["issues"]))
+            streams[name]["rotation_quality"] = counts.report(assigned)
 
     status = "unknown"
     if windows and not issues:
@@ -816,6 +832,14 @@ def display(report, segments=False):
                   "| UTC shifts:", item["clock_shifts"])
         display_outside_times(item["outside_times"])
         display_accuracy(item, "  ")
+        if "rotation_quality" in item:
+            rotation = item["rotation_quality"]
+            print(f"  Invalid rotation values: {rotation['invalid_rows']} of {item['count']} samples")
+            if rotation["invalid_rows"]:
+                print("    Reasons:", ", ".join(f"{key} {n}" for key, n in sorted(rotation["reasons"].items())))
+                print(f"    First at start {rotation['first_at_start']}, first after resume "
+                      f"{rotation['first_after_resume']}, later {rotation['later']}, "
+                      f"unassigned {rotation['unassigned']}")
         if segments:
             sensor = item.get("initial_sensor")
             if sensor:
@@ -851,7 +875,10 @@ def display(report, segments=False):
         print("Unselected:", ", ".join(report["unselected"]))
     for name, state in report["inactive"].items():
         print(name, state)
-    print("Issues:", ", ".join(report["issues"]) or "none detected")
+    rejected = sum(s.get("rotation_quality", {}).get("invalid_rows", 0) for s in report["streams"].values())
+    print("Session issues:" if rejected else "Issues:", ", ".join(report["issues"]) or "none detected")
+    if rejected:
+        print(f"Rotation samples outside replay limits: {rejected}. Rotation counts do not change the exit code.")
 
 
 def main():
@@ -859,12 +886,14 @@ def main():
     parser.add_argument("archive")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--segments", action="store_true", help="Show the initial interval and each resume in text output.")
+    parser.add_argument("--rotation-quality", action="store_true",
+                        help="Count rotation samples with unusable orientation values without changing the exit code.")
     parser.add_argument("--min-screen-off-seconds", type=int, metavar="SECONDS")
     args = parser.parse_args()
     if args.min_screen_off_seconds is not None and args.min_screen_off_seconds < 0:
         parser.error("Duration must be nonnegative.")
     try:
-        result = inspect(args.archive, args.min_screen_off_seconds)
+        result = inspect(args.archive, args.min_screen_off_seconds, rotation_quality=args.rotation_quality)
     except (BadZipFile, OSError, ValueError, TypeError, KeyError, csv.Error, RuntimeError, EOFError, OverflowError, zlib.error):
         print("Cannot verify this ZIP. Check the format, required streams and file integrity.", file=sys.stderr)
         return 2

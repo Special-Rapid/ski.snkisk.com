@@ -22,9 +22,24 @@ The input is the Android [schema-1 export](../app/README.md). A report contains 
 - A measurement gap exceeds 250 ms. A delayed batch may arrive after a long wait even when measurement intervals are regular. Receipt delay is reported separately. Negative delays and shifts of more than one second in the UTC-to-monotonic mapping are warnings. A rate with early receipts is a reference only. Neither clock is rewritten.
 - When present, screen transitions delimit half-open intervals in session-relative nanoseconds. A `screen_unknown` event cuts off the current interval and marks the overall evidence unknown. After recovery a new observed off interval can begin. A final open interval ends at the recorded session end only after a normal stop or time limit. Every active stream must have at least one sample in every interval, and the gaps at both edges and inside each interval must be at most 250 ms. A 5 Hz stream can meet this criterion. Check the actual Hz and each stream's availability separately.
 - `within_gap_limit` describes this check only. `insufficient_coverage` indicates an empty interval or a long gap. `unknown` includes legacy archives without transitions, unclean exits, contradictory counts and clock anomalies. Interval measurements remain available when possible. The optional minimum requires one continuous off interval of the requested length, never a sum.
-- Exit 0 means no issues were detected under the chosen checks. Legacy files can return 0 with unknown screen state unless the minimum is requested. Exit 1 means review the reported anomalies or insufficient evidence. Exit 2 means unreadable or unsupported input. None of these results validates the physical device, operating system or skiing performance.
+- Exit 0 means no blocking issues were detected by the session checks. Legacy files can return 0 with unknown screen state unless the minimum is requested. Exit 1 means review the reported anomalies or insufficient evidence. Exit 2 means unreadable or unsupported input. The optional rotation counts do not change these codes. None of these results validates the physical device, operating system or skiing performance.
 
 Original archives stay local. An incomplete export may contain a partial final row. Only stored and DEFLATE-compressed members are supported. CSV records must fit on one physical line of at most 8192 bytes with at most 32 fields. Truncated CSVs that cannot be parsed are rejected. The report trusts the device's declaration of which sensors were active. Battery, thermal behavior and sensor accuracy need separate field checks.
+
+## Check Android rotation values
+
+If a [motion-only export](#android-motion-only-zip) leaves out relative rotation or a [quarter-turn comparison](#compare-android-rotation-vectors-with-an-observed-quarter-turn) rejects the recording, check the **standard Android ZIP**.
+
+```sh
+python3 -B analysis/session_quality.py /path/to/session.zip --rotation-quality
+python3 -B analysis/session_quality.py /path/to/session.zip --rotation-quality --json
+```
+
+Read `rotation_quality.invalid_rows` on each active `rotation-vector`, `game-rotation-vector` and `geomagnetic-rotation-vector` stream. Check this number even after a successful transfer or exit 0. Zero rejected values does not guarantee that the timeline, sensor accuracy or orientation is suitable for comparison.
+
+- Each rejected row contributes one entry to `reasons`. Replay requires three to five components (`component_count`), all finite (`non_finite`) and within ±10¹² (`out_of_range`). The resulting quaternion cannot have zero length (`zero_quaternion`) or differ in length from one by more than 0.001 (`non_unit`). Three zeros imply an omitted scalar of one. A fourth zero instead makes the quaternion unusable. The optional fifth component does not enter the length.
+- `first_at_start` and `first_after_resume` count rejected values on the first observed row of the initial interval and each resumed interval. `later` counts all other rejected rows. The first observed row can arrive well after a start or resume.
+- With no reliable interval plan, a conflicting summary, broken sequence or inconsistent timestamps, the affected stream's rejected rows are `unassigned`. No rows are skipped, repaired or substituted for replay. A bad value outside a chosen comparison window can still prevent comparison.
 
 ## Check a transfer and a second copy
 
