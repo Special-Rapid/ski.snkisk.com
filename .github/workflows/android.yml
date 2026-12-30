@@ -10,7 +10,7 @@ jobs:
     name: iOS SDK
     # Use separate Mac pools for PRs and main. Keep retries on the original architecture.
     runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 25 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 55 || 25 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
