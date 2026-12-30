@@ -431,24 +431,37 @@ final class SkiMotionUITests: XCTestCase {
     func testAccelerationIsASeparateChoiceAndShare() {
         let app = launch(synthetic: true)
         let option = app.buttons["accelerationOption"]
-        // Finish scrolling before the single tap. On a cold launch the option can start offscreen.
         let page = app.scrollViews.firstMatch
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
         XCTAssertTrue(page.waitForExistence(timeout: 8))
         XCTAssertTrue(option.waitForExistence(timeout: 8), app.debugDescription)
+        // Keep the control away from either edge. Hold the drag at its destination to avoid a fling.
+        let screen = app.frame
+        let viewport = page.frame.intersection(screen)
+        XCTAssertFalse(viewport.isEmpty, app.debugDescription)
+        let interior = viewport.insetBy(dx: 0, dy: viewport.height / 6)
+        let center = app.coordinate(withNormalizedOffset: CGVector(
+            dx: (viewport.midX - screen.minX) / screen.width,
+            dy: (viewport.midY - screen.minY) / screen.height))
         for _ in 0..<3 {
-            let viewport = page.frame.intersection(app.frame)
             let frame = option.frame
-            if !frame.isEmpty && viewport.contains(frame) { break }
-            if !frame.isEmpty && frame.minY < viewport.minY {
-                page.swipeDown(velocity: .slow)
-            } else {
-                page.swipeUp(velocity: .slow)
-            }
+            if !frame.isEmpty && interior.contains(frame) { break }
+            let limit = viewport.height * 0.6
+            let travel = frame.isEmpty ? -limit : min(limit, max(-limit, viewport.midY - frame.midY))
+            // A short press could select a control. Let the containment assertion diagnose an unusable frame.
+            guard abs(travel) >= 44 else { break }
+            let start = center.withOffset(CGVector(dx: 0, dy: -travel / 2))
+            let end = center.withOffset(CGVector(dx: 0, dy: travel / 2))
+            print("Position acceleration option: frame=\(frame) drag=\(travel)")
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.25)
         }
+        // Recheck geometry before asking XCTest to compute an activation point.
         let visible = option.frame
+        print("Check acceleration option: frame=\(visible) viewport=\(viewport)")
         XCTAssertFalse(visible.isEmpty)
-        XCTAssertTrue(page.frame.intersection(app.frame).contains(visible), option.debugDescription)
+        XCTAssertTrue(interior.contains(visible), option.debugDescription)
+        XCTAssertEqual(page.frame.intersection(app.frame), viewport, app.debugDescription)
+        XCTAssertEqual(option.frame, visible, option.debugDescription)
         XCTAssertTrue(option.wait(for: \.readyForTap, toEqual: true, timeout: 8), app.debugDescription)
         XCTAssertEqual(option.frame, visible, option.debugDescription)
         XCTAssertEqual(option.value as? String, "オフ")
