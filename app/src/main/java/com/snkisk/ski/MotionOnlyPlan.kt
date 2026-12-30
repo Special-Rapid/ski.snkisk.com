@@ -71,7 +71,7 @@ internal data class MotionOnlyPlan private constructor(
             }
             val eventFile = check("events.csv", 1024 * 1024)
             val requested = requireNotNull(report.requestedHz)
-            val timeline = Timeline(requested, counts.keys.map { it.stream }.toSet(),
+            val timeline = RecordingTimeline(requested, counts.keys.map { it.stream }.toSet(),
                 active.map { it.sensor.stream }.toSet())
             timeline.read(eventFile, files.getValue("events.csv").length, report)
             return MotionOnlyPlan(session, start, requested, counts, timeline.events.toString(),
@@ -80,8 +80,8 @@ internal data class MotionOnlyPlan private constructor(
     }
 }
 
-/** Retain resume settings for the exported subset without exposing screen and device events. */
-private class Timeline(var hz: Int, val included: Set<String>, val active: Set<String>) {
+/** Validate stops and resumes for both readers. Only the filtered events can enter a motion ZIP. */
+internal class RecordingTimeline(var hz: Int, val included: Set<String>, val active: Set<String>) {
     val events = StringBuilder(EVENTS_HEADER + "\n")
     val periods = mutableListOf<MotionOnlyPlan.Period>()
     var pauses = 0
@@ -92,7 +92,8 @@ private class Timeline(var hz: Int, val included: Set<String>, val active: Set<S
     private val failed = mutableSetOf<String>()
     private var pause: Long? = null
 
-    fun read(file: File, length: Long, report: SessionQuality) {
+    fun read(file: File, length: Long, report: SessionQuality,
+             observe: ((elapsed: Long, event: String, paused: Boolean) -> Unit)? = null) {
         val duration = report.session.durationNs
         var last = 0L
         readRecordingLines(file, 0, length) { offset, line ->
@@ -106,6 +107,7 @@ private class Timeline(var hz: Int, val included: Set<String>, val active: Set<S
                 last = t
                 val event = fields[1]
                 if (retain(t, event)) events.append(t).append(',').append(event).append('\n')
+                observe?.invoke(t, event, pause != null)
             }
         }
         val stopped = pause
@@ -147,7 +149,7 @@ private class Timeline(var hz: Int, val included: Set<String>, val active: Set<S
                 return name in included
             }
             event.startsWith("rate_") -> {
-                val next = Rate.entries.first { "rate_" + it.hz + "hz" == event }.hz
+                val next = requireNotNull(Rate.entries.firstOrNull { "rate_" + it.hz + "hz" == event }).hz
                 require(resumed > 0 && t == resumed && !changed && next != hz)
                 changed = true
                 changes++

@@ -62,6 +62,7 @@ class QualityActivity : Activity() {
                 require(dir.isDirectory && dir.canonicalFile.parentFile == filesDir.canonicalFile)
                 SessionQuality.read(dir)
             }.getOrNull()
+            val screen = report?.let { ScreenOffHistory.read(it) }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 page.removeAllViews()
@@ -73,7 +74,7 @@ class QualityActivity : Activity() {
                     setOnClickListener { finish() }
                 }, LinearLayout.LayoutParams(-1, -2))
                 if (report == null) label("記録品質を読み込めません。", color = red)
-                else showReport(report)
+                else showReport(report, screen)
                 scroll.post { scroll.scrollTo(0, state?.getInt("scroll") ?: 0) }
             }
         }
@@ -122,7 +123,7 @@ class QualityActivity : Activity() {
         super.onSaveInstanceState(out)
     }
 
-    private fun showReport(report: SessionQuality) {
+    private fun showReport(report: SessionQuality, screen: ScreenOffHistory?) {
         val config = resources.configuration
         val separator = if (config.fontScale > 1.25f || config.screenWidthDp < 340) "\n" else "　"
         val saved = report.session
@@ -173,6 +174,7 @@ class QualityActivity : Activity() {
         if (saved.editable) {
             page.addView(save.action(saved), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
+        screenHistory(screen, separator)
         recordingDetails(report, separator)
         if (saved.sessionId != null) {
             val confirmation = ConfirmRemoval(this, saved)
@@ -222,6 +224,27 @@ class QualityActivity : Activity() {
                 label("記録時に注意を付けたデータ ${row.anomalies} 件", color = red)
             }
         }
+    }
+
+    private fun screenHistory(history: ScreenOffHistory?, separator: String) {
+        label(getString(R.string.screen_history), 18f, title = true)
+        if (history == null) {
+            label(getString(R.string.screen_unverified))
+            return
+        }
+        if (history.count == 0) {
+            label(getString(R.string.screen_none))
+        } else {
+            val seconds = history.wholeSeconds
+            val elapsed = when {
+                seconds == 0L -> getString(R.string.screen_below_second)
+                seconds < 60 -> getString(R.string.screen_seconds, seconds)
+                else -> getString(R.string.screen_minutes, seconds / 60, seconds % 60)
+            }
+            label(getString(R.string.screen_longest, history.count, separator, elapsed), 17f, teal)
+            label(getString(R.string.screen_source))
+        }
+        if (history.incomplete) label(getString(R.string.screen_partial), color = red)
     }
 
     private fun recordingDetails(report: SessionQuality, separator: String) {
