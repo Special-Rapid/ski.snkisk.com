@@ -209,6 +209,8 @@ Conversion reads bounded rows from one channel at a time. It allows up to 2 mill
 
 ## Saving only motion
 
+Before confirmation, the history queue checks the relative rotation rows, including their sequence, timestamps and quaternion lengths. A length outside the allowed range rules out the whole channel. If other channels remain, the app shows the excluded count and offers to save the rest. Only explicit confirmation opens the destination picker. Cancellation, a changed file snapshot or a malformed row during this check stops the export. If no channels remain, keep a standard ZIP instead.
+
 In 記録品質を見る, choose 動きだけをZIPで保存 for a completed recording. Check the time, duration, included sensors and counts on the device. The time shown here identifies the local session. It is absent from the archive. Choose a trusted destination for the new random filename. The two existing full-data choices remain available in history.
 
 The app checks the confirmed recording again before opening the selected document. Conversion runs on the history queue, with new recording and removal disabled until the write finishes. The progress count measures converted rows. Wait for the completion message after the destination closes. The job survives rotation. Losing the process discards the confirmation. Start again from history if the result is unknown. If the recording changes while the picker is open, the app stops before writing. The provider may already have created an empty file. After stopping or a write failure, check the destination for an incomplete file. The app leaves provider documents and the original recording in place.

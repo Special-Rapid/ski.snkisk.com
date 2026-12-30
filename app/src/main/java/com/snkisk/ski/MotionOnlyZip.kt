@@ -18,6 +18,36 @@ internal object MotionOnlyZip {
     private const val HEADER = "session_id,stream_id,sequence,session_elapsed_ns,received_elapsed_ns," +
         "accuracy,status,values_native\n"
 
+    // Read to the end even after an invalid quaternion. A damaged timeline must still fail.
+    fun checkRotations(plan: MotionOnlyPlan, cancelled: () -> Boolean): Boolean {
+        var valid = true
+        readRows(plan, MotionSensors.RELATIVE, "", cancelled) { _, row ->
+            if (row == null) valid = false
+        }
+        return valid
+    }
+
+    private fun readRows(plan: MotionOnlyPlan, sensor: MotionSensors, id: String,
+                         cancelled: () -> Boolean, accept: (Long, String?) -> Unit) {
+        val rows = Rows(plan, sensor, id)
+        val name = sensor.stream + ".csv"
+        val expected = plan.counts.getValue(sensor)
+        readRecordingLines(File(plan.session.dir, name), 0, plan.length(name)) { offset, line ->
+            if (offset == 0L) {
+                require(line == RECORDING_HEADER)
+            } else {
+                if (rows.count % 256L == 0L) {
+                    checkReaderRunning()
+                    if (cancelled()) throw CancellationException()
+                }
+                require(rows.count < expected)
+                val row = rows.convert(line)
+                accept(rows.count, row)
+            }
+        }
+        require(rows.count == expected)
+    }
+
     fun write(confirmed: MotionOnlyPlan, destination: OutputStream,
               progress: (Long) -> Unit = {}, cancelled: () -> Boolean = { false }) {
         fun checkActive() {
@@ -26,8 +56,9 @@ internal object MotionOnlyZip {
         }
         checkActive()
         val session = confirmed.session
-        val plan = MotionOnlyPlan.inspect(session.dir)
-        require(plan == confirmed)
+        val plan = confirmed
+        require(plan.counts.isNotEmpty())
+        plan.requireCurrent()
         val id = UUID.randomUUID().toString()
         val metadata = JSONObject().put("schema", 4).put("source", "Android SensorEvent")
             .put("clock", "sessionElapsed").put("start_ns", "0").put("session_id", id)
@@ -64,24 +95,16 @@ internal object MotionOnlyZip {
             for ((sensor, expected) in plan.counts) {
                 val name = sensor.stream + ".csv"
                 member(name) {
-                    val rows = Rows(plan, sensor, id)
-                    readRecordingLines(File(session.dir, name), 0, plan.length(name)) { offset, line ->
-                        if (offset == 0L) {
-                            require(line == RECORDING_HEADER)
-                            writer.write(HEADER)
-                        } else {
-                            if (rows.count % 256L == 0L) checkActive()
-                            require(rows.count < expected)
-                            writer.write(rows.convert(line))
-                            if (rows.count % 4096L == 0L) progress(processed + rows.count)
-                        }
+                    writer.write(HEADER)
+                    readRows(plan, sensor, id, cancelled) { index, row ->
+                        writer.write(requireNotNull(row))
+                        if (index % 4096L == 0L) progress(processed + index)
                     }
-                    require(rows.count == expected)
                 }
                 processed += expected
                 progress(processed)
             }
-            require(MotionOnlyPlan.inspect(session.dir) == plan)
+            plan.requireCurrent()
             member("end.json") { writer.write(end.toString()) }
         }
         checkActive()
@@ -94,7 +117,7 @@ internal object MotionOnlyZip {
         private var lastReceipt = 0L
         private var period = 0
 
-        fun convert(line: String): String {
+        fun convert(line: String): String? {
             val fields = line.split(',', limit = 11)
             val name = sensor.stream
             require(fields.size == 10 && fields[0] == plan.session.sessionId && fields[1] == name)
@@ -117,10 +140,11 @@ internal object MotionOnlyZip {
             lastTime = t
             lastReceipt = received
             count++
+            if (values == null) return null
             return "$id,$name,$count,$t,$received,$accuracy,$status,$values\n"
         }
 
-        private fun values(text: String): String {
+        private fun values(text: String): String? {
             val parts = text.split(' ', limit = 6)
             val rotation = sensor == MotionSensors.RELATIVE
             require(if (rotation) parts.size in 3..5 else parts.size == 3)
@@ -137,7 +161,7 @@ internal object MotionOnlyZip {
             }
             if (rotation) {
                 if (parts.size == 3) squares = maxOf(1.0, squares)
-                require(abs(sqrt(squares) - 1.0) <= 0.001)
+                if (abs(sqrt(squares) - 1.0) > 0.001) return null
             }
             return output.toString()
         }
