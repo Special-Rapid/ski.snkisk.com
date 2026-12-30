@@ -14,7 +14,7 @@ from evaluate_turns import MS, fraction, match
 from iphone_channel import UNITS
 from private_args import PrivateParser
 from replay import ANDROID, IOS, checked_session, decode_stream
-from session_quality import GAP, SECOND, Pauses, require, timeline
+from session_quality import GAP, SECOND, DelayDistribution, Pauses, require, timeline
 from verify_backup import identity, snapshot
 from waveform import MAX_FILES, MAX_SPAN, check_directory, limit, seconds
 
@@ -45,7 +45,7 @@ class Window:
 class EventSpan:
     """Observe the selected channel between two user-confirmed events in constant space."""
 
-    def __init__(self, first, second, duration, pauses):
+    def __init__(self, first, second, duration, pauses, *, delay_distribution=False):
         require(type(second) is int and first < second <= duration)
         segment = pauses.segment(first, first)
         require(segment is not None and segment == pauses.segment(second, second))
@@ -54,6 +54,7 @@ class EventSpan:
         self.previous = None
         self.started = self.finished = False
         self.count = self.longest = self.missing = self.early = self.flagged = 0
+        self.delays = DelayDistribution() if delay_distribution else None
 
     def observe(self, sample):
         if self.finished or sample.segment != self.segment:
@@ -76,15 +77,22 @@ class EventSpan:
             self.count += 1
             self.early += int(sample.received_ns < stamp)
             self.flagged += int(sample.native_warning)
+            if self.delays is not None:
+                self.delays.observe(sample.received_ns - stamp)
 
     def summary(self):
         require(self.finished and self.count >= 2)
         return {"duration_ns": self.second - self.first, "measurements": self.count,
                 "longest_interval_ns": self.longest, "missing_sequences": self.missing,
+                **delivery_fields(self.delays),
                 "early_receipts": self.early, "native_warning_rows": self.flagged}
 
 
-def collect(source, platform, name, window, deadline, second=None):
+def delivery_fields(delays):
+    return {"delay_distribution": delays.report(include_extremes=True)} if delays is not None else {}
+
+
+def collect(source, platform, name, window, deadline, second=None, *, delay_distribution=False):
     """Read the entire chosen channel. Keep only measurements inside the closed window."""
     at = window.android_at if platform == ANDROID else window.iphone_at
     start, stop = at - window.before, at + window.after
@@ -107,7 +115,9 @@ def collect(source, platform, name, window, deadline, second=None):
             require(not issues & {"invalid_pause_transitions", "pause_summary_mismatch", "invalid_event_order"})
             require(pauses.segment(start, start) is not None and
                     pauses.segment(start, start) == pauses.segment(stop, stop))
-        span = EventSpan(at, second, duration, pauses) if second is not None else None
+        span = (EventSpan(at, second, duration, pauses, delay_distribution=delay_distribution)
+                if second is not None else None)
+        delays = DelayDistribution() if delay_distribution else None
         stamps, vectors = [], []
         missing = early = flagged = 0
         previous, longest = start, 0
@@ -120,6 +130,8 @@ def collect(source, platform, name, window, deadline, second=None):
             stamp = sample.measured_ns
             if start <= stamp <= stop:
                 limit(len(stamps) < MAX_SAMPLES)
+                if delays is not None:
+                    delays.observe(sample.received_ns - stamp)
                 early += int(sample.received_ns < stamp)
                 missing += sample.missing
                 flagged += int(sample.native_warning)
@@ -130,6 +142,7 @@ def collect(source, platform, name, window, deadline, second=None):
         longest = max(longest, stop - previous)
         return stamps, vectors, {
             **({"event_span": span.summary()} if span else {}),
+            **delivery_fields(delays),
             "stream": name, "measurements": len(stamps), "longest_interval_ns": longest,
             **({"native_warning_rows": flagged} if flagged else {}),
             "early_receipts": early, "missing_sequences_before_samples": missing,
@@ -149,7 +162,7 @@ def differences(pairs, left, right):
     return result
 
 
-def compare(android, iphone, name, window, *, iphone_stream=None, check_at=None):
+def compare(android, iphone, name, window, *, iphone_stream=None, check_at=None, delay_distribution=False):
     require(name in CHANNELS)
     if iphone_stream is None:
         iphone_stream = CHANNELS[name]
@@ -159,8 +172,10 @@ def compare(android, iphone, name, window, *, iphone_stream=None, check_at=None)
     if check_at is not None:
         require(len(check_at) == 2 and all(type(n) is int for n in check_at))
         second = check_at
-    left, av, a = collect(android, ANDROID, name, window, deadline, second[0])
-    right, iv, b = collect(iphone, IOS, iphone_stream, window, deadline, second[1])
+    left, av, a = collect(android, ANDROID, name, window, deadline, second[0],
+                          delay_distribution=delay_distribution)
+    right, iv, b = collect(iphone, IOS, iphone_stream, window, deadline, second[1],
+                          delay_distribution=delay_distribution)
     pairs, _ = match(left, right, window.tolerance)
     offsets = sorted(abs(left[i] - right[j]) for i, j in pairs)
     issues = []
@@ -210,6 +225,9 @@ def main(argv=None):
     parser.add_argument("--iphone-at", type=seconds, required=True, help="iPhone anchor in elapsed seconds")
     parser.add_argument("--check-at", nargs=2, type=seconds, metavar=("ANDROID_S", "IPHONE_S"),
                         help="Elapsed seconds of the same later action on each phone. No time correction.")
+    parser.add_argument("--delay-distribution", action="store_true",
+                        help="Summarize each phone's delivery delays separately for the comparison window "
+                             "and the optional span between events")
     parser.add_argument("--before", type=seconds, required=True, help="Seconds before the anchor")
     parser.add_argument("--after", type=seconds, required=True, help="Seconds after the anchor")
     parser.add_argument("--tolerance-ms", type=int, required=True, help="0 to 20 milliseconds, inclusive")
@@ -223,7 +241,7 @@ def main(argv=None):
 
             saved = inputs()
             report = compare(android, iphone, args.stream, window, iphone_stream=args.iphone_stream,
-                             check_at=args.check_at)
+                             check_at=args.check_at, delay_distribution=args.delay_distribution)
             require(inputs() == saved)
     except (ValueError, OSError, BadZipFile, RuntimeError, TypeError, KeyError, csv.Error,
             EOFError, OverflowError, zlib.error):

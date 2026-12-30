@@ -392,6 +392,30 @@ def count_excess(boundary, measured, received):
             item["max_ns"] = max(item["max_ns"] or 0, excess)
 
 
+class DelayDistribution:
+    """Fixed-size receipt delay counts for one window of one sensor."""
+
+    def __init__(self):
+        self.counts = [0] * (DELAY_LIMIT_MS + 2)
+        self.maximum = None
+        self.early = 0
+
+    def observe(self, delay):
+        if delay < 0:
+            self.early += 1
+            return
+        ceiling = (delay + MILLISECOND - 1) // MILLISECOND
+        self.counts[min(ceiling, DELAY_LIMIT_MS + 1)] += 1
+        if self.maximum is None or delay > self.maximum:
+            self.maximum = delay
+
+    def report(self, *, include_extremes=False):
+        result = delay_bounds(self.counts, self.early)
+        if include_extremes:
+            result.update(maximum_ns=self.maximum, above_reference=self.counts[-1])
+        return result
+
+
 def delay_bounds(counts, early):
     """Nearest ranks in whole-ms upper bounds. The last bin is open ended."""
     total = sum(counts)
@@ -417,8 +441,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
     # measurement time even if the callback arrives after the screen wakes.
     selected = max(intervals, key=lambda part: part.end - part.start, default=None) if include_span else None
     all_delays = include_span and name in PRIMARY
-    delay_counts = ([0] * (DELAY_LIMIT_MS + 2)
-                    if delay_distribution and all_delays and selected is not None else None)
+    delays = DelayDistribution() if delay_distribution and all_delays and selected is not None else None
     anchor = number(metadata["start_ns"])
     anchor_utc = instant(metadata["start_utc"])
     anchor_elapsed = 0
@@ -499,9 +522,8 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
             interval.sample(t, level)
             if all_delays or interval is selected:
                 interval.record_delay(delay)
-            if delay_counts is not None and interval is selected and delay >= 0:
-                ceiling = (delay + MILLISECOND - 1) // MILLISECOND
-                delay_counts[min(ceiling, DELAY_LIMIT_MS + 1)] += 1
+            if delays is not None and interval is selected:
+                delays.observe(delay)
     if progress is not None:
         progress(count % 8192)
     if pauses.starts:
@@ -541,8 +563,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         "segments": segments,
         "screen_off": [item.report(include_span=include_span, include_delay=all_delays) for item in intervals],
         **({"screen_receipt_delay": selected.receipt_delay()} if selected is not None else {}),
-        **({"screen_delay_distribution": delay_bounds(delay_counts, selected.early)}
-           if delay_counts is not None else {}),
+        **({"screen_delay_distribution": delays.report()} if delays is not None else {}),
         "issues": sorted(issues),
     }
 

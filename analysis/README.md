@@ -445,6 +445,20 @@ The anchors set a constant offset. Times accept up to nine decimal places. Pick 
 - Per axis, the mean is signed Android minus iPhone and RMSE is the root mean square of the same differences. Both are null as a group with fewer than two pairs. Check unmatched fractions, time offsets and timing warnings first. Different rates can leave many unmatched measurements. Missing sequence counts refer to the number skipped immediately before each included row. The longest interval includes both window edges. Small differences do not establish measurement accuracy.
 - Exit 0 means at least two matches, no unmatched rows and no timing warnings. Exit 1 asks for review, including intervals over 250 ms, skipped sequences, early receipts or insufficient matches. Exit 2 means invalid or unsupported input, a paused window or an exceeded limit. Each ZIP may contain up to 64 entries with a 64 KiB directory in 2 GiB. Scan up to 2 million rows and 512 MiB for each selected stream, keeping up to 20,000 per window with 250,000 candidate pairs, three hours of recording and 120 seconds of processing. Keep these aggregate results private.
 
+#### Compare delivery delays over the same motion
+
+The phones can agree on measurement times even if one app received the data much later. Add `--delay-distribution` to inspect each phone separately. It leaves the anchors, matches, timing checks and exit code unchanged.
+
+```sh
+python3 -B analysis/compare_motion.py android.zip iphone.zip \
+  --stream gyroscope --aligned-axes --android-at 4.502 --iphone-at 3.905 \
+  --before 2 --after 3 --tolerance-ms 5 --delay-distribution
+```
+
+Check `android.delay_distribution` and `iphone.delay_distribution`. Each covers every measurement of the selected stream in the short window, including unmatched rows and both endpoints. A receipt after the window still counts if the measurement was in it. With `--check-at`, each side also has an independent `event_span.delay_distribution` between the two events. That span excludes outside rows used to check coverage. The two ranges can overlap, so do not add their counts.
+
+Delay is receipt time minus measurement time on the **same phone**. `excluded_early` counts negative delays. `samples` counts the rest, including `above_reference` delays strictly over 250 ms. `maximum_ns` is the largest eligible delay in nanoseconds. `upper_ms.p50`, `p95` and `p99` are the smallest whole milliseconds covering at least 50%, 95% and 99% of eligible samples. A null bound means that rank exceeds `limit_ms` (250 ms). Without eligible samples, `maximum_ns` is null and `upper_ms` is empty. These values cannot establish the time from a physical movement to a response or sound.
+
 #### Check elapsed time at a second event
 
 If both phones captured the same **later** physical action, add its Android and iPhone times in that order. Keep the first anchors and comparison window unchanged.
