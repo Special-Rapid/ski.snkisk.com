@@ -38,7 +38,8 @@ internal data class DeviceStatus(
     val batteryPercent: Int?,
     val powerSave: Boolean?,
     val availableMiB: Long?,
-    val thermal: ThermalState?
+    val thermal: ThermalState?,
+    val powerConnected: Boolean?
 ) {
     val notice: String get() = listOfNotNull(
         "電池残量が少なくなっています".takeIf { batteryPercent != null && batteryPercent <= 15 },
@@ -57,7 +58,7 @@ internal data class DeviceStatus(
         return "電池 $battery　空き $space\n省電力 $saving　熱状態 ${thermal?.label ?: "不明"}"
     }
 
-    fun csvFields() = listOf(batteryPercent, powerSave, availableMiB, thermal?.name?.lowercase())
+    fun csvFields() = listOf(batteryPercent, powerSave, availableMiB, thermal?.name?.lowercase(), powerConnected)
         .joinToString(",") { it?.toString().orEmpty() }
 
     companion object {
@@ -82,8 +83,7 @@ internal data class DeviceStatus(
             return (level * 100L / scale).toInt()
         }
 
-        private fun batteryLevel(context: Context): Int {
-            val status = query { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }
+        private fun batteryLevel(context: Context, status: Intent?): Int {
             val level = status?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
             val scale = status?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
             return batteryPercent(level, scale) ?: context.getSystemService(BatteryManager::class.java)
@@ -92,23 +92,34 @@ internal data class DeviceStatus(
 
         fun availableBytes(context: Context) = StatFs(context.filesDir.path).availableBytes
 
-        fun read(context: Context): DeviceStatus = sample(
-            Build.VERSION.SDK_INT,
-            battery = { batteryLevel(context) },
-            powerSave = { context.getSystemService(PowerManager::class.java).isPowerSaveMode },
-            space = { availableBytes(context) },
-            thermal = {
-                if (Build.VERSION.SDK_INT >= 29) context.getSystemService(PowerManager::class.java).currentThermalStatus
-                else null
-            }
-        )
+        fun read(context: Context): DeviceStatus {
+            val status = query { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }
+            return sample(
+                Build.VERSION.SDK_INT,
+                battery = { batteryLevel(context, status) },
+                powerSave = { context.getSystemService(PowerManager::class.java).isPowerSaveMode },
+                space = { availableBytes(context) },
+                thermal = {
+                    if (Build.VERSION.SDK_INT >= 29) context.getSystemService(PowerManager::class.java).currentThermalStatus
+                    else null
+                },
+                plugged = { status?.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1) }
+            )
+        }
 
         fun sample(api: Int, battery: () -> Int, powerSave: () -> Boolean, space: () -> Long,
-                   thermal: () -> Int?): DeviceStatus {
+                   thermal: () -> Int?, plugged: () -> Int? = { null }): DeviceStatus {
             val percent = query(battery)?.takeIf { it in 0..100 }
             val available = query(space)?.takeIf { it >= 0 }?.div(1024L * 1024L)
             val level = if (api < 29) ThermalState.UNSUPPORTED else ThermalState.from(query(thermal))
-            return DeviceStatus(percent, query(powerSave), available, level)
+            // A connection does not imply charging. Keep only this flag, never the source type.
+            val connected = when (query(plugged)) {
+                0 -> false
+                BatteryManager.BATTERY_PLUGGED_AC, BatteryManager.BATTERY_PLUGGED_USB,
+                BatteryManager.BATTERY_PLUGGED_WIRELESS, BatteryManager.BATTERY_PLUGGED_DOCK -> true
+                else -> null
+            }
+            return DeviceStatus(percent, query(powerSave), available, level, connected)
         }
     }
 }

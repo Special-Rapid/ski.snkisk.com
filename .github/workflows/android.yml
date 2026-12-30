@@ -82,6 +82,20 @@ jobs:
             echo "Expected an unsigned bundle"
             exit 1
           fi
+      - name: Check external power on the Android screen-off timeline
+        run: |
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "analysis")
+          from screen_check import trial
+          report = trial(Path("app/build/test-recordings/power-standard.zip"), intervals=True)
+          assert report["recording"] == "counts_match"
+          assert report["device"]["power_connected"] == {"connected": 1, "disconnected": 3, "unknown": 0}
+          interval, = report["screen_off"]["intervals"]
+          assert interval["duration_ns"] == 60_000_000
+          assert interval["power_connected"] == {"connected": 1, "disconnected": 0, "unknown": 0}
+          PY
       - name: Check a Kotlin motion-only export against the Python replay contract
         run: |
           recording=app/build/test-recordings/android-motion.zip

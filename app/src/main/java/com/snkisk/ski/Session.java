@@ -55,7 +55,7 @@ final class Session {
                 + "\"start_ns\":\"" + start + "\",\"start_utc\":\"" + utc
                 + "\",\"screen_off_enabled\":" + screenOff + "," + profile.metadataFields() + "}");
         write("events.csv", "session_elapsed_ns,event\n");
-        write("device-status.csv", "session_elapsed_ns,interactive,battery_percent,power_save,available_mib,thermal_status\n");
+        write("device-status.csv", "session_elapsed_ns,interactive,battery_percent,power_save,available_mib,thermal_status,power_connected\n");
         write("time-anchors.csv", "session_elapsed_ns,received_utc,shift_ms\n0," + utc + ",0\n");
         anchorNs = start;
         anchorUtcMs = utc.toEpochMilli();
