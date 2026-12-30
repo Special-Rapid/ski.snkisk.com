@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 import check_attitude
 from private_args import PrivateParser
-from replay import ANDROID, IOS, checked_session, inverse, multiply, replay
+from replay import ANDROID, IOS, attitude_samples, checked_session, inverse, multiply, replay
 from session_quality import SECOND, number, read_csv, read_json, recording_plan, require, timeline
 from turn_candidates import GravityProjection, GYRO_STREAMS
 from verify_backup import READ_ERRORS, identity, snapshot
@@ -16,6 +16,7 @@ from waveform import MAX_SPAN, check_directory, limit, seconds
 
 
 DIRECTIONS = {"clockwise": -1, "counterclockwise": 1}
+ANDROID_ROTATIONS = ("rotation-vector", "game-rotation-vector")
 MAX_ROWS = 24_000
 MAX_SOURCE_ROWS = 4_000_000
 MAX_GAP = SECOND // 10
@@ -29,7 +30,7 @@ MAX_RETURN_DEG = 8
 MAX_SIDE_DEG = 15
 
 
-def check_record(archive, deadline, window=None):
+def check_record(archive, deadline, window=None, *, rotation_warnings=None):
     ceiling = 4 * 1024**3 if window is not None else 64 * 1024**2
     limit(sum(item.file_size for item in archive.infolist()) <= ceiling)
     meta, end, duration, active, frames = checked_session(archive)
@@ -41,7 +42,11 @@ def check_record(archive, deadline, window=None):
     require(type(start) is int and type(stop) is int)
     require(0 <= start < stop <= duration and stop - start <= 30 * SECOND)
     names = ("gravity", GYRO_STREAMS[platform])
-    require(set(names) <= active)
+    selected_names = names
+    if rotation_warnings is not None:
+        require(platform == ANDROID and meta["schema"] == 1)
+        selected_names += ANDROID_ROTATIONS
+    require(set(selected_names) <= active)
     warnings, recording_warnings = set(), set()
     if platform == ANDROID:
         issues = set()
@@ -63,9 +68,10 @@ def check_record(archive, deadline, window=None):
         counts = {name: frames for name in names}
         if end.get("timing_warnings") or end.get("excluded_before_start"):
             recording_warnings.add("reported_timing")
-    limit(sum(counts[name] for name in names) <= (MAX_SOURCE_ROWS if window is not None else MAX_ROWS))
+    limit(sum(counts[name] for name in selected_names) <= (MAX_SOURCE_ROWS if window is not None else MAX_ROWS))
     selected = 0
-    for name in names:
+    for name in selected_names:
+        issues = warnings if name in names else rotation_warnings[name]
         rows = 0
         columns = {"status", "accuracy"} if platform == ANDROID else {"status"}
         columns.add("session_elapsed_ns")
@@ -78,24 +84,29 @@ def check_record(archive, deadline, window=None):
             selected += 1
             limit(selected <= MAX_ROWS)
             if row["status"] != "ok":
-                warnings.add("reported_timing")
+                issues.add("reported_timing")
             if platform == ANDROID and row["accuracy"] not in {"1", "2", "3"}:
-                warnings.add("sensor_accuracy")
+                issues.add("sensor_accuracy")
         require(rows == counts[name] and rows > 0)
     return platform, names, (start, stop), warnings, recording_warnings
 
 
-def open_window(source, window, deadline):
+def open_window(source, window, deadline, *, rotation_warnings=None):
     check_directory(source, deadline, max_bytes=2 * 1024**3 if window is not None else 32 * 1024**2)
     with ZipFile(source) as archive:
-        return check_record(archive, deadline, window)
+        return check_record(archive, deadline, window, rotation_warnings=rotation_warnings)
 
 
 def window_samples(source, names, bounds, deadline):
-    """Check both complete streams but yield only measurements in the closed window."""
+    samples = replay(source, names, checkpoint=lambda: limit(time.monotonic() <= deadline))
+    yield from selected_samples(samples, bounds, deadline)
+
+
+def selected_samples(samples, bounds, deadline):
+    """Check complete streams but yield only measurements in the closed window."""
     start, stop = bounds
     selected = 0
-    for i, sample in enumerate(replay(source, names, checkpoint=lambda: limit(time.monotonic() <= deadline)), 1):
+    for i, sample in enumerate(samples, 1):
         limit(i <= MAX_SOURCE_ROWS)
         if i % 512 == 0:
             limit(time.monotonic() <= deadline)
@@ -122,8 +133,21 @@ def iphone_samples(source, bounds, deadline, poses):
                 yield angular
 
 
-def motion(source, names, bounds, platform, deadline, warnings, poses=None):
+def check_timing(sample, interval, warnings):
+    if sample.missing or (interval is not None and interval > MAX_GAP):
+        warnings.add("missing_or_sparse")
+    if not 0 <= sample.received_ns - sample.measured_ns <= MAX_DELAY:
+        warnings.add("receipt_time")
+
+
+def check_coverage(rows, bounds, warnings):
     start, stop = bounds
+    if (len(rows) < 2 or rows[0][0] - start > STILL or stop - rows[-1][0] > STILL or
+            rows[-1][0] - rows[0][0] < 3 * SECOND):
+        warnings.add("short_coverage")
+
+
+def motion(source, names, bounds, platform, deadline, warnings, poses=None):
     projection = GravityProjection(platform)
     previous = {}
     start_up = None
@@ -134,10 +158,7 @@ def motion(source, names, bounds, platform, deadline, warnings, poses=None):
     for sample in samples:
         t = sample.measured_ns
         interval = None if sample.stream not in previous else t - previous[sample.stream]
-        if sample.missing or (interval is not None and interval > MAX_GAP):
-            warnings.add("missing_or_sparse")
-        if not 0 <= sample.received_ns - t <= MAX_DELAY:
-            warnings.add("receipt_time")
+        check_timing(sample, interval, warnings)
         previous[sample.stream] = t
         if sample.stream == "gravity":
             projection.update(sample)
@@ -161,9 +182,7 @@ def motion(source, names, bounds, platform, deadline, warnings, poses=None):
         vertical, speed = projection.previous
         lateral = math.sqrt(max(0, speed * speed - vertical * vertical))
         pairs.append((t, vertical, speed, lateral))
-    if (len(pairs) < 2 or pairs[0][0] - start > STILL or stop - pairs[-1][0] > STILL or
-            pairs[-1][0] - pairs[0][0] < 3 * SECOND):
-        warnings.add("short_coverage")
+    check_coverage(pairs, bounds, warnings)
     return pairs, tilt
 
 
@@ -187,7 +206,7 @@ def half_rotation(steps, total):
     return None
 
 
-def summarize(pairs, tilt, sign, suggest_anchor=False):
+def summarize(pairs, tilt, sign, suggest_anchor=False, *, active_ranges=None):
     start, stop = pairs[0][0], pairs[-1][0]
     edge_speed = max(speed for t, _, speed, _ in pairs if t <= start + STILL or t >= stop - STILL)
     steps = []
@@ -200,6 +219,11 @@ def summarize(pairs, tilt, sign, suggest_anchor=False):
         if (start + STILL < left[0] and right[0] < stop - STILL and
                 min(sign * left[1], sign * right[1]) > MAX_STILL_RATE):
             active += sign * delta
+            if active_ranges is not None:
+                if active_ranges and active_ranges[-1][1] == left[0]:
+                    active_ranges[-1] = (active_ranges[-1][0], right[0])
+                else:
+                    active_ranges.append((left[0], right[0]))
             if suggest_anchor:
                 steps.append((left[0], right[0], sign * left[1], sign * right[1], sign * delta))
         back += (max(0, -sign * left[1]) + max(0, -sign * right[1])) * dt / 2
@@ -230,48 +254,108 @@ def summarize(pairs, tilt, sign, suggest_anchor=False):
     return result
 
 
+def rotation_change(poses, sign, convention, *, vertical_steps=None):
+    """Accumulate shortest steps about the fixed reference axes, never the initial phone axes."""
+    start, stop = poses[0][0], poses[-1][0]
+    vertical = side = opposite = 0.0
+    previous = None
+    for t, q in poses:
+        current = q if convention == check_attitude.DEVICE else inverse(q)
+        if previous is not None:
+            last, before = previous
+            step = check_attitude.shortest_vector(multiply(current, inverse(before)))
+            dt = (t - last) / SECOND
+            angle = math.hypot(*step)
+            if angle > min(check_attitude.MAX_STEP, dt * check_attitude.MAX_RATE):
+                return None, "attitude_jump"
+            if (t <= start + STILL or last >= stop - STILL) and angle > dt * MAX_STILL_RATE:
+                return None, "attitude_not_still"
+            vertical += step[2]
+            if vertical_steps is not None:
+                vertical_steps.append((last, t, step[2]))
+            side += math.hypot(*step[:2])
+            opposite += max(0, -sign * step[2])
+        previous = t, current
+    vertical, side, opposite = map(math.degrees, (vertical, side, opposite))
+    return (vertical, abs(vertical - sign * 90), side, opposite), None
+
+
+def rotation_angles(angles):
+    vertical, error, side, opposite = angles
+    return {"vertical_deg": round(vertical, 2), "absolute_error_deg": round(error, 2),
+            "off_axis_deg": round(side, 2), "opposite_deg": round(opposite, 2)}
+
+
 def attitude_comparison(poses, sign):
     """Compare both interpretations with the observer's direction. Never select a convention."""
     comparisons = {}
     angle_matches = 0
     plausible = False
-    start, stop = poses[0][0], poses[-1][0]
     for convention in (check_attitude.DEVICE, check_attitude.REFERENCE):
-        vertical = side = opposite = 0.0
-        previous = None
-        for t, q in poses:
-            current = q if convention == check_attitude.DEVICE else inverse(q)
-            if previous is not None:
-                last, before = previous
-                # Left multiplication expresses each step in the fixed reference axes.
-                step = check_attitude.shortest_vector(multiply(current, inverse(before)))
-                dt = (t - last) / SECOND
-                angle = math.hypot(*step)
-                if angle > min(check_attitude.MAX_STEP, dt * check_attitude.MAX_RATE):
-                    return {"status": "insufficient", "reasons": ["attitude_jump"]}
-                if (t <= start + STILL or last >= stop - STILL) and angle > dt * MAX_STILL_RATE:
-                    return {"status": "insufficient", "reasons": ["attitude_not_still"]}
-                vertical += step[2]
-                side += math.hypot(*step[:2])
-                opposite += max(0, -sign * step[2])
-            previous = t, current
-        vertical, side, opposite = map(math.degrees, (vertical, side, opposite))
-        error = abs(vertical - sign * 90)
+        angles, failure = rotation_change(poses, sign, convention)
+        if failure:
+            return {"status": "insufficient", "reasons": [failure]}
+        _, error, side, opposite = angles
         if error <= MAX_ERROR_DEG:
             angle_matches += 1
             if side <= MAX_SIDE_DEG and opposite <= MAX_RETURN_DEG:
                 plausible = True
-        comparisons[convention] = {"vertical_deg": round(vertical, 2), "absolute_error_deg": round(error, 2),
-                                   "off_axis_deg": round(side, 2), "opposite_deg": round(opposite, 2)}
+        comparisons[convention] = rotation_angles(angles)
     # With the phone nearly upside down, even the inverse can agree with the observed angle.
     reasons = ["ambiguous"] if angle_matches == 2 else ([] if plausible else ["no_match"])
     return {"comparisons": comparisons, "status": "review" if reasons else "compared", "reasons": reasons}
 
 
-def inspect(source, direction, *, suggest_anchor=False, window=None, compare_attitude=False):
+def during_turn(steps, active_ranges):
+    """Apportion each signed step at constant speed over its overlap with the reference motion."""
+    ranges = iter(active_ranges)
+    current = next(ranges, None)
+    total = 0.0
+    for start, stop, radians in steps:
+        while current and current[0] < stop:
+            left, right = current
+            overlap = min(stop, right) - max(start, left)
+            if overlap > 0:
+                total += radians * overlap / (stop - start)
+            if right > stop:
+                break
+            current = next(ranges, None)
+    return math.degrees(total)
+
+
+def android_rotation(source, name, bounds, deadline, sign, active_ranges, warnings):
+    """Read each Android sensor on its own clock ticks, including validation beyond the window."""
+    poses = []
+    samples = attitude_samples(source, name, checkpoint=lambda: limit(time.monotonic() <= deadline))
+    for sample in selected_samples(samples, bounds, deadline):
+        check_timing(sample, sample.measured_ns - poses[-1][0] if poses else None, warnings)
+        poses.append((sample.measured_ns, sample.values))
+    check_coverage(poses, bounds, warnings)
+    if not active_ranges:
+        warnings.add("check_reference_motion")
+    if warnings:
+        return {"samples": len(poses), "status": "insufficient", "reasons": sorted(warnings)}
+    steps = []
+    angles, failure = rotation_change(poses, sign, check_attitude.DEVICE, vertical_steps=steps)
+    if failure:
+        return {"samples": len(poses), "status": "insufficient", "reasons": [failure]}
+    active = during_turn(steps, active_ranges)
+    _, error, side, opposite = angles
+    flags = {"angle_error": error > MAX_ERROR_DEG, "off_axis": side > MAX_SIDE_DEG,
+             "opposite_motion": opposite > MAX_RETURN_DEG, "weak_overlap": sign * active < MIN_ACTIVE_DEG}
+    reasons = sorted(key for key, flag in flags.items() if flag)
+    return {"samples": len(poses), "status": "review" if reasons else "compared",
+            "reasons": reasons, "during_turn_deg": round(active, 2), **rotation_angles(angles)}
+
+
+def inspect(source, direction, *, suggest_anchor=False, window=None, compare_attitude=False,
+            compare_rotations=False):
     require(direction in DIRECTIONS)
+    require(not (compare_attitude and compare_rotations))
     deadline = time.monotonic() + (240 if window is not None else 30)
-    platform, names, bounds, warnings, recording_warnings = open_window(source, window, deadline)
+    rotation_warnings = {name: set() for name in ANDROID_ROTATIONS} if compare_rotations else None
+    platform, names, bounds, warnings, recording_warnings = open_window(
+        source, window, deadline, rotation_warnings=rotation_warnings)
     warnings.update(recording_warnings)
     require(not compare_attitude or platform == IOS)
     poses = [] if compare_attitude else None
@@ -281,14 +365,23 @@ def inspect(source, direction, *, suggest_anchor=False, window=None, compare_att
               "paired_rates": len(pairs)}
     if window is not None:
         result["window_duration_ns"] = bounds[1] - bounds[0]
+    active_ranges = [] if compare_rotations else None
     if warnings:
         result.update(status="insufficient", reasons=sorted(warnings))
     else:
-        result.update(summarize(pairs, tilt, DIRECTIONS[direction], suggest_anchor))
+        result.update(summarize(pairs, tilt, DIRECTIONS[direction], suggest_anchor, active_ranges=active_ranges))
     if compare_attitude:
         result["attitude"] = (attitude_comparison(poses, DIRECTIONS[direction])
                               if result["status"] == "consistent" else
                               {"status": "insufficient", "reasons": ["check_reference_motion"]})
+    if compare_rotations:
+        reference = active_ranges if result["status"] == "consistent" else None
+        streams = {name: android_rotation(source, name, bounds, deadline, DIRECTIONS[direction],
+                                          reference, issues)
+                   for name, issues in rotation_warnings.items()}
+        statuses = {item["status"] for item in streams.values()}
+        overall = next(s for s in ("insufficient", "review", "compared") if s in statuses)
+        result["android_rotations"] = {"status": overall, "streams": streams}
     limit(time.monotonic() <= deadline)
     return result
 
@@ -301,19 +394,23 @@ def main(argv=None):
                         help="Check a closed interval up to 30 s long using elapsed session seconds.")
     parser.add_argument("--suggest-anchor", action="store_true",
                         help="Show a possible elapsed time for comparing one continuous turn manually.")
-    parser.add_argument("--compare-attitude", action="store_true",
-                        help="Compare both iPhone quaternion conventions with the observed turn.")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--compare-attitude", action="store_true",
+                            help="Compare both iPhone quaternion conventions with the observed turn.")
+    comparison.add_argument("--compare-rotations", action="store_true",
+                            help="Compare Android rotation and game rotation vectors with the observed turn.")
     args = parser.parse_args(argv)
     try:
         require(args.archive.is_file())
         with args.archive.open("rb") as source:
             before = identity(snapshot(args.archive, source))
             result = inspect(source, args.direction, suggest_anchor=args.suggest_anchor, window=args.window,
-                             compare_attitude=args.compare_attitude)
+                             compare_attitude=args.compare_attitude, compare_rotations=args.compare_rotations)
             require(before == identity(snapshot(args.archive, source)))
         print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
         return int(result["status"] != "consistent" or
-                   (args.compare_attitude and result["attitude"]["status"] != "compared"))
+                   (args.compare_attitude and result["attitude"]["status"] != "compared") or
+                   (args.compare_rotations and result["android_rotations"]["status"] != "compared"))
     except READ_ERRORS:
         print("Cannot check this recording. Check the completed ZIP and the selected interval.", file=sys.stderr)
         return 2

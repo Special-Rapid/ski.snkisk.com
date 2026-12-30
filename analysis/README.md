@@ -411,6 +411,26 @@ python3 -B analysis/check_quarter_turn.py session.zip --window 3596 3600 --direc
 
 Both selected channels are checked through their last row, including their counts and timeline. The calculation does not borrow gravity, rates or stillness from outside the chosen interval. A pause touching the interval blocks a candidate. Reported session-wide timing warnings on iPhone still need review. The result describes only that window. Always check the full ZIP separately. With `--window`, the limits are 3 hours of recording, 2 GiB compressed, 4 GiB expanded, 4 million rows across the two channels, 24,000 rows inside the window and 240 seconds of processing.
 
+#### Compare Android rotation vectors with an observed quarter turn
+
+For this optional test, record gravity, gyroscope, rotation vector and game rotation vector together. Use the standard Android ZIP (schema 1). Observe one quarter turn from above and repeat in the other direction. Select each turn separately, including still time at both ends.
+
+```sh
+python3 -B analysis/check_quarter_turn.py android.zip --window 0 6 --direction clockwise --compare-rotations
+```
+
+The [rotation vector](https://developer.android.com/reference/android/hardware/SensorEvent) uses a magnetic reference. The [game rotation vector](https://developer.android.com/develop/sensors-and-location/sensors/sensors_position) can start at another heading and drift. The command uses each sensor's own measurement times. It sums the shortest rotations between consecutive poses in fixed reference axes. The vertical component is positive counterclockwise even when the phone starts tilted. Neither the absolute headings nor the individual poses appear in the output.
+
+First check the usual gravity and gyroscope result. The option leaves that result and any anchor candidate unchanged. Under `android_rotations.streams`, check each sensor's sample count and status.
+
+- `compared` means the signed angle is within 15° of the observed target, cumulative off-axis motion is at most 15° and reverse motion is at most 8°. At least 60° in the requested direction must also occur during the active intervals of the gravity and gyroscope test. The limits use unrounded values.
+- `review` shows which limits the sensor exceeded, together with the angles.
+- `insufficient` withholds angles for that sensor if coverage, timing or reported accuracy fails the usual checks, a step exceeds 1.2 radians or 8 rad/s, or the sensor moves faster than 0.12 rad/s within either half-second of stillness. A failed gravity and gyroscope check withholds both comparisons.
+
+`during_turn_deg` is the signed vertical rotation during those active intervals. A slow change can add up to 90° across the whole window but fall short during the actual turn (`weak_overlap`). For a step that crosses an interval boundary, the estimate uses the fraction of the step's duration inside the intervals, assuming constant angular speed within that step.
+
+Exit 0 requires both comparisons to pass. Exit 1 means repeat the observation. Exit 2 covers missing streams, invalid input or processing limits. All four streams count toward the row limits and are checked through their last row. This is an aggregate angle check. It cannot establish alignment between samples, identify the cause of a difference or select a sensor for skiing.
+
 #### Compare iPhone attitude with an observed quarter turn
 
 Mark two directions 90° apart on a table. From above, watch the phone move from one mark to the other and record the direction independently. Keep it still before and after the turn. Repeat in the other direction. Use a separate window for each turn in a standard iPhone ZIP (schema 2 or 8).
