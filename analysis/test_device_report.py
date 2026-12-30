@@ -15,6 +15,7 @@ from test_session_quality import session
 
 BASE = "session_elapsed_ns,interactive,battery_percent,power_save"
 FULL = BASE + ",available_mib,thermal_status"
+POWER = FULL + ",power_connected"
 NORMAL = "true,100,false,1000,none"
 
 
@@ -94,6 +95,28 @@ class DeviceReportTests(unittest.TestCase):
         self.assertEqual(only["longest_gap_ns"], 120 * SECOND)
         first = self.invoke(recording([(120, NORMAL)]), 1)
         self.assertEqual(first["issues"], ["long_gap"])
+
+    def test_power_is_observed_independently_of_battery_change(self):
+        for header, reading in [(BASE, "true,100,false"), (FULL, NORMAL)]:
+            old = self.invoke(recording([(1, reading), (120, reading)], header=header), 0)
+            self.assertNotIn("power_connected", old)
+        result = self.invoke(recording([(1, NORMAL + ",true"), (50, NORMAL + ",false"),
+                                        (120, NORMAL + ",true")], header=POWER), 0)
+        self.assertEqual(result["power_connected"], {"connected": 2, "disconnected": 1, "unknown": 0})
+        self.assertEqual(result["battery_percent"]["change"], 0)
+        unknown = self.invoke(recording([(1, NORMAL + ","), (120, NORMAL + ",")], header=POWER), 1)
+        self.assertEqual(unknown["power_connected"], {"connected": 0, "disconnected": 0, "unknown": 2})
+        self.assertEqual(unknown["issues"], ["missing_fields"])
+        self.assertEqual(self.invoke(recording([], header=POWER), 1)["status"], "empty")
+
+    def test_power_columns_and_values_are_bounded_and_checked(self):
+        for header, row in [(POWER, NORMAL + ",private"), (POWER, NORMAL + ",0"), (POWER, NORMAL),
+                            (FULL, NORMAL + ",true"), (BASE + ",power_connected", "true,50,true,true"),
+                            (POWER + ",power_connected", NORMAL + ",true,false")]:
+            self.invoke(recording([(1, row)], header=header), 2)
+        self.invoke(recording([], header=FULL + ",private"), 2)
+        with patch.object(device, "MAX_ROWS", 1):
+            self.invoke(recording([(1, NORMAL + ",true"), (2, NORMAL + ",false")], header=POWER), 2)
 
     def test_pause_resume_and_pause_at_end(self):
         events = [(30, "pause"), (90, "resume"), (100, "pause")]

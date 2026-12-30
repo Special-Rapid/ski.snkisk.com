@@ -72,7 +72,7 @@ def read_json(archive, name):
     return data
 
 
-def read_csv(archive, name, required, *, exact=False):
+def read_csv(archive, name, required, *, exact=False, layouts=None):
     # The logger always writes one physical line per sample. Bound the byte
     # count and field count before decoding or asking csv to allocate a row.
     with archive.open(name) as source:
@@ -90,6 +90,8 @@ def read_csv(archive, name, required, *, exact=False):
                     require(tuple(fields) == tuple(required))
                 else:
                     require(required.issubset(fields) and len(set(fields)) == len(fields))
+                if layouts is not None:
+                    require(set(fields) in layouts)
                 header = fields
             else:
                 require(len(fields) == len(header))

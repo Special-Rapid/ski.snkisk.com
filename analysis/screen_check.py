@@ -9,7 +9,7 @@ from zipfile import ZipFile
 
 import device_report
 from private_args import PrivateParser
-from session_quality import PRIMARY, SECOND, excess_ms, instant, number, read_csv, read_json, require, timeline
+from session_quality import PRIMARY, SECOND, excess_ms, instant, number, read_csv, read_json, require
 from verify_backup import (MAX_BYTES, READ_ERRORS, Progress, compare, identity,
                            recording, snapshot)
 from waveform import LimitError, limit
@@ -166,9 +166,9 @@ def screen_detail(quality):
     }
 
 
-def device_detail(source):
+def device_detail(source, screen):
     try:
-        info = device_report.inspect(source)
+        info = device_report.inspect(source, include_screen=screen is not None)
     except LimitError:
         raise
     except READ_ERRORS:
@@ -181,33 +181,25 @@ def device_detail(source):
     unsupported = thermal.get("unsupported", 0)
     if unsupported and unsupported == info["observations"]:
         level = "unsupported"
+    if screen is not None:
+        snapshots = info["screen_intervals"]
+        if screen["longest_ns"]:
+            # Compare interactive state with the same first longest interval used for rates.
+            require(snapshots)
+            longest = max(snapshots, key=lambda item: item["duration_ns"])
+            require(longest["duration_ns"] == screen["longest_ns"])
+            screen["device_observation"] = longest["device_observation"]
+        if "intervals" in screen and "power_connected" in info:
+            require(len(snapshots) == len(screen["intervals"]))
+            for item, snapshot in zip(screen["intervals"], snapshots):
+                require(item["duration_ns"] == snapshot["duration_ns"])
+                item["power_connected"] = snapshot["power_connected"]
     return {
         "status": info["status"], "observations": info["observations"],
         "battery_change_points": battery.get("change"), "peak_thermal": level,
+        **({"power_connected": info["power_connected"]} if "power_connected" in info else {}),
         "unsupported_readings": unsupported, "issues": info["issues"],
     }
-
-
-def observed_screen(source, duration, deadline):
-    # A screen-off event alone cannot rule out a later wake with a missing transition.
-    # Compare snapshots with the same first longest interval used for sensor rates.
-    with ZipFile(source) as archive:
-        windows, _ = timeline(archive, read_json(archive, "end.json"), set())
-        if not windows:
-            return "unknown"
-        start, end = max(windows, key=lambda pair: pair[1] - pair[0])
-        require(end - start == duration)
-        limit(archive.getinfo(device_report.TABLE).file_size <= 8 * 1024**2)
-        off = 0
-        for i, row in enumerate(read_csv(archive, device_report.TABLE, device_report.BASE), 1):
-            limit(i <= device_report.MAX_ROWS and time.monotonic() <= deadline)
-            stamp = number(row["session_elapsed_ns"])
-            if start <= stamp < end:
-                if row["interactive"] == "true":
-                    return "conflict"
-                if row["interactive"] == "false":
-                    off += 1
-    return "observed" if off else "unknown"
 
 
 def trial(path, copy=None, verbose=False, *, intervals=False):
@@ -230,13 +222,10 @@ def trial(path, copy=None, verbose=False, *, intervals=False):
             if intervals:
                 report["screen_off"]["intervals"] = list(interval_detail(captured["quality"]))
         report["clock_changes"] = clock_changes(source, progress.deadline)
-        report["device"] = device_detail(source)
-        if "screen_off" in report:
-            screen = report["screen_off"]
-            observed = "unknown"
-            if screen["longest_ns"] and report["device"]["status"] == "recorded":
-                observed = observed_screen(source, screen["longest_ns"], progress.deadline)
-            screen["device_observation"] = observed
+        screen = report.get("screen_off")
+        report["device"] = device_detail(source, screen)
+        if screen is not None:
+            observed = screen.setdefault("device_observation", "unknown")
             if observed != "observed":
                 screen["reasons"].append("screen_" + observed)
         report["copy"] = {"status": "not_requested"}
@@ -325,6 +314,14 @@ def show_delay(delay):
           f"　受信先行 {delay['early']}件")
 
 
+def show_power(counts, prefix):
+    if sum(counts.values()):
+        detail = f'接続あり{counts["connected"]}件　なし{counts["disconnected"]}件　不明{counts["unknown"]}件'
+    else:
+        detail = "観測なし"
+    print(f"{prefix}外部電源　{detail}")
+
+
 def show_intervals(intervals):
     print("消灯区間ごとの測定（参考）")
     if not intervals:
@@ -338,6 +335,8 @@ def show_intervals(intervals):
         phase = "記録区間不明" if segment is None else ("開始後" if segment == 0 else f"再開{segment}回目")
         setting = f'{item["requested_hz"]} Hz' if item["requested_hz"] else "不明"
         print(f'消灯{index}　{item["duration_ns"] / SECOND:.3f} 秒　{phase}　指定 {setting}')
+        if "power_connected" in item:
+            show_power(item["power_connected"], "　")
         for name, label in labels.items():
             stream = item["streams"].get(name)
             if stream is None:
@@ -411,6 +410,9 @@ def show(report):
     level = THERMAL.get(device.get("peak_thermal"), "不明")
     battery = f"{change:+d}ポイント" if change is not None else "不明"
     print(f"記録全体の端末状態　電池残量の変化 {battery}　熱状態 {level}")
+    if "power_connected" in device:
+        show_power(device["power_connected"], "記録全体の")
+        print("接続の観測件数です。観測の合間の変化や充電量は分かりません。")
     if report["timing_warnings"] or device.get("issues") or report["recording_problems"]:
         print("警告の詳細は --json で確認してください。")
 
@@ -420,7 +422,7 @@ def main(argv=None):
     parser.add_argument("archive", type=Path, help="Android standard ZIP for the indoor screen-off trial")
     parser.add_argument("--copy", type=Path, help="Existing second copy to compare")
     parser.add_argument("--progress", action="store_true")
-    parser.add_argument("--intervals", action="store_true", help="Show primary measurements and delivery for each screen-off interval")
+    parser.add_argument("--intervals", action="store_true", help="Show primary measurements, delivery and available power observations for each screen-off interval")
     parser.add_argument("--json", action="store_true", help="Print a machine-readable summary")
     args = parser.parse_args(argv)
     try:
