@@ -19,6 +19,16 @@ CI checks the debug APK build, ZIP integrity and absence of signing files in the
 
 The recording, history details, waveform, notes and interval screens share [ScreenLayout](src/main/java/com/snkisk/ski/ScreenLayout.kt). On Android 11 and later the layout reserves the union of system bars, display cutouts and the keyboard. On Android 15 and later it adapts the navigation button background to the system appearance, rotation and navigation mode. Test text entry and saving in portrait and landscape with both navigation modes. Check that an active recording survives rotation, pausing and screen-off operation, and can be stopped from its notification.
 
+## Indoor rhythm practice
+
+Choose **室内でリズム練習** on the idle recorder and stay seated. Pick 60, 90 or 120 BPM and one, two or four beats between taps. After a four-beat count, tap the moving target as it crosses the central ring. The whole dark area accepts a press. Space also works. With system animations disabled the target appears at the centre. This silent exercise uses no recording, location, audio or network service. It does not assess skiing ability or provide cues during a run.
+
+[RhythmRound](src/main/java/com/snkisk/ski/RhythmRound.kt) uses the same provisional fixed grid as [rhythm-v1](../analysis/judge_rhythm.py). The eight targets run from beat 4 through beat `4 + 7 × interval`, with beat zero at the start of the count. Each target takes the closest tap within 20% of the interval, preferring the earlier tap on ties. The inclusive 5%, 10% and 20% bands earn 100, 80 and 50 points. An empty band earns zero and ends the combo. The score averages all eight. Extra presses inside the round earn no bonus. Taps before the first band and after the last are ignored. Millisecond offsets are rounded only for display.
+
+Display and input share the uptime clock. Touch and key presses use the down event, and accessibility clicks use their delivery time. A frame gap or event delay over 250 ms cancels the exercise. A final grace period of 250 ms allows queued input to arrive without extending the last band. This limit does not calibrate display or touch latency.
+
+The main-thread RecordingControl grants one practice ID only while idle and free of file operations. It excludes new recordings, removal and motion saves until the holder releases the same ID. A paused recording still owns the recorder. Leaving the screen, losing focus or stopping early cancels without a score. A completed result lives in memory until the next attempt, a change of settings or exit.
+
 ## Session lifetime
 
 A user starts a recording from the visible activity. One start owns one app-private directory. The main thread serializes requests, tags each with an opaque run ID and accepts the first matching stop. An old notification cannot stop a new run. The activity observes progress only while visible. Recording never auto-restarts after process death.

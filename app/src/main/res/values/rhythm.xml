@@ -1,0 +1,36 @@
+<resources>
+    <string name="rhythm_entry">室内でリズム練習</string>
+    <string name="rhythm_kicker">SKI MOTION　/　室内専用</string>
+    <string name="rhythm_title">リズム練習</string>
+    <string name="rhythm_safe">座って試してください。滑走中は操作しないでください。</string>
+    <string name="rhythm_tempo">テンポ（BPM）</string>
+    <string name="rhythm_step">何拍ごとに押す？</string>
+    <string name="rhythm_beats">%1$d拍</string>
+    <string name="rhythm_interval">%1$s秒ごとに8回</string>
+    <string name="rhythm_guide">4拍のカウントの後、丸が中央の輪に重なるたびにタップします。スペースキーでも押せます。</string>
+    <string name="rhythm_start">練習を始める</string>
+    <string name="rhythm_local">音は出ません。結果は保存しません。</string>
+    <string name="rhythm_back">計測画面に戻る</string>
+    <string name="rhythm_busy">記録やファイルの操作が終わってから練習してください。</string>
+    <string name="rhythm_count">あと%1$d拍</string>
+    <string name="rhythm_progress">%1$d / 8 回</string>
+    <string name="rhythm_tap">タップ</string>
+    <string name="rhythm_stop">中断する</string>
+    <string name="rhythm_cancelled">練習を中断しました。今回は採点していません。</string>
+    <string name="rhythm_late">表示か入力が遅れたため、採点を中止しました。</string>
+    <string name="rhythm_result">練習結果</string>
+    <string name="rhythm_plan">%1$d BPM　%2$d拍ごと</string>
+    <string name="rhythm_score">%1$s点</string>
+    <string name="rhythm_combo">最大コンボ　%1$d回</string>
+    <string name="rhythm_extra">判定に使わなかったタップ　%1$d回</string>
+    <string name="rhythm_retry">もう一度</string>
+    <string name="rhythm_change">テンポや間隔を変える</string>
+    <string name="rhythm_timing">タップのずれ</string>
+    <string name="rhythm_early">%1$d ms 早い</string>
+    <string name="rhythm_after">%1$d ms 遅い</string>
+    <string name="rhythm_on_time">ずれなし</string>
+    <string name="rhythm_no_hit">範囲内の入力なし</string>
+    <string name="rhythm_detail">%1$d　%2$s　%3$s</string>
+    <string name="rhythm_note">仮の基準でタップのタイミングだけを採点します。スキーの技術は評価しません。</string>
+    <string name="rhythm_rules">ずれが間隔の5％以内なら PERFECT（100点）、10％以内なら GREAT（80点）、20％以内なら GOOD（50点）です。範囲内に入力がない回は MISS（0点）で、コンボが途切れます。8回の平均が得点です。</string>
+</resources>
