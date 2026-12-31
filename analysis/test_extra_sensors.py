@@ -86,6 +86,8 @@ class AdditionalSensors(unittest.TestCase):
         report, svg = analyze(data, [GYRO], start=3, span=1, width=1)
         self.assertTrue(report["review"])
         self.assertEqual(report["streams"][GYRO]["bias"]["window"]["samples"], 2)
+        self.assertIn("記録全体 推定値あり 3 件", svg)
+        self.assertIn("推定値なし 1 件", svg)
         self.assertNotIn('stroke-dasharray="3 4"', svg)
         _, boundary = analyze(data, [GYRO], start=2, span=2, width=1)
         self.assertIn('stroke-dasharray="3 4"', boundary)

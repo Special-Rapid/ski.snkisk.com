@@ -38,6 +38,19 @@ def remap(source):
 
 
 class WaveformTests(unittest.TestCase):
+    def test_measurement_gap_counts_are_independent_of_receipt_delay(self):
+        for interval, delay, gaps in ((20 * MS, 500 * MS, 0), (250 * MS, 0, 0), (250 * MS + 1, 0, 1)):
+            with self.subTest(interval=interval, delay=delay):
+                rows = [(0, 0, XYZ), (interval, interval + delay, XYZ)]
+                report, svg = waveform.analyze(make({"gyroscope": rows}))
+                channel = report["streams"]["gyroscope"]
+                self.assertEqual(channel["max_delay_ns"], delay)
+                self.assertEqual(channel["gaps"], gaps)
+                self.assertEqual(report["review"], bool(gaps))
+                self.assertIn(f"測定間隔 250 ms超 {gaps} 回", svg)
+                labels = [node.text for node in ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}text")]
+                self.assertTrue(any("受信の遅れ" in text and "summary.json" in text for text in labels))
+
     def test_extrema_and_original_order_survive_one_column(self):
         rows = [(i * MS, i * MS, (x, -x, 1)) for i, x in enumerate((0, 9, 2, -7, 1))]
         report, svg = waveform.analyze(make({"gravity": rows}), width=1)
@@ -73,6 +86,9 @@ class WaveformTests(unittest.TestCase):
         self.assertEqual((summary["min_delay_ns"], summary["max_delay_ns"]), (-MS, 0))
         self.assertEqual(summary["window"]["samples"], 1)
         self.assertEqual(report["streams"]["gyroscope"]["window"]["axes"], {})
+        self.assertIn("表示区間 1 件", svg)
+        self.assertIn("表示区間 0 件", svg)
+        self.assertRegex(svg, r"記録全体 2 件\s+測定間隔 250 ms超 1 回")
         self.assertIn("この時間帯には測定値がありません", svg)
         with self.assertRaises(TimelineError):
             waveform.analyze(make(data), start=2, span=1)

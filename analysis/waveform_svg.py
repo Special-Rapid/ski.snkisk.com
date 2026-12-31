@@ -91,11 +91,13 @@ def render(report, traces):
     ticks = tuple(tick_labels(start, end))
     channels = list(traces.items())
     height = 148 + sum(128 + LANE * max(1, len(t.columns)) for _, t in channels) + 68
+    delay_note = "受信の遅れは同じフォルダーの summary.json で確認できます。"
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="{height}" '
         f'viewBox="0 0 1280 {height}" role="img" aria-labelledby="title desc" xml:lang="ja">',
         '<title id="title">Ski Motion センサー波形</title>',
-        '<desc id="desc">選択したセンサーの測定値です。横軸は記録開始からの経過時間です。</desc>',
+        '<desc id="desc">選択したセンサーの測定値です。横軸は記録開始からの経過時間です。'
+        f'測定間隔は記録全体で集計します。{delay_note}</desc>',
         f'<rect width="1280" height="{height}" fill="#f4f8fa"/>',
         '<g font-family="Hiragino Sans, Noto Sans CJK JP, sans-serif">',
         label(44, 42, "SKI MOTION", 18, COLORS[0], 700),
@@ -111,18 +113,20 @@ def render(report, traces):
         chart = top + 68
         bottom = chart + LANE * max(1, len(trace.columns))
         threshold = "10 秒" if "reference_elapsed_ns" in report else "250 ms"
-        stats = (f"表示 {trace.in_view:,} 件　　全体 {trace.samples:,} 件　　{threshold}超 {trace.gaps:,} 回"
-                 f"　　欠番 {trace.missing:,} 件　　受信先行 {trace.early:,} 件")
         if trace.bias:
-            stats = (f"表示 {trace.in_view:,} 件　　推定値あり {trace.samples:,} 件"
-                     f"　　推定値なし {trace.unavailable:,} 件")
+            stats = f"推定値あり {trace.samples:,} 件　　推定値なし {trace.unavailable:,} 件"
+        else:
+            stats = (f"{trace.samples:,} 件　　測定間隔 {threshold}超 {trace.gaps:,} 回"
+                     f"　　欠番 {trace.missing:,} 件　　受信先行 {trace.early:,} 件")
         if trace.flagged:
             stats += f"　　元の時刻警告 {trace.flagged:,} 件"
         warning = trace.flagged or trace.gaps or trace.missing or trace.early or trace.unavailable or not trace.in_view
         out.extend([
             f'<rect x="24" y="{top}" width="1232" height="{bottom - top + 44}" fill="#fff"/>',
-            label(44, top + 40, NAMES[name] + "   " + UNITS[trace.unit], 22, INK, 600),
-            label(1230, top + 40, stats, 15, COLORS[2] if warning else MUTE, 500, "end"),
+            label(44, top + 29, NAMES[name] + "   " + UNITS[trace.unit], 22, INK, 600),
+            label(1230, top + 29, f"表示区間 {trace.in_view:,} 件", 16,
+                  MUTE if trace.in_view else COLORS[2], 500, "end"),
+            label(44, top + 53, "記録全体 " + stats, 15, COLORS[2] if warning else MUTE, 500),
         ])
         for a, b in report["visible_pauses_ns"]:
             x = LEFT + SPAN * (a - start) / (end - start)
@@ -167,6 +171,7 @@ def render(report, traces):
         top = bottom + 60
     note = ("灰色の帯は一時停止、オレンジの縦線は欠測か欠番です。" if report["visible_pauses_ns"]
             else "欠測区間は補間していません。")
-    out.append(label(44, height - 31, note + "動作の特徴を含むため、非公開で保管してください。", 16, MUTE))
+    out.append(label(44, height - 49, delay_note, 16, MUTE))
+    out.append(label(44, height - 22, note + "動作の特徴を含むため、非公開で保管してください。", 16, MUTE))
     out.append("</g></svg>")
     return "\n".join(out) + "\n"
