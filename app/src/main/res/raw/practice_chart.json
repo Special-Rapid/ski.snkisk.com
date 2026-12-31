@@ -1,0 +1,22 @@
+{
+  "format": "ski-chart-v1",
+  "sections": [
+    {
+      "bpm": 120,
+      "beats": 2,
+      "targets": 8,
+      "turn": "middle",
+      "first": "left"
+    },
+    {
+      "rest_ms": 2500
+    },
+    {
+      "bpm": 90,
+      "beats": 1,
+      "targets": 4,
+      "turn": "short",
+      "first": "right"
+    }
+  ]
+}

@@ -133,6 +133,7 @@ class PracticeActivity : PracticeScreen() {
         label(getString(R.string.rhythm_guide))
         button(R.string.rhythm_start, true) { start() }
         label(getString(R.string.practice_local), 14)
+        button(R.string.chart_entry) { startActivity(Intent(this, ChartActivity::class.java)) }
         button(R.string.practice_history) {
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(this, PracticeHistoryActivity::class.java), 1)
