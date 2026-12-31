@@ -4,6 +4,12 @@
 
 Ski Motion aims to turn real ski turns into rhythm practice on Android and iOS. The **indoor motion loggers** work offline and store data on the device. Both apps let you export recordings as ZIP files. Location is optional and starts off for each recording on both platforms.
 
+## Try the rhythm prototype
+
+While seated, open [室内でリズム練習](app/README.md#indoor-rhythm-practice) from the idle Android recorder. Choose a tempo and an interval. After the four-beat count, tap as each dot crosses the centre ring. Review eight timing offsets, a score and the longest combo. The exercise is silent. It saves no results and discards interrupted attempts.
+
+On a computer, use [reviewed transitions](analysis/README.md#try-a-rhythm-score-on-a-reviewed-recording) to check personal timing consistency and alignment with a specified beat separately. The provisional scoring rules do not assess skiing ability.
+
 ## Android
 
 Use JDK 17, Android SDK 36 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK directory.
@@ -145,6 +151,6 @@ Exit code `1` is expected for an interrupted recording. Look for `recovery.statu
 
 [Android implementation and format](app/README.md) · [iOS capture and export](ios/README.md) · [Project](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
 
-Work continues on [Android screen-off tests on real phones](https://github.com/Special-Rapid/ski.snkisk.com/issues/2), [paired iPhone recordings](https://github.com/Special-Rapid/ski.snkisk.com/issues/3) and [turn detection](https://github.com/Special-Rapid/ski.snkisk.com/issues/4). The prototype does not score runs or support on-slope use.
+Work continues on [Android screen-off tests on real phones](https://github.com/Special-Rapid/ski.snkisk.com/issues/2), [paired iPhone recordings](https://github.com/Special-Rapid/ski.snkisk.com/issues/3) and [turn detection](https://github.com/Special-Rapid/ski.snkisk.com/issues/4). The prototype does not assess skiing ability or support on-slope use.
 
 [Check and replay motion logs](analysis/README.md) locally. The cross-platform checks so far use synthetic data.

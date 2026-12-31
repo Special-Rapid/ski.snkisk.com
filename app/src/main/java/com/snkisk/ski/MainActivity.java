@@ -33,7 +33,7 @@ public final class MainActivity extends Activity {
     private Switch screenOff;
     private TravelOption travel;
     private TextView title, message, hint, historyTitle, sensorTitle;
-    private Button profileButton, sensorCheck, marker;
+    private Button profileButton, sensorCheck, marker, practice;
     private RecordingHeader recordingHeader;
     private TextView markerInfo, height, ambientStatus, sensorNotice;
     private AmbientSelection ambient = new AmbientSelection(), restoredAmbient;
@@ -161,6 +161,14 @@ public final class MainActivity extends Activity {
         settings = button(page, "通知設定を開く", v -> startActivity(
                 new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
+        practice = button(page, getString(R.string.rhythm_entry), v -> {
+            if (resumed && control.getState().getCanBegin() && waitingForGrant == null
+                    && startAfterGrant == null && !travel.getAwaitingDecision())
+                startActivity(new Intent(this, PracticeActivity.class));
+        });
+        practice.setBackgroundColor(0xffd9eeec);
+        practice.setTextColor(TEAL);
+        practice.setMinHeight(dp(48));
         monitor = new DeviceMonitor(label("端末の状態を確認中", 14, INK),
                 label("", 14, INK), INK, RED);
         trial = new SensorTrialDialog(this, () -> resumed && !isFinishing() && !isDestroyed()
@@ -314,7 +322,7 @@ public final class MainActivity extends Activity {
                 : recheckRequired ? getString(R.string.sensors_retry) : "記録を開始");
         boolean canAct = notice == 0 || recheckRequired;
         action.setBackgroundColor(active ? RED : canAct ? TEAL : 0xff546b78);
-        action.setEnabled(canAct && !state.getFilesBusy()
+        action.setEnabled(canAct && !state.getFilesBusy() && state.getPracticeId() == null
                 && state.getPhase() != Phase.STARTING && state.getPhase() != Phase.STOPPING);
     }
 
@@ -414,6 +422,7 @@ public final class MainActivity extends Activity {
                 ? R.string.resume_recording : R.string.pause_recording);
         pause.setEnabled(recording || paused);
         sensorCheck.setVisibility(active ? View.GONE : View.VISIBLE);
+        practice.setVisibility(state.getCanBegin() ? View.VISIBLE : View.GONE);
         if (active) {
             trial.dismiss();
             profile = state.getProfile();

@@ -62,10 +62,12 @@ data class RecordingState(
     val removing: Boolean = false,
     val savingMotion: Boolean = false,
     val ambient: AmbientSelection = AmbientSelection(),
-    val stopSource: StopSource? = null
+    val stopSource: StopSource? = null,
+    val practiceId: String? = null
 ) {
     val active get() = phase != Phase.IDLE && phase != Phase.FINISHED
     val filesBusy get() = removing || savingMotion
+    val canBegin get() = !active && !filesBusy && practiceId == null
 }
 
 /** Main-thread only. A late notification must never stop a subsequent run. */
@@ -85,8 +87,19 @@ class RecordingControl {
 
     fun remove(callback: Consumer<RecordingState>) { observers.remove(callback) }
 
+    internal fun beginPractice(): String? {
+        if (!state.canBegin) return null
+        val id = UUID.randomUUID().toString()
+        state = state.copy(practiceId = id)
+        return id
+    }
+
+    internal fun endPractice(id: String) {
+        if (state.practiceId == id) state = state.copy(practiceId = null)
+    }
+
     fun beginMotionSave(): Boolean {
-        if (state.active || state.filesBusy) return false
+        if (!state.canBegin) return false
         state = state.copy(savingMotion = true)
         return true
     }
@@ -96,7 +109,7 @@ class RecordingControl {
     }
 
     fun beginRemoval(): Boolean {
-        if (state.active || state.filesBusy) return false
+        if (!state.canBegin) return false
         state = state.copy(removing = true)
         return true
     }
@@ -109,7 +122,7 @@ class RecordingControl {
 
     fun begin(screenOff: Boolean, profile: CaptureProfile = CaptureProfile(),
               travelRequested: Boolean = false, ambient: AmbientSelection = AmbientSelection()): String? {
-        if (state.active || state.filesBusy) return null
+        if (!state.canBegin) return null
         writeMarker = null
         val id = UUID.randomUUID().toString()
         state = RecordingState(id, screenOff, Phase.STARTING, profile = profile,

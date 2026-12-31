@@ -4,6 +4,12 @@
 
 実際のスキーのターンでリズム練習をする、Android・iOS向けのプロジェクトです。両OSの**室内検証用の記録アプリ**はオフラインで動きを端末内に保存します。計測ごとにZIPで取り出せます。どちらも位置情報の利用は任意で、記録ごとにオフに戻ります。
 
+## リズムを試す
+
+Androidの計測画面で「[室内でリズム練習](app/README.md#indoor-rhythm-practice)」を選びます。座ったままテンポと間隔を選び、4拍のカウントの後、丸が中央の輪に重なるたびにタップします。8回分のずれ、点数、最大コンボを確認できます。音は出ません。結果は保存せず、中断した回には点数を付けません。
+
+PCでは、[確認済みの切り替え](analysis/README.md#try-a-rhythm-score-on-a-reviewed-recording)を使って、自分のリズムの安定性と指定した拍への一致度を別々に試せます。どちらも仮の基準です。スキーの技術は評価しません。
+
 ## Android
 
 JDK 17、Android SDK 36、Build Tools 35.0.0を用意し、ANDROID_HOMEにSDKの場所を指定します。
@@ -149,6 +155,6 @@ python3 -B analysis/recover_motion.py /path/to/session.zip --stream gyroscope --
 
 [Androidの設計と保存形式](app/README.md) · [iOSのセンサー取得と書き出し](ios/README.md) · [開発計画](https://github.com/users/Special-Rapid/projects/8) · [MIT](LICENSE)
 
-[Androidの実機検証](https://github.com/Special-Rapid/ski.snkisk.com/issues/2)、[iPhoneとの同時計測](https://github.com/Special-Rapid/ski.snkisk.com/issues/3)、[ターン検出の検証](https://github.com/Special-Rapid/ski.snkisk.com/issues/4)を進めています。滑走中の使用と採点は未対応です。
+[Androidの実機検証](https://github.com/Special-Rapid/ski.snkisk.com/issues/2)、[iPhoneとの同時計測](https://github.com/Special-Rapid/ski.snkisk.com/issues/3)、[ターン検出の検証](https://github.com/Special-Rapid/ski.snkisk.com/issues/4)を進めています。滑走中の使用とスキー技能の採点には対応していません。
 
 [記録の検証・再生ツール](analysis/README.md)で、取得頻度と受信の遅れを調べ、センサーごとにログを再生できます。両OSの比較は合成データで確認しています。
