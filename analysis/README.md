@@ -780,6 +780,26 @@ Only the specified targets count. The inclusive 20% bands of different sections 
 
 Omit `--text` for JSON with individual **recorded times** and signed timing errors in nanoseconds. Negative means early. `unmatched_transitions` counts unused marks between a section's first and last band edges, including the edges. `outside_sections` counts all other marks outside these spans. Neither count adds points. Exit 0 indicates success. Invalid inputs and file errors exit with 2. This preview and comparison do not control a phone or provide instructions while skiing.
 
+#### Start from your own intervals
+
+Use [suggest_chart.py](suggest_chart.py) on independently reviewed transitions. Check the candidates before choosing. Their numbers refer **only** to the ordered turn windows in this report. They include windows with too few transitions. Do not reuse numbers from a different review.
+
+```sh
+python3 -B analysis/suggest_chart.py verified/windows.csv verified/reference.csv --text
+python3 -B analysis/suggest_chart.py verified/windows.csv verified/reference.csv --select 2 1 --targets 4 --rest-ms 3500 > selected.json
+python3 -B analysis/ski_chart.py preview selected.json --text
+```
+
+The second command assumes candidates 2 and 1 are both usable and that the destination is new. It schedules four targets at each suggested interval, with a fresh 3.5-second rest. The default is eight targets per section and 2500 ms of rest between sections. Use zero for no rest.
+
+Use each of `--select`, `--targets` and `--rest-ms` at most once. Put all candidate numbers after the same `--select`. Repeating a number repeats that practice section. The whole output must fit the chart limits. Review and edit it locally before use. Never redirect to an input or to an existing file you want to keep.
+
+Each turn window needs at least three intervals, with a median from 250 ms to 12 s inclusive. Pauses, safety stops and other windows never contribute a gap. The report includes the median and maximum absolute deviations from the median. Check these even if the suggested interval matches well. A regular grid can misrepresent an irregular pattern.
+
+For each candidate the tool finds the integer tempo (40–240 BPM) and target interval (1–8 beats) with the least absolute period error. Ties prefer the tempo closest to 120 BPM, then fewer beats, then the lower tempo. In the default JSON report, positive `difference_ns` means the proposed interval is longer. Treat this as a mathematical approximation only.
+
+Only `--select` emits a chart. It retains the selected order and tempo settings, with new target counts and rest lengths. It omits input times, direction, review numbers and original counts. No file is sent or shared. A derived rhythm can still be identifying. A comparison to its own source is a self-check and cannot establish independent accuracy. Invalid selection or input returns 2 with no chart.
+
 ### Compare two detectors on the same recording
 
 Use one unchanged ZIP and its completed [independent review](#prepare-an-independent-review). Keep the original `source.txt`, `intervals.csv` and `marks.csv` together. Choose the same tolerance before running either detector. This Android example uses a tolerance of 150 ms.
