@@ -1,6 +1,7 @@
 package com.snkisk.ski;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.Manifest;
@@ -13,12 +14,16 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
+import java.lang.ref.WeakReference;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 
 public final class MainActivity extends Activity {
     private static final ExecutorService IO = SessionHistory.io;
+    private static final StandardExport EXPORT = new StandardExport(IO);
+    private final Map<String, Button> exportButtons = new LinkedHashMap<>();
+    private final Runnable exportObserver = this::renderExport;
     private final Map<Integer,TextView> rows = new LinkedHashMap<>();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final RecordingControl control = RecordingService.control;
@@ -41,8 +46,7 @@ public final class MainActivity extends Activity {
     private Bundle restoredPreset;
     private boolean notificationDenied;
     private int historyEpoch;
-    private String selected;
-    private boolean includeTravel;
+    private StandardExport.Request picker;
     private android.app.AlertDialog exportChoice;
     private static final int INK = 0xff102e43, TEAL = 0xff00665f, RED = 0xffa52c19;
 
@@ -75,8 +79,9 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         if (saved != null) {
-            selected = saved.getString("selected");
-            includeTravel = selected != null && saved.getBoolean("includeTravel");
+            String source = saved.getString("selected");
+            if (source != null) picker = EXPORT.restore(saved.getInt("exportCode", 1),
+                    source, saved.getBoolean("includeTravel"));
             CaptureProfile restored = CaptureProfile.decode(saved.getString("profile"));
             if (restored != null) profile = restored;
             waitingForGrant = CaptureProfile.decode(saved.getString("pendingProfile"));
@@ -184,7 +189,8 @@ public final class MainActivity extends Activity {
             row.addView(value);
             rows.put(motion.getType(), value);
         }
-        historyTitle = label("記録履歴", 20, INK);
+        historyTitle = label(getString(R.string.history_title), 20, INK);
+        historyTitle.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         history = new LinearLayout(this);
         history.setOrientation(LinearLayout.VERTICAL);
         page.addView(history);
@@ -192,11 +198,13 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
+        EXPORT.observe(exportObserver);
         control.observe(observer);
         monitor.start();
     }
 
     @Override protected void onStop() {
+        EXPORT.remove(exportObserver);
         monitor.stop();
         control.remove(observer);
         if (waitingForGrant == null && startAfterGrant == null) travel.leave();
@@ -269,6 +277,7 @@ public final class MainActivity extends Activity {
         editor.dismiss();
         travel.dismiss();
         if (exportChoice != null) exportChoice.dismiss();
+        if (isFinishing() && picker != null) EXPORT.cancel(picker);
         super.onDestroy();
     }
 
@@ -520,6 +529,7 @@ public final class MainActivity extends Activity {
             java.util.List<SessionHistory.Entry> entries = SessionHistory.entries(getFilesDir(), getNoBackupFilesDir());
             ui.post(() -> {
                 if (isDestroyed() || epoch != historyEpoch || control.getState().getActive()) return;
+                exportButtons.clear();
                 history.removeAllViews();
                 if (!cleaned) {
                     TextView pending = new TextView(this);
@@ -534,6 +544,7 @@ public final class MainActivity extends Activity {
                     history.addView(empty);
                 }
                 entries.forEach(this::historyRow);
+                renderExport();
             });
         });
     }
@@ -572,8 +583,7 @@ public final class MainActivity extends Activity {
         summary.setTextSize(16);
         summary.setPadding(0, entry.getTitle() == null ? dp(18) : 0, 0, 0);
         history.addView(summary);
-        boolean stack = getResources().getConfiguration().fontScale > 1.3f ||
-                getResources().getConfiguration().screenWidthDp < 360;
+        boolean stack = stackHistoryActions();
         LinearLayout details = new LinearLayout(this);
         details.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         history.addView(details);
@@ -612,33 +622,60 @@ public final class MainActivity extends Activity {
             edit.setTextColor(TEAL);
         }
         Button export = button(actions, getString(R.string.export_action), v -> {
-            if (selected != null || control.getState().getActive()) return;
+            if (EXPORT.getCurrent() != null || control.getState().getActive()) return;
             if (exportChoice != null && exportChoice.isShowing()) return;
             String record = stamp + "\n" + state + duration;
             exportChoice = StandardExportDialog.show(this, session, record, gps -> chooseDestination(name, gps));
         });
-        export.setContentDescription(stamp + "　" + getString(R.string.export_action));
+        export.setTag(stamp);
+        exportButtons.put(name, export);
         if (!stack && edit != null) pair(edit, export);
     }
 
+    private boolean stackHistoryActions() {
+        return getResources().getConfiguration().fontScale > 1.3f ||
+                getResources().getConfiguration().screenWidthDp < 360;
+    }
+
+    // History reads share the writer's queue. Update the visible rows without waiting for a refresh.
+    private void renderExport() {
+        StandardExport.Request request = EXPORT.getCurrent();
+        boolean busy = request != null;
+        if (busy && exportChoice != null) exportChoice.dismiss();
+        int status = EXPORT.getWriting() ? R.string.export_busy : R.string.export_picking;
+        String heading = getString(R.string.history_title);
+        String separator = stackHistoryActions() ? "\n" : "　";
+        historyTitle.setText(busy ? heading + separator + getString(status) : heading);
+        exportButtons.forEach((name, button) -> {
+            boolean target = busy && name.equals(request.getSource());
+            button.setText(target ? status : R.string.export_action);
+            button.setContentDescription(button.getTag() + "　" + button.getText());
+            button.setEnabled(!busy);
+            button.setBackgroundColor(busy ? 0xff546b78 : TEAL);
+        });
+    }
+
     private void chooseDestination(String name, boolean withTravel) {
-        if (selected != null || control.getState().getActive()) return;
-        selected = name;
-        includeTravel = withTravel;
+        if (picker != null || control.getState().getActive()) return;
+        picker = EXPORT.choose(name, withTravel);
+        if (picker == null) return;
         try {
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
-                    .putExtra(Intent.EXTRA_TITLE, name + (withTravel ? "-gps.zip" : ".zip")), 1);
+                    .putExtra(Intent.EXTRA_TITLE, name + (withTravel ? "-gps.zip" : ".zip")), picker.getCode());
         } catch (RuntimeException unavailable) {
-            selected = null;
-            includeTravel = false;
+            EXPORT.cancel(picker);
+            picker = null;
             reportExport(control.getState(), getString(R.string.export_unavailable), RED);
         }
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
-        out.putString("selected", selected);
-        if (selected != null) out.putBoolean("includeTravel", includeTravel);
+        if (picker != null) {
+            out.putString("selected", picker.getSource());
+            out.putBoolean("includeTravel", picker.getIncludeTravel());
+            out.putInt("exportCode", picker.getCode());
+        }
         out.putString("profile", profile.encode());
         if (waitingForGrant != null) out.putString("pendingProfile", waitingForGrant.encode());
         CaptureProfile draft = editor.draft();
@@ -653,44 +690,50 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (code != 1) return;
-        String source = selected;
-        boolean withTravel = includeTravel;
-        selected = null;
-        includeTravel = false;
-        if (result != RESULT_OK || source == null || data == null || data.getData() == null) return;
+        if (picker == null || code != picker.getCode() || isDestroyed()) return;
+        StandardExport.Request request = picker;
+        picker = null;
+        if (request != EXPORT.getCurrent() || EXPORT.getWriting()) return;
+        if (result != RESULT_OK || data == null || data.getData() == null) {
+            EXPORT.cancel(request);
+            if (result == RESULT_OK) reportExport(control.getState(), getString(R.string.export_failed), RED);
+            return;
+        }
         Uri target = data.getData();
-        Path dir = getFilesDir().toPath().resolve(source);
+        Context context = getApplicationContext();
+        WeakReference<MainActivity> owner = new WeakReference<>(this);
         RecordingState atExport = control.getState();
-        if (!atExport.getActive()) message.setText(R.string.export_writing);
-        IO.execute(() -> {
-            try {
-                boolean writable = checkUriPermission(target, android.os.Process.myPid(),
-                        android.os.Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                        == PackageManager.PERMISSION_GRANTED;
-                if (!ExportTarget.accepts(target.getScheme(), target.getAuthority(),
-                        DocumentsContract.isDocumentUri(this, target), writable)) {
-                    throw new IOException("Expected a writable document");
-                }
-                // A recording may have been removed while the document picker was open.
-                if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
-                    throw new IOException("Recording no longer available");
-                }
-                try (OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
-                    if (out == null) throw new IOException();
-                    MotionArchive.write(dir, out, withTravel);
-                }
-                reportExport(atExport, getString(R.string.export_saved), TEAL);
-            } catch (IOException | RuntimeException e) {
-                reportExport(atExport, getString(R.string.export_failed), RED);
+        if (!atExport.getActive() && !atExport.getFilesBusy()) message.setText(R.string.export_writing);
+        EXPORT.write(request, ui::post, () -> {
+            Path dir = context.getFilesDir().toPath().resolve(request.getSource());
+            boolean writable = context.checkUriPermission(target, android.os.Process.myPid(),
+                    android.os.Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    == PackageManager.PERMISSION_GRANTED;
+            if (!ExportTarget.accepts(target.getScheme(), target.getAuthority(),
+                    DocumentsContract.isDocumentUri(context, target), writable)) {
+                throw new IOException("Expected a writable document");
             }
+            // A recording may have been removed while the document picker was open.
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Recording no longer available");
+            }
+            try (OutputStream out = context.getContentResolver().openOutputStream(target, "wt")) {
+                if (out == null) throw new IOException();
+                MotionArchive.write(dir, out, request.getIncludeTravel());
+            }
+        }, saved -> {
+            MainActivity activity = owner.get();
+            String resultText = context.getString(saved ? R.string.export_saved : R.string.export_failed);
+            if (activity == null) Toast.makeText(context, resultText, Toast.LENGTH_LONG).show();
+            else activity.reportExport(atExport, resultText, saved ? TEAL : RED);
         });
     }
 
     private void reportExport(RecordingState atExport, String result, int color) {
         ui.post(() -> {
             // An earlier export can finish after a new recording starts.
-            if (isDestroyed() || atExport != control.getState() || atExport.getActive()) {
+            if (isDestroyed() || atExport != control.getState() || atExport.getActive()
+                    || atExport.getFilesBusy() || EXPORT.getCurrent() != null) {
                 Toast.makeText(getApplicationContext(), result, Toast.LENGTH_LONG).show();
                 return;
             }

@@ -195,6 +195,10 @@ From 記録品質を見る, choose 動きの波形を見る. This option appears
 
 ## Standard ZIP contents
 
+Choose ZIPを保存 in history. The [standard export state](src/main/java/com/snkisk/ski/StandardExport.kt) allows one standard or GPS-inclusive export at a time across activities in this process. History shows the current step while the document picker is open and while the selected ZIP is being written. You can still start a recording. The original session stays on the phone.
+
+Canceling the picker releases the selection. File operations use the same queue as history edits and removal. The app reports success only after closing the output. A provider failure or process exit can leave an incomplete document. Check the copy before deleting the original. To retry, select the session again and choose a new destination. The app does not resume interrupted writes automatically.
+
 The [standard export](src/main/java/com/snkisk/ski/MotionArchive.kt) copies only the twelve supported sensor streams present in the recording and the recording files described above, including saved annotations. It omits unknown files and subdirectories, even for an interrupted session. An absent end marker produces an `unclean` marker in the ZIP only. A recognized entry that is not a regular file fails the export so it can be retried.
 
 This archive contains precise motion, session identifiers, original clock readings, device status and any annotation history. Keep it private. Any future optional source needs a separate file and an explicit review of what can be shared.
