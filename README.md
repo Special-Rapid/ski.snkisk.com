@@ -6,7 +6,9 @@ Ski Motion aims to turn real ski turns into rhythm practice on Android and iOS. 
 
 ## Try the rhythm prototype
 
-While seated, open [室内でリズム練習](app/README.md#indoor-rhythm-practice) from the idle Android recorder. Choose a tempo and an interval. After the four-beat count, tap as each dot crosses the centre ring. Review eight timing offsets, a score and the longest combo. The exercise is silent. It saves no results and discards interrupted attempts.
+While seated, open [室内でリズム練習](app/README.md#indoor-rhythm-practice) from the idle Android recorder. Choose a tempo and an interval. After the four-beat count, tap as each dot crosses the centre ring. Review eight timing offsets, a score and the longest combo. The exercise is silent and discards interrupted attempts.
+
+Choose **この結果を保存** to keep a result on this device. Open **保存した練習** to review it or reuse its settings. Practice history holds up to 50 results and never removes older ones automatically.
 
 On a computer, use [reviewed transitions](analysis/README.md#try-a-rhythm-score-on-a-reviewed-recording) to check personal timing consistency and alignment with a specified beat separately. The provisional scoring rules do not assess skiing ability.
 

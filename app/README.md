@@ -27,7 +27,15 @@ Choose **室内でリズム練習** on the idle recorder and stay seated. Pick 6
 
 Display and input share the uptime clock. Touch and key presses use the down event, and accessibility clicks use their delivery time. A frame gap or event delay over 250 ms cancels the exercise. A final grace period of 250 ms allows queued input to arrive without extending the last band. This limit does not calibrate display or touch latency.
 
-The main-thread RecordingControl grants one practice ID only while idle and free of file operations. It excludes new recordings, removal and motion saves until the holder releases the same ID. A paused recording still owns the recorder. Leaving the screen, losing focus or stopping early cancels without a score. A completed result lives in memory until the next attempt, a change of settings or exit.
+The main-thread RecordingControl grants one practice ID only while idle and free of file operations. It excludes new recordings, removal and motion saves until the holder releases the same ID. A paused recording still owns the recorder. Leaving the screen, losing focus or stopping early cancels without a score. An unsaved result lives in memory until the next attempt, a change of settings or exit.
+
+### Keep a practice result
+
+Choose **この結果を保存** on a completed round. Open **保存した練習** from practice setup to see the newest first. Choose a result to review each offset, then **この条件を選ぶ** to return to setup without starting. Use **この結果を削除** and confirm to remove just that result. At 50 entries, the app offers a shortcut to remove a result before retrying the pending save. No existing result expires automatically.
+
+[PracticeHistory](src/main/java/com/snkisk/ski/PracticeHistory.kt) stores one private file under `noBackupFilesDir/rhythm`, separate from recordings, ZIP exports and Android backup. Format 1 records the rule name (`rhythm-v1`), a revision and up to 50 entries. Each contains a random attempt ID, tempo, interval, unmatched count and eight signed offsets in milliseconds multiplied by BPM (or a missing value). This preserves the original grade even at a rounding boundary. The app derives scores and combos on read. It stores no touch timestamps, session links, location or sensor readings in this file.
+
+The shared I/O queue serializes saves and deletions. A repeated save of an identical entry succeeds once. A different entry with the same ID or a stale revision fails. A deletion checks both the revision and the full entry. Even an empty history retains its revision. Changes use a synced temporary file and atomic replacement in the same directory. A bad checksum, an unsupported format or an unreadable file blocks writes. An older app can ignore this file without changing the recordings.
 
 ## Session lifetime
 

@@ -24,7 +24,21 @@ internal data class BeatPlan(val bpm: Int = 120, val beats: Int = 2) {
 
 internal enum class Grade(val points: Int) { PERFECT(100), GREAT(80), GOOD(50), MISS(0) }
 
-internal data class BeatHit(val grade: Grade, val errorMs: Int?)
+internal data class BeatHit(val grade: Grade, val errorMs: Int?, val units: Int?) {
+    companion object {
+        /** The displayed millisecond value can straddle a band edge at 90 BPM. */
+        fun evaluate(plan: BeatPlan, error: Int?): BeatHit {
+            require(error == null || error in -plan.tolerance..plan.tolerance)
+            val grade = when {
+                error == null -> Grade.MISS
+                abs(error) * 20 <= plan.period -> Grade.PERFECT
+                abs(error) * 10 <= plan.period -> Grade.GREAT
+                else -> Grade.GOOD
+            }
+            return BeatHit(grade, error?.let { (it.toDouble() / plan.bpm).roundToInt() }, error)
+        }
+    }
+}
 
 internal data class PracticeResult(val hits: List<BeatHit>, val unmatched: Int) {
     val score = hits.sumOf { it.grade.points }.toDouble() / hits.size
@@ -76,15 +90,7 @@ internal class RhythmRound(val plan: BeatPlan, private val startMs: Long) {
 
     /** Matches the provisional rhythm-v1 beat mode in analysis/judge_rhythm.py. */
     fun result(): PracticeResult {
-        val hits = errors.map { error ->
-            val grade = when {
-                error == null -> Grade.MISS
-                abs(error) * 20 <= plan.period -> Grade.PERFECT
-                abs(error) * 10 <= plan.period -> Grade.GREAT
-                else -> Grade.GOOD
-            }
-            BeatHit(grade, error?.let { (it.toDouble() / plan.bpm).roundToInt() })
-        }
+        val hits = errors.map { BeatHit.evaluate(plan, it) }
         return PracticeResult(hits, inputs - errors.count { it != null })
     }
 }
