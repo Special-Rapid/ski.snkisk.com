@@ -193,6 +193,7 @@ class IndependentChannel(unittest.TestCase):
             wave, svg = analyze(source)
             self.assertTrue(wave["review"])
             self.assertEqual(wave["streams"][GYRO]["native_warning_rows"], 1)
+            self.assertIn(f"測定間隔 250 ms超 {int('gap' in flag)} 回", svg)
             self.assertIn("元の時刻警告 1 件", svg)
             result = compare(android([500, 550]), source, GYRO, WINDOW, iphone_stream=GYRO)
             self.assertEqual(result["matched"], 2)

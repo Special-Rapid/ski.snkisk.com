@@ -68,12 +68,15 @@ class AltimeterTests(unittest.TestCase):
 
     def test_gap_threshold_and_warnings_apply_to_both_panels(self):
         exact = altitude((FIRST, "2,10100000000,10100000000,ok,-1 100"))
-        self.assertFalse(analyze(exact)[0]["review"])
+        report, svg = analyze(exact)
+        self.assertFalse(report["review"])
+        self.assertEqual(svg.count("測定間隔 10 秒超 0 回"), 2)
         for status, measured, received in (("gap", 10_100_000_001, 10_100_000_001),
                                             ("early_receipt", 120_000_000, 110_000_000)):
             data = altitude((FIRST, f"2,{measured},{received},{status},-1 101"), end={"timing_warnings": 1})
-            wave = analyze(data, width=1)[0]
+            wave, svg = analyze(data, width=1)
             self.assertTrue(wave["review"])
+            self.assertEqual(svg.count(f"測定間隔 10 秒超 {int(status == 'gap')} 回"), 2)
             for trace in wave["streams"].values():
                 self.assertEqual(trace["window"]["breaks"], 1)
                 self.assertEqual(trace["gaps"], int(status == "gap"))
