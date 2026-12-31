@@ -737,6 +737,49 @@ Each row identifies a distinct window by its exact start. Use elapsed seconds wi
 
 These bands have not been validated on snow. They only measure timing against a reference. Use the results after recording, away from active skiing.
 
+### Make a solo practice chart
+
+Use [ski_chart.py](ski_chart.py) for a finite sequence of targets, tempo changes and rests. It works offline and uses only the Python standard library. The JSON source contains relative timing rules. It has no recording ID, location, date, author or audio fields. Keep the chart, review inputs and scores private. Even a pattern of intervals can reveal details of a session.
+
+Use new file names when redirecting output. Shell redirection can truncate an existing file before the command starts. These commands print a new chart or report. They do not edit a source file in place.
+
+```sh
+python3 -B analysis/ski_chart.py example > practice.json
+python3 -B analysis/ski_chart.py preview practice.json --text
+python3 -B analysis/ski_chart.py edit practice.json replace 2 '{"rest_ms":5000}' > longer.json
+python3 -B analysis/ski_chart.py edit longer.json duplicate 3 > repeat.json
+python3 -B analysis/ski_chart.py preview repeat.json
+```
+
+The top-level object has exactly `format` (the string `ski-chart-v1`) and `sections` (an array). Numbers are JSON integers. Each section is one of the following.
+
+- Practice requires `bpm` from 40 to 240, `beats` from 1 to 8 per target and `targets` from 1 to 120. Optional `turn` is `any`, `long`, `middle` or `short`. Optional `first` is `any`, `left` or `right`. Left and right alternate from that side. Both hints default to `any` and do not affect scoring.
+- Rest has only `rest_ms` from 1 to 600000. It schedules no targets.
+
+Use 1 to 64 sections with 1 to 1024 total targets, at most one hour including rests and counts, and up to 65536 UTF-8 bytes. Unknown fields and duplicate keys are invalid. Each practice section starts with four beats of count-in. Target one lands at the end of the count. One full target interval after the last target the next section begins. The preview keeps exact fractions across sections, rounding to nanoseconds for JSON or milliseconds for text.
+
+`edit` takes the chart, an operation and a one-based section number including rests. Use `duplicate` to copy immediately after the selected section, `remove` to delete it or `move` with its new final position. For `insert` and `replace`, also pass a single section in JSON. Insert places it before the given section, or at the end for the section count plus one. The result must be a valid chart. You can also edit a copy in a text editor and check it with `preview`.
+
+#### Compare independent transitions with a chart
+
+For the example above, suppose the first target in section 1 occurs at two seconds of recorded time. A longer break moves the first target in section 3 to 18.125 seconds. Put these **independently established** origins in a separate `anchors.csv` file.
+
+```csv
+section,first_target_s
+1,2
+3,18.125
+```
+
+```sh
+python3 -B analysis/ski_chart.py score practice.json verified/windows.csv verified/reference.csv anchors.csv --text
+```
+
+Use the [same independently reviewed windows and transitions](#try-a-rhythm-score-on-a-reviewed-recording). All times are relative to the same recording. Each anchor must fall inside it, with at most nine decimal places in seconds. Omit a section without a known origin. Its targets become `UNKNOWN`. Do not anchor a rest. Recheck the section numbers after editing. The tool cannot establish whether the chart, origins and recording belong together. It never fits the grid to observed marks or shifts subsequent sections by the planned rest.
+
+Only the specified targets count. The inclusive 20% bands of different sections must be disjoint and ordered. The provisional `rhythm-v1` rules select the nearest mark per complete band, breaking ties toward the earlier mark. A target in a pause, safety stop or other excluded activity is `SKIP`. An unreviewed target, a target past the recording, or a band crossing the edge of a confirmed turn window is `UNKNOWN`. Both interrupt a combo without earning or losing points. Combos also reset on a new section or review window. The denominator excludes skipped and unknown targets.
+
+Omit `--text` for JSON with individual **recorded times** and signed timing errors in nanoseconds. Negative means early. `unmatched_transitions` counts unused marks between a section's first and last band edges, including the edges. `outside_sections` counts all other marks outside these spans. Neither count adds points. Exit 0 indicates success. Invalid inputs and file errors exit with 2. This preview and comparison do not control a phone or provide instructions while skiing.
+
 ### Compare two detectors on the same recording
 
 Use one unchanged ZIP and its completed [independent review](#prepare-an-independent-review). Keep the original `source.txt`, `intervals.csv` and `marks.csv` together. Choose the same tolerance before running either detector. This Android example uses a tolerance of 150 ms.
