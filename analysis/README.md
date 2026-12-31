@@ -709,6 +709,34 @@ The grid extends both ways by the target interval within that window only. Phase
 
 For example, switching every two seconds on a one-second grid can give zero phase error and a one-second interval error. A constant 125 ms delay can give zero interval error and a 125 ms phase error. Neither describes skiing ability, speed or live synchronization. Exit 0 returns a report. Exit 2 indicates invalid inputs or a file error.
 
+### Try a rhythm score on a reviewed recording
+
+Use `judge_rhythm.py` after reviewing **all** transitions in each `turns` window. Use the same files as above. Do not pass raw detector predictions as confirmed events. Mark missing or uncertain data as `unknown`, and mark deliberate breaks and safety interruptions. The tool cannot infer these boundaries, verify who supplied the labels or establish whether the two files belong together.
+
+```sh
+python3 -B analysis/judge_rhythm.py verified/windows.csv verified/reference.csv --text
+python3 -B analysis/judge_rhythm.py verified/windows.csv verified/reference.csv --chart chart.csv --text
+```
+
+Without a chart, each window needs at least three intervals. The reference period is their median, calculated independently in each window. Compare each interval with that median. Keeping a steady double period can produce a perfect self score even while missing half the target beats.
+
+For a beat score, supply a CSV like this one for a recording with reviewed turn windows beginning at 0 and 30 seconds. The example requires each window to include its listed beat. Choose each origin independently of the observed transitions.
+
+```csv
+window_start_s,beat_s,bpm,beats
+0,1,120,2
+30,30.5,90,3
+```
+
+Each row identifies a distinct window by its exact start. Use elapsed seconds with up to nine decimals, BPM from 1 to 400 with up to three decimals, and 1 to 64 beats per transition. The first row requests a transition every second, the second every two seconds. The grid extends in both directions from the specified beat, inside that window only. The next window starts with a fresh grid and combo. A missing row leaves the window unscored.
+
+- The prototype uses exact rational periods. A target needs its entire ±20% tolerance inside the half-open window. At the edge, the target is `UNKNOWN` even if there is a mark. Match a target to at most one transition and vice versa. Prefer the smallest absolute error, then the earlier transition. Unmatched transitions are counted separately, including marks near incomplete targets. They earn no points or penalties.
+- The provisional `rhythm-v1` rules award 100, 80 and 50 points for errors up to 5%, 10% and 20% of the period respectively (`PERFECT`, `GREAT`, `GOOD`). A larger self-interval error or a fully reviewed target with no match is a `MISS` worth zero. Each hit extends a combo. A miss or an unscored target ends the current streak. Neither speed, number of turns nor streak length adds a bonus.
+- The score is the mean over scored judgements, truncated to two decimal places. With none it is `null`. A window marked `safety`, `pause`, `stationary`, `walking`, `handling` or `lift` is `SKIP`. Unreviewed windows, insufficient intervals, missing grids and grids with no complete targets are `UNKNOWN`. Neither status costs points. Check `excluded_ns` for whole-window exclusions and `counts.UNKNOWN` for individual incomplete targets. Compare scores only with similar coverage and settings.
+- Omit `--text` for private JSON with settings, window summaries and per-judgement times. A positive error means the interval was longer or the transition later. Time estimates in the report can be fractional nanoseconds. Exit 0 includes valid but unscored results. Invalid inputs return 2 with no partial report.
+
+These bands have not been validated on snow. They only measure timing against a reference. Use the results after recording, away from active skiing.
+
 ### Compare two detectors on the same recording
 
 Use one unchanged ZIP and its completed [independent review](#prepare-an-independent-review). Keep the original `source.txt`, `intervals.csv` and `marks.csv` together. Choose the same tolerance before running either detector. This Android example uses a tolerance of 150 ms.
