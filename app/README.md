@@ -37,6 +37,16 @@ Choose **この結果を保存** on a completed round. Open **保存した練習
 
 The shared I/O queue serializes saves and deletions. A repeated save of an identical entry succeeds once. A different entry with the same ID or a stale revision fails. A deletion checks both the revision and the full entry. Even an empty history retains its revision. Changes use a synced temporary file and atomic replacement in the same directory. A bad checksum, an unsupported format or an unreadable file blocks writes. An older app can ignore this file without changing the recordings.
 
+### Solo chart timing
+
+[ChartReader](src/main/java/com/snkisk/ski/ChartReader.kt) accepts the [PC solo chart format](../analysis/README.md#make-a-solo-practice-chart). It reads up to 65,537 bytes to distinguish a full 64 KiB UTF-8 document from an oversized input, even if the provider reports no length. The parser handles only the two object shapes and scalar values in `ski-chart-v1`, rejects duplicate or unknown keys and never coerces strings or floats to integers.
+
+[SkiChart](src/main/java/com/snkisk/ski/SkiChart.kt) uses a common integer tick scale for all BPM values in the chart. A new section starts one full interval after the last target. Rest time and the next four-beat count follow the same clock. Preview times round to nanoseconds, with ties to even. Matching uses the original rational times. A chart's scheduled times are independent of the anchors supplied when scoring reviewed recordings on a computer.
+
+[ChartRound](src/main/java/com/snkisk/ski/ChartRound.kt) matches the closest tap to each target using the same bands and tie rule as the eight-tap exercise. The window of the first target opens before the count reaches zero. A tap outside the span from the first window opening to the last window closing is counted separately from extra taps inside that span. Neither affects points. Each section starts a new combo. The overall score averages all targets, truncated to two decimal places. A rest has no targets. Directions and turn types are hints only.
+
+An uninterrupted round runs through the last rest and allows up to 250 ms for queued input at the last window. Cancellation, a reversed frame clock or a delay over 250 ms discards the result. The calculation does not create a recording or write practice history.
+
 ## Session lifetime
 
 A user starts a recording from the visible activity. One start owns one app-private directory. The main thread serializes requests, tags each with an opaque run ID and accepts the first matching stop. An old notification cannot stop a new run. The activity observes progress only while visible. Recording never auto-restarts after process death.
