@@ -1,4 +1,9 @@
 <resources>
+    <string name="pause_recording">一時停止</string>
+    <string name="resume_recording">記録を再開</string>
+    <string name="finish_recording">記録を終了</string>
+    <string name="recording_pausing">一時停止の準備中</string>
+    <string name="recording_paused">一時停止中</string>
     <string name="pressure_waiting">気圧からの推定高低差　計測待ち</string>
     <string name="pressure_change">気圧からの推定高低差　%1$s m\n基準 %2$s　測定 %3$s\n天候や風で変わります。基準は最長5分で更新します。</string>
     <string name="export_action">ZIPを保存</string>
