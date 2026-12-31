@@ -29,6 +29,26 @@ class MotionArchiveTest {
         return files
     }
 
+    @Test fun onlyACompletedManualStopCanHaveAnOrigin() {
+        val reasons = listOf("stopped", "time_limit", "low_storage", "error",
+            "notifications_disabled", "interrupted", "overloaded")
+        for (reason in reasons) {
+            for (source in StopSource.entries + null) {
+                val session = Session(folder.root.toPath(), 0, Instant.EPOCH, true)
+                session.configure(mapOf("gyroscope" to "active"))
+                session.finish(reason, 100, Instant.EPOCH, source)
+                val dir = session.dir.toFile()
+                val saved = File(dir, "end.json").readText()
+                val end = JSONObject(saved)
+                assertEquals(if (reason == "low_storage") "interrupted" else reason, end.getString("reason"))
+                if (reason == "stopped" && source != null) {
+                    assertEquals(source.code, end.getString("stop_source"))
+                } else assertFalse(end.has("stop_source"))
+                assertEquals(saved, export(dir)["end.json"])
+            }
+        }
+    }
+
     @Test fun powerSnapshotsStayInStandardExportsWithOrWithoutTravel() {
         val profile = CaptureProfile(selection = MotionSelection.from(listOf(MotionSensors.GYROSCOPE)))
         val log = Session(folder.root.toPath(), 0L, Instant.EPOCH, true, profile)
@@ -49,11 +69,13 @@ class MotionArchiveTest {
         }
         log.event(100_000_000, "stopped")
         log.deviceStatus(100_000_000, true, status)
-        log.finish("stopped", 100_000_000, Instant.EPOCH.plusMillis(100))
+        log.finish("stopped", 100_000_000, Instant.EPOCH.plusMillis(100), StopSource.NOTIFICATION_ACTION)
         val dir = log.dir.toFile()
         val gps = File(dir, TravelLog.SUBDIRECTORY).apply { mkdir() }
         File(gps, "travel.csv").writeText("private")
         val standard = export(dir)
+        assertEquals("notification_action", JSONObject(standard.getValue("end.json")).getString("stop_source"))
+        assertEquals(standard["end.json"], export(dir, withTravel = true)["end.json"])
         assertFalse(standard.containsKey("travel.csv"))
         val quality = standard.getValue("recording-quality.json")
         assertEquals(quality, export(dir, withTravel = true)["recording-quality.json"])

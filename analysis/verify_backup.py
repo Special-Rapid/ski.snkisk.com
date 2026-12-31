@@ -255,6 +255,21 @@ def android_motion(archive, progress):
     }
 
 
+def android_stop_source(metadata, end):
+    """Describe only the recorded route. Never echo unrecognized archive contents."""
+    stopped = end["reason"] == "stopped"
+    if "stop_source" not in end:
+        return "missing" if stopped else "not_applicable"
+    if not stopped or "stop_detail" in end:
+        return "inconsistent"
+    route = end["stop_source"]
+    if route not in ("app", "notification_action", "notification_delete"):
+        return "unrecognized"
+    if route != "app" and metadata.get("screen_off_enabled") is not True:
+        return "inconsistent"
+    return route
+
+
 def recording(source, progress, report, *, include_android_quality=False, delay_distribution=False):
     check_directory(source, progress.deadline, max_bytes=MAX_BYTES)
     with ZipFile(source) as archive:
@@ -280,8 +295,11 @@ def recording(source, progress, report, *, include_android_quality=False, delay_
         if meta["schema"] == 4:
             return android_motion(archive, progress)
         end = read_json(archive, "end.json")
-    return android(source, names, end, progress, include_quality=include_android_quality,
-                   delay_distribution=delay_distribution)
+    result = android(source, names, end, progress, include_quality=include_android_quality,
+                     delay_distribution=delay_distribution)
+    if include_android_quality:
+        result["stop_source"] = android_stop_source(meta, end)
+    return result
 
 
 def compare(original, before, path, progress):

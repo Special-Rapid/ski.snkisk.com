@@ -90,6 +90,47 @@ class ScreenCheckTests(unittest.TestCase):
             self.assertTrue(err.getvalue())
         return out.getvalue()
 
+    def test_stop_source_is_supplementary_and_unknown_values_stay_private(self):
+        baseline = json.loads(self.run_check("--json"))
+        self.assertEqual(baseline.pop("stop_source"), "missing")
+        self.assertIn("終了操作（参考）　記録なし", self.run_check())
+        for value, code, label in (
+                ("app", "app", "アプリ内の「記録を終了」"),
+                ("notification_action", "notification_action", "通知の「記録を終了」"),
+                ("notification_delete", "notification_delete", "通知の削除を検知"),
+                (PRIVATE, "unrecognized", "形式または値が不明"),
+                ([PRIVATE], "unrecognized", "形式または値が不明"),
+                (None, "unrecognized", "形式または値が不明")):
+            with self.subTest(value=value):
+                self.path.write_bytes(trial(extra=lambda _, f: f["end.json"].update(stop_source=value)))
+                report = json.loads(self.run_check("--json"))
+                self.assertEqual(report.pop("stop_source"), code)
+                self.assertEqual(report, baseline)
+                self.assertIn("終了操作（参考）　" + label, self.run_check())
+
+    def test_stop_source_needs_a_consistent_terminal_record_and_mode(self):
+        def notification(_, files):
+            files["end.json"]["stop_source"] = "notification_action"
+
+        for reason in ("time_limit", "unclean", "interrupted", "error", "notifications_disabled"):
+            self.path.write_bytes(trial(reason=reason))
+            baseline = json.loads(self.run_check("--json"))
+            self.assertEqual(baseline.pop("stop_source"), "not_applicable")
+            self.path.write_bytes(trial(reason=reason, extra=notification))
+            report = json.loads(self.run_check("--json"))
+            self.assertEqual(report.pop("stop_source"), "inconsistent")
+            self.assertEqual(report, baseline)
+        for mode in (False, None, 1, "true"):
+            def screen_only(rows, files):
+                notification(rows, files)
+                files["metadata.json"]["screen_off_enabled"] = mode
+
+            self.path.write_bytes(trial(extra=screen_only))
+            self.assertEqual(json.loads(self.run_check("--json"))["stop_source"], "inconsistent")
+        self.path.write_bytes(trial(extra=lambda _, f: f["end.json"].update(
+            stop_source="app", stop_detail="low_storage")))
+        self.assertIn("終了理由または記録設定と不一致", self.run_check())
+
     def write_clock(self, changes="", declared=0):
         def edit(rows, files):
             files["time-anchors.csv"] += "0,2026-01-01T00:00:00Z,0\n" + changes

@@ -23,6 +23,7 @@ class RecordingService : Service() {
         private const val NOTIFICATION = 1
         private const val RUN = "run"
         private const val STOP = "com.snkisk.ski.STOP"
+        private const val DISMISS = "com.snkisk.ski.DISMISS"
         @JvmField val control = RecordingControl()
 
         @JvmStatic fun notificationsEnabled(context: Context): Boolean {
@@ -60,7 +61,7 @@ class RecordingService : Service() {
             when (state.phase) {
                 Phase.PAUSING -> engine.pause()
                 Phase.RESUMING -> requestResume(engine, state.nextRate)
-                Phase.STOPPING -> engine.stop(state.reason)
+                Phase.STOPPING -> engine.stop(state.reason, state.stopSource)
                 else -> Unit
             }
         }
@@ -93,8 +94,10 @@ class RecordingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val id = intent?.getStringExtra(RUN)
         val state = control.state
-        if (intent?.action == STOP) {
-            if (id != null) control.stop(id, "stopped")
+        val action = intent?.action
+        if (action == STOP || action == DISMISS) {
+            if (id != null) control.stop(id, if (action == STOP) StopSource.NOTIFICATION_ACTION
+                else StopSource.NOTIFICATION_DELETE)
         } else if (id == state.id && state.active && capture == null) {
             runId = id
             background = state.screenOff
@@ -155,20 +158,23 @@ class RecordingService : Service() {
     private fun notification(message: String, paused: Boolean = false): Notification {
         val launch = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val stop = Intent(this, RecordingService::class.java).setAction(STOP)
-            .setData(Uri.fromParts("ski-motion", runId, null)).putExtra(RUN, runId)
+        // Intent extras alone cannot distinguish the two PendingIntents or successive runs.
+        fun stopIntent(action: String): PendingIntent {
+            val stop = Intent(this, RecordingService::class.java).setAction(action)
+                .setData(Uri.fromParts("ski-motion", runId, null)).putExtra(RUN, runId)
+            return PendingIntent.getService(this, 0, stop, PendingIntent.FLAG_IMMUTABLE)
+        }
         val openApp = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE)
-        val end = PendingIntent.getService(this, 0, stop, PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_recording)
             .setContentTitle(if (paused) "Ski Motion ・ 一時停止中" else "Ski Motion ・ 運動を記録中")
             .setContentText(message)
             .setContentIntent(openApp)
-            .setDeleteIntent(end)
+            .setDeleteIntent(stopIntent(DISMISS))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .addAction(Notification.Action.Builder(null, "記録を終了", end).build())
+            .addAction(Notification.Action.Builder(null, "記録を終了", stopIntent(STOP)).build())
         if (Build.VERSION.SDK_INT >= 31)
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return builder.build()

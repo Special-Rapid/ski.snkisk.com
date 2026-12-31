@@ -302,9 +302,10 @@ public class SessionTest {
     @Test public void summaryFailureCannotPublishCleanEnd() throws IOException {
         start();
         Files.createDirectory(session.dir.resolve("recording-quality.json.tmp"));
-        assertThrows(IOException.class, () -> session.finish("stopped", base, Instant.EPOCH));
+        assertThrows(IOException.class, () -> session.finish("stopped", base, Instant.EPOCH, StopSource.APP));
         assertFalse(Files.exists(session.dir.resolve("end.json")));
         assertTrue(archive().get("end.json").contains("unclean"));
+        assertFalse(archive().get("end.json").contains("stop_source"));
     }
 
     @Test public void earlyReceiptIsDistinctFromClockMismatchAndDoesNotChangeCsv() throws IOException {

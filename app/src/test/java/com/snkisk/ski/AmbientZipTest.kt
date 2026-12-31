@@ -32,7 +32,7 @@ class AmbientZipTest {
             session.sample("gyroscope", measured, measured + 1000, utc.plusMillis(ms), 3, floatArrayOf(1f, 2f, 3f))
         }
         session.event(start + 100_000_000, "stopped")
-        session.finish("stopped", start + 100_000_000, utc.plusMillis(100))
+        session.finish("stopped", start + 100_000_000, utc.plusMillis(100), StopSource.APP)
         val dir = session.dir
         val light = AmbientLog(dir, AmbientKind.LIGHT, start)
         light.registration(AmbientState.REGISTERED, start + 10)
@@ -74,7 +74,7 @@ class AmbientZipTest {
         val keys = listOf(standalone, paired, another).map { files ->
             assertEquals(setOf("metadata.json", "end.json", "light.csv", "proximity.csv"), files.keys)
             for (token in listOf(id, "private-comment", "unrelated", "gyroscope", "power_connected",
-                    "initial_sensor", "min_delay_us", start.toString(), "2026-07")) {
+                    "initial_sensor", "min_delay_us", "stop_source", start.toString(), "2026-07")) {
                 assertFalse(files.values.any { token in it })
             }
             val meta = JSONObject(files.getValue("metadata.json"))

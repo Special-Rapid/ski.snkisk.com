@@ -145,6 +145,41 @@ class RecordingControlTest {
             Phase.STOPPING, Phase.FINISHED), phases)
     }
 
+    @Test fun onlyTheFirstAcceptedStopRouteSurvivesRepeatedOrStaleActions() {
+        var previous = ""
+        for (source in StopSource.entries) {
+            val id = checkNotNull(control.begin(true))
+            assertNull(control.state.stopSource)
+            control.update(id, Progress())
+            assertTrue(control.pause(id))
+            control.update(id, Progress(paused = true))
+            assertEquals(Phase.PAUSED, control.state.phase)
+            assertFalse(control.stop(previous, StopSource.NOTIFICATION_DELETE))
+            assertTrue(control.stop(id, source))
+            assertEquals(source, control.state.stopSource)
+            for (later in StopSource.entries) assertFalse(control.stop(id, later))
+            assertFalse(control.stop(id, "time_limit"))
+            assertEquals("stopped", control.state.reason)
+            control.finish(id, "stopped")
+            assertEquals(source, control.state.stopSource)
+            previous = id
+        }
+    }
+
+    @Test fun failedOrAutomaticStopsCannotClaimAUserAction() {
+        val first = checkNotNull(control.begin(false))
+        assertFalse(control.stop(first, StopSource.NOTIFICATION_ACTION))
+        assertFalse(control.stop(first, StopSource.NOTIFICATION_DELETE))
+        assertTrue(control.stop(first, StopSource.APP))
+        control.finish(first, "error")
+        assertNull(control.state.stopSource)
+        val next = checkNotNull(control.begin(true))
+        assertTrue(control.stop(next, "time_limit"))
+        assertFalse(control.stop(next, StopSource.NOTIFICATION_ACTION))
+        control.finish(next, "time_limit")
+        assertNull(control.state.stopSource)
+    }
+
     @Test fun returningToAnActiveCaptureReplaysLatestCounts() {
         val first = mutableListOf<RecordingState>()
         val observer = Consumer<RecordingState> { first.add(it) }

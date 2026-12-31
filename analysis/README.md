@@ -138,6 +138,18 @@ python3 -B analysis/screen_check.py android.zip --copy /other/volume/android.zip
 
 The default text is Japanese. Use `--json` for the `screen-check-v1` report. `--progress` writes counters to stderr. The copy is optional. Missing or unreadable copies need review. The [transfer check](#check-a-transfer-and-a-second-copy) limits apply. Keep aggregates private, since activity patterns can be identifying.
 
+For a notification stop test, check `stop_source` separately from the exit code. The source describes the stop request accepted by the recorder. It does not identify a person or establish why a notification disappeared. Older exports keep their original fields.
+
+| `stop_source` | Meaning |
+| --- | --- |
+| `notification_action` | The notification's 記録を終了 action reached the recorder. |
+| `notification_delete` | The recorder received the notification deletion callback. |
+| `app` | The recorder accepted the in-app stop button. |
+| `missing` | A manual stop has no recorded source. |
+| `not_applicable` | The recording ended for another reason and has no source field. |
+| `inconsistent` | A source conflicts with the terminal reason or detail, or a notification route lacks a confirmed screen-off setting. |
+| `unrecognized` | The value is outside the three known routes. The report omits its contents. |
+
 Add `--intervals` to see every screen-off interval in order, for example after changing the requested frequency during a pause.
 
 ```sh

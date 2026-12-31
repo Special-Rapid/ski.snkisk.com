@@ -5,6 +5,10 @@ import java.util.function.Consumer
 
 enum class Phase { IDLE, STARTING, RECORDING, PAUSING, PAUSED, RESUMING, STOPPING, FINISHED }
 
+enum class StopSource(val code: String) {
+    APP("app"), NOTIFICATION_ACTION("notification_action"), NOTIFICATION_DELETE("notification_delete")
+}
+
 /** All timestamps are elapsedRealtimeNanos, including time spent in deep sleep. */
 internal class RecordingWindow(val startNs: Long) {
     companion object { const val LIMIT_MS = 2 * 60 * 60 * 1000L }
@@ -51,7 +55,8 @@ data class RecordingState(
     val markers: MarkerState = MarkerState(),
     val removing: Boolean = false,
     val savingMotion: Boolean = false,
-    val ambient: AmbientSelection = AmbientSelection()
+    val ambient: AmbientSelection = AmbientSelection(),
+    val stopSource: StopSource? = null
 ) {
     val active get() = phase != Phase.IDLE && phase != Phase.FINISHED
     val filesBusy get() = removing || savingMotion
@@ -158,9 +163,17 @@ class RecordingControl {
         return true
     }
 
-    fun stop(id: String, reason: String): Boolean {
+    fun stop(id: String, source: StopSource): Boolean {
+        if (source != StopSource.APP && !state.screenOff) return false
+        return requestStop(id, "stopped", source)
+    }
+
+    fun stop(id: String, reason: String) = requestStop(id, reason, null)
+
+    private fun requestStop(id: String, reason: String, source: StopSource?): Boolean {
         if (state.id != id || !state.active || state.phase == Phase.STOPPING) return false
-        state = state.copy(phase = Phase.STOPPING, reason = reason, nextRate = state.currentRate)
+        state = state.copy(phase = Phase.STOPPING, reason = reason, stopSource = source,
+            nextRate = state.currentRate)
         return true
     }
 
@@ -169,6 +182,7 @@ class RecordingControl {
         writeMarker = null
         val marks = state.markers
         state = state.copy(phase = Phase.FINISHED, reason = reason, progress = progress,
+            stopSource = state.stopSource.takeIf { reason == "stopped" },
             nextRate = state.currentRate, markers = marks.copy(pending = null, failed = marks.failed || marks.pending != null))
     }
 }
