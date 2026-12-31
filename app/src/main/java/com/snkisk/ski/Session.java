@@ -263,6 +263,10 @@ final class Session {
     }
 
     void finish(String reason, long now, Instant utc) throws IOException {
+        finish(reason, now, utc, null);
+    }
+
+    void finish(String reason, long now, Instant utc, StopSource source) throws IOException {
         finished = true;
         IOException error = null;
         StringJoiner quality = new StringJoiner(",", "{", "}");
@@ -295,6 +299,8 @@ final class Session {
         String terminal = "low_storage".equals(reason)
                 ? "\"reason\":\"interrupted\",\"stop_detail\":\"low_storage\""
                 : "\"reason\":\"" + reason + "\"";
+        if ("stopped".equals(reason) && source != null)
+            terminal += ",\"stop_source\":\"" + source.getCode() + "\"";
         write("end.json", "{" + terminal + ",\"elapsed_ns\":\"" + (now-start)
                 + "\",\"end_utc\":\"" + utc + "\",\"samples\":" + samples
                 + ",\"rate_changes\":" + rateChanges + ",\"final_requested_hz\":" + currentRate.getHz()

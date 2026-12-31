@@ -230,7 +230,7 @@ internal class MotionCapture(
     }
 
     /** Registration completes on the writer before input is drained, even on an immediate stop. */
-    @Synchronized fun stop(reason: String) {
+    @Synchronized fun stop(reason: String, source: StopSource? = null) {
         if (stopping) return
         stopping = true
         travel?.cancel()
@@ -241,7 +241,7 @@ internal class MotionCapture(
                 ambient.forEach { it.stop(now) }
                 writer.removeCallbacks(tick)
                 listener?.let { sensors.unregisterListener(it) }
-                input.post { writer.post { finish(reason) } }
+                input.post { writer.post { finish(reason, source) } }
             }
         }
     }
@@ -251,7 +251,7 @@ internal class MotionCapture(
         try { block() } catch (_: Exception) { finish("error") }
     }
 
-    private fun finish(reason: String) {
+    private fun finish(reason: String, source: StopSource? = null) {
         if (closed) return
         closed = true
         travel?.stop()
@@ -272,7 +272,7 @@ internal class MotionCapture(
                 } catch (_: Exception) {
                     result = "error"
                 }
-                log.finish(result, now, finishedAt)
+                log.finish(result, now, finishedAt, source)
             }
         } catch (_: Exception) {
             result = "error"

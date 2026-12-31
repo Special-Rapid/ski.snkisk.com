@@ -222,6 +222,7 @@ def trial(path, copy=None, verbose=False, *, intervals=False, delay_distribution
         report = {
             "method": "screen-check-v1", "archive": transfer["archive"]["status"],
             "recording": captured["status"], "end": captured["reason"],
+            "stop_source": captured["stop_source"],
             "recording_problems": captured.get("problems", []),
             "timing_warnings": captured.get("quality_warnings", []),
         }
@@ -272,6 +273,12 @@ COPY_STATUS = {
 THERMAL = {"none": "制限の報告なし", "unsupported": "非対応", "light": "軽度", "moderate": "中程度",
            "severe": "重度", "critical": "重大", "emergency": "緊急", "shutdown": "停止"}
 RECORDING = {"counts_match": "件数一致", "review": "件数や構成を要確認", "interrupted": "中断"}
+STOP_SOURCE = {
+    "app": "アプリ内の「記録を終了」", "notification_action": "通知の「記録を終了」",
+    "notification_delete": "通知の削除を検知", "missing": "記録なし",
+    "not_applicable": "対象外", "inconsistent": "終了理由または記録設定と不一致",
+    "unrecognized": "形式または値が不明",
+}
 
 
 CLOCK_STATUS = {
@@ -399,6 +406,7 @@ def show(report):
     attention = "、".join(SECTIONS[key] for key in report["needs_review"])
     print(f"要確認　{attention}" if attention else "集計上の要確認項目はありません")
     print("ZIPのCRCを確認済み　" + RECORDING[report["recording"]])
+    print("終了操作（参考）　" + STOP_SOURCE[report["stop_source"]])
     if "missing_evidence" in report["recording_problems"]:
         print("終了時の集計または確認用ファイルが不足しています。")
     if "utc_clock_shift" in report["timing_warnings"]:

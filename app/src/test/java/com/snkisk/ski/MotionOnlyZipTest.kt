@@ -41,7 +41,7 @@ class MotionOnlyZipTest {
     }
 
     private fun Session.stop(reason: String = "stopped", t: Long = 1000): File {
-        finish(reason, base + t * ms, utc.plusMillis(t))
+        finish(reason, base + t * ms, utc.plusMillis(t), StopSource.APP)
         return dir.toFile()
     }
 
@@ -79,6 +79,8 @@ class MotionOnlyZipTest {
             }
         }
         val plan = MotionOnlyPlan.inspect(session.stop(t = 180))
+        assertTrue(session.dir.resolve("end.json").toFile().readText().contains("stop_source"))
+        assertFalse(export(plan).values.any { "stop_source" in it })
         val fixture = File("build/test-recordings/android-motion.zip")
         fixture.parentFile!!.mkdirs()
         val progress = mutableListOf<Long>()

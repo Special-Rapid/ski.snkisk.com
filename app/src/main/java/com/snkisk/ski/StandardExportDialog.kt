@@ -63,7 +63,7 @@ internal object StandardExportDialog {
         if (session.hasTravel) {
             note("GPSは下の「GPSも追加」を選んだときだけ保存します。")
         }
-        note("標準のZIPには測定値、記録日時とID、端末の収納方法や状態が入ります。記録にない項目は省きます。区間を編集した場合は、変更前や削除した区間も含みます。")
+        note("標準のZIPには測定値、記録日時とID、端末の収納方法や状態、終了操作が入ります。記録にない項目は省きます。区間を編集した場合は、変更前や削除した区間も含みます。")
         val excluded = if (session.hasTravel) "照度、近接" else "GPS、照度、近接"
         note("タイトル、メモ、滑走条件、目印、${excluded}は含みません。")
         if (session.editable) {

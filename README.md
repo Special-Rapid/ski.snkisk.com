@@ -104,6 +104,8 @@ For an Android screen-off trial, one [summary](analysis/README.md#review-an-andr
 python3 -B analysis/screen_check.py /path/to/android.zip --copy /other/volume/android.zip --progress
 ```
 
+For the notification test, look for `終了操作（参考）　通知の「記録を終了」` or `"stop_source": "notification_action"` in JSON. Stopping in the app and dismissing the notification have separate values. Older recordings lack this information. The stop method does not affect the checklist.
+
 Add `--intervals` to see measured rates and battery saver observations for each screen-off interval. If both on and off appear, the rate covers the whole interval. The snapshots do not tell you how long battery saver was on.
 
 Use `--delay-distribution` to see how quickly the app received 50%, 95% and 99% of acceleration and angular velocity samples in the longest screen-off interval. Check the excluded count first. Samples with a receipt time earlier than their measurement time are left out. These figures do not affect the checklist.

@@ -138,7 +138,7 @@ public final class MainActivity extends Activity {
         });
         action = configureButton(controls.getAction(), "記録を開始", v -> {
             RecordingState state = control.getState();
-            if (state.getActive()) control.stop(state.getId(), "stopped");
+            if (state.getActive()) control.stop(state.getId(), StopSource.APP);
             else requestStart();
         });
         page.addView(controls);
