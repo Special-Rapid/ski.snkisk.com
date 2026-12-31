@@ -21,6 +21,9 @@ final class Session {
     private Rate currentRate;
     private PressureWindows pressure;
     private static final long GAP_NS = 250_000_000L;
+    private static final long RECEIPT_WINDOW_NS = 2_000_000_000L;
+    private long registeredAt;
+    private boolean registrationFailed;
 
     private static final class Stream {
         BufferedWriter writer;
@@ -102,6 +105,7 @@ final class Session {
     }
 
     void configure(Map<String,String> capabilities, Map<String,InitialSensor> initial) throws IOException {
+        registrationFailed = capabilities.containsValue("failed");
         StringJoiner json = new StringJoiner(",", "{", "}");
         for (String name : capabilities.keySet()) {
             String state = capabilities.get(name);
@@ -237,9 +241,30 @@ final class Session {
     boolean earlyReceipt() { return earlyReceipt; }
     boolean outsideSession() { return outsideSession; }
 
+    // Allow time for the first callbacks after registration, independent of the recording timeline.
+    void sensorsReady(long now) { registeredAt = now; }
+
+    private boolean waiting(long now) {
+        return now - Math.max(resumedAt, registeredAt) <= RECEIPT_WINDOW_NS;
+    }
+
     boolean receiving(String name, long now) {
         Stream s = streams.get(name);
-        return s != null && s.hasCurrent && now - s.received <= 2_000_000_000L;
+        return s != null && s.hasCurrent && now - s.received <= RECEIPT_WINDOW_NS;
+    }
+
+    MotionReception reception(long now) {
+        if (paused() || finished) return new MotionReception();
+        int expected = 0, recent = 0;
+        for (Map.Entry<String, Stream> entry : streams.entrySet()) {
+            if (entry.getValue().resumeFailed) continue;
+            expected++;
+            if (receiving(entry.getKey(), now)) recent++;
+        }
+        MotionReception.State state = expected > 0 && recent == expected ? MotionReception.State.ALL
+                : waiting(now) ? MotionReception.State.WAITING
+                : recent == 0 ? MotionReception.State.NONE : MotionReception.State.PARTIAL;
+        return new MotionReception(state, registrationFailed, expected < streams.size());
     }
 
     void checkpoint(long now) throws IOException {
@@ -254,6 +279,7 @@ final class Session {
         if (s == null) return "取得・登録失敗";
         if (!finished && paused()) return "一時停止中 ・ " + s.count + " 件";
         if (s.resumeFailed) return "再開失敗 ・ " + s.count + " 件";
+        if (!finished && !s.hasCurrent && waiting(now)) return "受信待ち · " + s.count;
         if (s.count == 0 || (!finished && !receiving(name, now))) return "受信なし · " + s.count;
         if (s.outsideSession || s.pauseConflict) return s.count + " 件 ・ 時刻要確認";
         if (s.anomalies > 0) return s.count + " 件 ・要確認 " + s.anomalies;

@@ -230,7 +230,7 @@ public class SessionTest {
 
     @Test public void checkpointSurvivesUncleanExit() throws IOException {
         start();
-        assertTrue(session.state("gravity", base).contains("受信なし"));
+        assertTrue(session.state("gravity", base).contains("受信待ち"));
         session.sample("gravity", base, base, Instant.EPOCH, 0, new float[]{0});
         assertEquals("1 件", session.state("gravity", base));
         session.checkpoint(base + 1000000000L);

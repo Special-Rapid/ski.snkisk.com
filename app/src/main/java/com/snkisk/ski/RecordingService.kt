@@ -169,6 +169,7 @@ class RecordingService : Service() {
             .setSmallIcon(R.drawable.ic_recording)
             .setContentTitle(if (paused) "Ski Motion ・ 一時停止中" else "Ski Motion ・ 運動を記録中")
             .setContentText(message)
+            .setStyle(Notification.BigTextStyle().bigText(message))
             .setContentIntent(openApp)
             .setDeleteIntent(stopIntent(DISMISS))
             .setOngoing(true)
@@ -194,12 +195,8 @@ class RecordingService : Service() {
         if (!notificationsEnabled(this)) {
             control.stop(id, "notifications_disabled")
         } else {
-            val status = when {
-                progress.paused -> "アプリを開いて再開できます。休止中も2時間の上限に含まれます。"
-                !progress.receiving -> "センサーのデータが届いていません"
-                progress.needsTimingReview -> getString(progress.timingMessage(finished = false))
-                else -> "センサーのデータを端末に保存しています"
-            }
+            val status = if (progress.paused) "アプリを開いて再開できます。休止中も2時間の上限に含まれます。"
+                else progress.liveMessage(compact = true, ::getString)
             val text = if (progress.usingGps) "GPS使用中　$status" else status
             if (lastMessage == text) return
             try {

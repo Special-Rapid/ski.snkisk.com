@@ -25,6 +25,8 @@ Check センサーの保存量の目安 for 30-minute and two-hour storage estim
 
 Choose a recording mode, tap 記録を開始 and compare the measured rates with the request. They can vary by sensor and device.
 
+If some sensors go more than two seconds without a delivery, the screen and notification flag the interruption. Other streams keep recording. When stopped in a safe place, check the list for 受信なし (no recent data) or 再開失敗 (failed to resume). GPS, light and proximity have separate indicators.
+
 - With 画面を消しても記録 enabled, allow notifications. End recording from the notification or app. Dismissing the notification on Android 14 or later also ends recording. The exercise service uses a partial wake lock, which increases battery use.
 - With notifications off, start in screen-only mode. Leaving the screen interrupts the session.
 - When stationary, tap 一時停止 to suspend sensors and any selected GPS. While paused, choose 25, 50 or 100 Hz for the next interval and tap 記録を再開 to continue. Ending while paused discards an unused choice. An active GPS subscription resumes only if still permitted and available. You can also end while paused. See 記録品質を見る for pause duration and measurement rates.

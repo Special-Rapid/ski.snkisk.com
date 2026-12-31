@@ -73,6 +73,8 @@ internal class MotionCapture(
                     ambient.add(channel)
                     channel.start()
                 }
+                // Callbacks cannot reach the writer until setup returns.
+                log.sensorsReady(elapsedRealtimeNanos())
                 tick.run()
             }
         }
@@ -172,6 +174,7 @@ internal class MotionCapture(
                 }
                 ambient.forEach { it.start() }
                 travel?.resume(now)
+                log.sensorsReady(elapsedRealtimeNanos())
                 onProgress(snapshot(log, now))
             }
         }
@@ -216,7 +219,7 @@ internal class MotionCapture(
             motion.type to state
         }
         return Progress((now - log.start) / 1_000_000_000L, states,
-            capabilities.keys.any { log.receiving(it, now) }, log.sampleCount(), log.clockWarning(),
+            log.reception(now), log.sampleCount(), log.clockWarning(),
             travel?.message, travel?.active == true, log.paused(), travel?.resumable == true,
             log.earlyReceipt(), log.outsideSession(), log.dir.fileName.toString(),
             estimatingHeight = log.estimatingHeight(), heightChange = log.heightChange(now),

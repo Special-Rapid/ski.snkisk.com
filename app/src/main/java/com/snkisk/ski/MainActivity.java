@@ -469,10 +469,9 @@ public final class MainActivity extends Activity {
                 break;
             case RECORDING:
                 title.setText(elapsed(progress.getSeconds()));
-                String status = !progress.getReceiving() ? "データを受信していません"
-                        : progress.getNeedsTimingReview() ? getString(progress.timingMessage(false)) : "端末内に保存中";
+                String status = progress.liveMessage(false, this::getString);
                 if (!status.contentEquals(message.getText())) message.setText(status);
-                message.setTextColor(progress.getReceiving() && !progress.getNeedsTimingReview() ? TEAL : RED);
+                message.setTextColor(progress.getNeedsLiveReview() ? RED : TEAL);
                 break;
             case STOPPING:
                 title.setText("保存中");
