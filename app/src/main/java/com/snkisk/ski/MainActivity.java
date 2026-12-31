@@ -34,6 +34,7 @@ public final class MainActivity extends Activity {
     private TravelOption travel;
     private TextView title, message, hint, historyTitle, sensorTitle;
     private Button profileButton, sensorCheck, marker;
+    private RecordingHeader recordingHeader;
     private TextView markerInfo, height, ambientStatus, sensorNotice;
     private AmbientSelection ambient = new AmbientSelection(), restoredAmbient;
     private SensorTrialDialog trial;
@@ -62,14 +63,18 @@ public final class MainActivity extends Activity {
         return view;
     }
 
-    private Button button(LinearLayout parent, String text, View.OnClickListener listener) {
-        Button b = new Button(this);
+    private Button configureButton(Button b, String text, View.OnClickListener listener) {
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(16);
         b.setTextColor(Color.WHITE);
         b.setBackgroundColor(TEAL);
         b.setOnClickListener(listener);
+        return b;
+    }
+
+    private Button button(LinearLayout parent, String text, View.OnClickListener listener) {
+        Button b = configureButton(new Button(this), text, listener);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = dp(10);
         parent.addView(b, params);
@@ -101,11 +106,15 @@ public final class MainActivity extends Activity {
         title = label("計測の準備", 32, INK);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         label("安全な場所で停止してから操作してください。", 15, INK);
-        profileButton = button(page, editor.summary(profile), v -> editProfile(profile));
+        profileButton = button(page, "", v -> editProfile(profile));
         profileButton.setBackgroundColor(0xffd9eeec);
         profileButton.setTextColor(TEAL);
         profileButton.setSingleLine(false);
         profileButton.setMinHeight(dp(52));
+        recordingHeader = new RecordingHeader(title, profileButton);
+        profileButton.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (r - l != oldR - oldL) showProfile(control.getState());
+        });
         sensorNotice = label("", 15, RED);
         sensorNotice.setVisibility(View.GONE);
         sensorNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -121,27 +130,18 @@ public final class MainActivity extends Activity {
         screenOff.setOnCheckedChangeListener((button, enabled) -> showMode());
         travel = new TravelOption(this);
         page.addView(travel.getView());
-        LinearLayout controls = new LinearLayout(this);
-        page.addView(controls);
-        pause = button(controls, "一時停止", v -> {
+        RecordingActions controls = new RecordingActions(this);
+        pause = configureButton(controls.getPause(), getString(R.string.pause_recording), v -> {
             RecordingState state = control.getState();
             if (state.getPhase() == Phase.PAUSED) control.resume(state.getId());
             else control.pause(state.getId());
         });
-        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -2, 1);
-        left.setMarginEnd(dp(12));
-        left.topMargin = dp(10);
-        pause.setLayoutParams(left);
-        pause.setMinHeight(dp(60));
-        action = button(controls, "記録を開始", v -> {
+        action = configureButton(controls.getAction(), "記録を開始", v -> {
             RecordingState state = control.getState();
             if (state.getActive()) control.stop(state.getId(), "stopped");
             else requestStart();
         });
-        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1);
-        right.topMargin = dp(10);
-        action.setLayoutParams(right);
-        action.setMinHeight(dp(60));
+        page.addView(controls);
         message = label("この端末内に保存します", 14, TEAL);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         marker = button(page, getString(R.string.mark_now), v -> {
@@ -250,10 +250,10 @@ public final class MainActivity extends Activity {
         return choice;
     }
 
-    private String profileSummary(RecordingState state) {
+    private void showProfile(RecordingState state) {
         AmbientSelection choice = state.getActive() ? state.getAmbient() : ambient;
         String extra = choice.getSummary();
-        return editor.summary(profile, state) + (extra.isEmpty() ? "" : "\n今回のみ　" + extra);
+        recordingHeader.show(editor, profile, state, extra);
     }
 
     private void editProfile(CaptureProfile draft) {
@@ -266,7 +266,7 @@ public final class MainActivity extends Activity {
             if (control.getState().getActive() || waitingForGrant != null || startAfterGrant != null) return false;
             profile = applied;
             ambient = extras;
-            profileButton.setText(profileSummary(control.getState()));
+            showProfile(control.getState());
             updateAction(control.getState());
             return true;
         });
@@ -310,7 +310,8 @@ public final class MainActivity extends Activity {
         recheckRequired = notice == R.string.sensors_unconfirmed;
         if (notice != 0) sensorNotice.setText(notice);
         sensorNotice.setVisibility(notice == 0 ? View.GONE : View.VISIBLE);
-        action.setText(active ? "記録を終了" : recheckRequired ? getString(R.string.sensors_retry) : "記録を開始");
+        action.setText(active ? getString(R.string.finish_recording)
+                : recheckRequired ? getString(R.string.sensors_retry) : "記録を開始");
         boolean canAct = notice == 0 || recheckRequired;
         action.setBackgroundColor(active ? RED : canAct ? TEAL : 0xff546b78);
         action.setEnabled(canAct && !state.getFilesBusy()
@@ -409,7 +410,8 @@ public final class MainActivity extends Activity {
         if (ambientText != null) ambientStatus.setText(active ? ambientText : "前回の記録\n" + ambientText);
         boolean paused = state.getPhase() == Phase.PAUSED;
         pause.setVisibility(active ? View.VISIBLE : View.GONE);
-        pause.setText(paused || state.getPhase() == Phase.RESUMING ? "記録を再開" : "一時停止");
+        pause.setText(paused || state.getPhase() == Phase.RESUMING
+                ? R.string.resume_recording : R.string.pause_recording);
         pause.setEnabled(recording || paused);
         sensorCheck.setVisibility(active ? View.GONE : View.VISIBLE);
         if (active) {
@@ -421,8 +423,7 @@ public final class MainActivity extends Activity {
         }
         profileButton.setEnabled(!active);
         editor.showResumeOptions(state);
-        String summary = profileSummary(state);
-        if (!summary.contentEquals(profileButton.getText())) profileButton.setText(summary);
+        showProfile(state);
         screenOff.setEnabled(!active);
         if (active) screenOff.setChecked(state.getScreenOff());
         showMode();
@@ -451,11 +452,11 @@ public final class MainActivity extends Activity {
                 message.setText("センサーを確認しています");
                 break;
             case PAUSING:
-                title.setText("一時停止の準備中");
+                title.setText(R.string.recording_pausing);
                 message.setText("受信済みのデータを保存しています");
                 break;
             case PAUSED:
-                title.setText("一時停止中");
+                title.setText(R.string.recording_paused);
                 String note = progress.getResumableGps()
                         ? "再開するとGPSも使います。休止中も2時間の上限に含まれます。"
                         : "休止中も2時間の上限に含まれます。";

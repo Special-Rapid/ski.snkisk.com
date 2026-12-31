@@ -6,6 +6,7 @@ import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.hardware.SensorManager
 import android.os.Bundle
+import android.text.Layout
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
@@ -37,22 +38,23 @@ class ProfileEditor(private val owner: Activity) {
 
     fun startNotice(profile: CaptureProfile) = inventory().notice(profile)
 
-    @JvmOverloads fun summary(profile: CaptureProfile, state: RecordingState? = null): String {
-        val active = state?.takeIf { it.active }
-        val rate = active?.currentRate ?: profile.rate
+    fun summary(profile: CaptureProfile, phase: Phase?, rate: Rate, button: TextView): String {
+        val width = button.width - button.compoundPaddingLeft - button.compoundPaddingRight
+        fun fits(text: String) = button.width == 0 || Layout.getDesiredWidth(text, button.paint) <= width
         val placement = listOfNotNull(
             positions[profile.position.ordinal].takeIf { profile.position != Position.UNKNOWN },
             edges[profile.topEdge.ordinal].takeIf { profile.topEdge != TopEdge.UNKNOWN },
             attachments[profile.attachment.ordinal].takeIf { profile.attachment != Attachment.UNKNOWN }
         ).joinToString("・")
-        val prefix = owner.getString(when (active?.phase) {
+        val prefix = owner.getString(when (phase) {
             null -> R.string.profile_edit
-            Phase.PAUSED, Phase.RESUMING -> R.string.profile_before_pause
+            Phase.PAUSED, Phase.RESUMING -> if (fits(owner.getString(R.string.profile_before_pause)))
+                R.string.profile_before_pause else R.string.profile_before_pause_split
             else -> R.string.profile_active
         })
-        val count = profile.selection.sensors.size
-        val request = "$prefix　${rate.hz} Hz" + if (profile.selection == MotionSelection()) ""
-            else "　" + owner.getString(R.string.sensors_selected, count)
+        val selection = if (profile.selection == MotionSelection()) null
+            else owner.getString(R.string.sensors_selected, profile.selection.sensors.size)
+        val request = profileRequest(prefix, "${rate.hz} Hz", selection, ::fits)
         return if (placement.isEmpty()) request else "$request\n$placement"
     }
 

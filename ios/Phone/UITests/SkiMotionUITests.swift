@@ -18,6 +18,7 @@ final class SkiMotionUITests: XCTestCase {
         if busy { app.launchArguments.append("-ski-busy-fixture") }
         if travelError { app.launchArguments.append("-ski-travel-error-fixture") }
         app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
         XCTAssertTrue(app.buttons["capture"].waitForExistence(timeout: 15))
         return app
     }
@@ -428,23 +429,29 @@ final class SkiMotionUITests: XCTestCase {
     }
 
     @MainActor
-    func testAccelerationIsASeparateChoiceAndShare() {
+    func testAccelerationIsASeparateChoiceAndShare() throws {
         let app = launch(synthetic: true)
-        let option = app.buttons["accelerationOption"]
+        let identifier = "accelerationOption"
+        let target = app.buttons[identifier]
         let page = app.scrollViews.firstMatch
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 8))
         XCTAssertTrue(page.waitForExistence(timeout: 8))
-        XCTAssertTrue(option.waitForExistence(timeout: 8), app.debugDescription)
-        // Keep the control away from either edge. Hold the drag at its destination to avoid a fling.
+        // The capture button can exist below the fold. Check the visible header before scrolling.
         let screen = app.frame
         let viewport = page.frame.intersection(screen)
         XCTAssertFalse(viewport.isEmpty, app.debugDescription)
+        let history = page.buttons["history"]
+        XCTAssertTrue(history.waitForExistence(timeout: 8), app.debugDescription)
+        let header = try history.snapshot()
+        print("Initial history button: frame=\(header.frame) viewport=\(viewport)")
+        XCTAssertTrue(header.isEnabled && !header.frame.isEmpty && viewport.contains(header.frame))
+        XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
+        // Keep the control away from either edge. Hold the drag at its destination to avoid a fling.
         let interior = viewport.insetBy(dx: 0, dy: viewport.height / 6)
         let center = app.coordinate(withNormalizedOffset: CGVector(
             dx: (viewport.midX - screen.minX) / screen.width,
             dy: (viewport.midY - screen.minY) / screen.height))
         for _ in 0..<3 {
-            let frame = option.frame
+            let frame = target.frame
             if !frame.isEmpty && interior.contains(frame) { break }
             let limit = viewport.height * 0.6
             let travel = frame.isEmpty ? -limit : min(limit, max(-limit, viewport.midY - frame.midY))
@@ -455,13 +462,22 @@ final class SkiMotionUITests: XCTestCase {
             print("Position acceleration option: frame=\(frame) drag=\(travel)")
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.25)
         }
-        // Recheck geometry before asking XCTest to compute an activation point.
-        let visible = option.frame
+        // Resolve the button again within the scrolled page before asking for a hit point.
+        let option = page.buttons[identifier]
+        let current = try option.snapshot()
+        let visible = current.frame
         print("Check acceleration option: frame=\(visible) viewport=\(viewport)")
+        XCTAssertEqual(current.identifier, identifier)
+        XCTAssertTrue(current.isEnabled)
         XCTAssertFalse(visible.isEmpty)
         XCTAssertTrue(interior.contains(visible), option.debugDescription)
+        let beforeTap = XCTAttachment(screenshot: app.screenshot())
+        beforeTap.name = "加速度を選択する前の画面"
+        beforeTap.lifetime = .deleteOnSuccess
+        add(beforeTap)
         XCTAssertEqual(page.frame.intersection(app.frame), viewport, app.debugDescription)
         XCTAssertEqual(option.frame, visible, option.debugDescription)
+        print("Check acceleration hit point")
         XCTAssertTrue(option.wait(for: \.readyForTap, toEqual: true, timeout: 8), app.debugDescription)
         XCTAssertEqual(option.frame, visible, option.debugDescription)
         XCTAssertEqual(option.value as? String, "オフ")
