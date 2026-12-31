@@ -18,7 +18,7 @@ internal class RecordingWindow(val startNs: Long) {
 data class Progress(
     val seconds: Long = 0,
     val streams: Map<Int, String> = emptyMap(),
-    val receiving: Boolean = false,
+    val reception: MotionReception = MotionReception(),
     val totalSamples: Long = 0,
     val clockWarning: Boolean = false,
     val travel: String? = null,
@@ -33,6 +33,12 @@ data class Progress(
     val ambientStatus: String? = null
 ) {
     val needsTimingReview get() = clockWarning || earlyReceipt || outsideSession
+    val needsLiveReview get() = reception.warning || needsTimingReview
+
+    fun liveMessage(compact: Boolean, text: (Int) -> String): String {
+        val timing = if (needsTimingReview) text(timingMessage(false)) else null
+        return reception.message(compact, timing)
+    }
 
     fun timingMessage(finished: Boolean): Int = when {
         outsideSession -> if (finished) R.string.outside_finished else R.string.outside_recording
