@@ -9,7 +9,6 @@
     <string name="rhythm_interval">%1$s秒ごとに8回</string>
     <string name="rhythm_guide">4拍のカウントの後、丸が中央の輪に重なるたびにタップします。スペースキーでも押せます。</string>
     <string name="rhythm_start">練習を始める</string>
-    <string name="rhythm_local">音は出ません。結果は保存しません。</string>
     <string name="rhythm_back">計測画面に戻る</string>
     <string name="rhythm_busy">記録やファイルの操作が終わってから練習してください。</string>
     <string name="rhythm_count">あと%1$d拍</string>

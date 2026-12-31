@@ -1,0 +1,27 @@
+<resources>
+    <string name="practice_local">音は出ません。残したい結果だけを保存できます。</string>
+    <string name="practice_history">保存した練習</string>
+    <string name="practice_count">新しい順　%1$d / %2$d件</string>
+    <string name="practice_empty">まだ保存した結果はありません。練習の後に「この結果を保存」を押すと、ここで見直せます。</string>
+    <string name="practice_save">この結果を保存</string>
+    <string name="practice_location">テンポと間隔、判定とずれ、余分な入力数をこの端末に保存できます。記録のZIPには入りません。</string>
+    <string name="practice_saving">保存中…</string>
+    <string name="practice_saved">この端末に保存しました。</string>
+    <string name="practice_full">保存できるのは%1$d件までです。不要な結果を削除してから、もう一度保存してください。</string>
+    <string name="practice_save_error">保存できませんでした。端末の空き容量や履歴を確認してください。</string>
+    <string name="practice_changed">履歴が変更されたため、操作を中止しました。</string>
+    <string name="practice_load_error">履歴を読み込めませんでした。保存内容は変更していません。</string>
+    <string name="practice_retry">もう一度読み込む</string>
+    <string name="practice_reading">履歴を読み込んでいます…</string>
+    <string name="practice_row">%1$d. %2$s点\n%3$d BPM・%4$d拍ごと</string>
+    <string name="practice_select">この条件を選ぶ</string>
+    <string name="practice_remove">この結果を削除</string>
+    <string name="practice_confirm">この練習結果を削除しますか？</string>
+    <string name="practice_confirm_note">%1$s\n元には戻せません。センサーの記録は残ります。</string>
+    <string name="practice_delete">削除する</string>
+    <string name="practice_cancel">キャンセル</string>
+    <string name="practice_removing">削除中…</string>
+    <string name="practice_deleted">練習結果を1件削除しました。</string>
+    <string name="practice_remove_error">削除できませんでした。履歴を確認してください。</string>
+    <string name="practice_return">戻る</string>
+</resources>

@@ -1,40 +1,29 @@
 package com.snkisk.ski
 
-import android.app.Activity
+import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
-import android.widget.TextView
-import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.roundToInt
+import java.util.UUID
 
-class PracticeActivity : Activity() {
-    private val ink = 0xff102e43.toInt()
-    private val teal = 0xff00665f.toInt()
-    private val pale = 0xffd9eeec.toInt()
-    private val warning = 0xffa52c19.toInt()
+class PracticeActivity : PracticeScreen() {
     private val control = RecordingService.control
     private var plan = BeatPlan()
     private var active: String? = null
     private var pad: BeatPad? = null
     private var interruption = 0
-    private var result: PracticeResult? = null
+    private var result: PracticeUpdate? = null
+        set(value) {
+            field?.observer = null
+            field = value
+        }
     private var resumed = false
-    private lateinit var body: LinearLayout
-    private fun dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
-    private fun number(n: Double) = String.format(Locale.ROOT, "%.2f", n).trimEnd('0').trimEnd('.')
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -42,7 +31,7 @@ class PracticeActivity : Activity() {
             plan = BeatPlan(saved.getInt("bpm", plan.bpm), saved.getInt("beats", plan.beats))
             if (saved.getBoolean("interrupted")) interruption = R.string.rhythm_cancelled
         }
-        val previous = lastNonConfigurationInstance as? PracticeResult
+        val previous = lastNonConfigurationInstance as? PracticeUpdate
         if (previous != null) showResult(previous) else setup()
     }
 
@@ -53,6 +42,24 @@ class PracticeActivity : Activity() {
         out.putInt("beats", plan.beats)
         out.putBoolean("interrupted", active != null || interruption != 0)
         super.onSaveInstanceState(out)
+    }
+
+    override fun onDestroy() {
+        result?.observer = null
+        super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 1 || resultCode != RESULT_OK || data == null) return
+        val bpm = data.getIntExtra("bpm", 0)
+        val beats = data.getIntExtra("beats", 0)
+        if (bpm in BeatPlan.tempos && beats in BeatPlan.steps && active == null) {
+            plan = BeatPlan(bpm, beats)
+            interruption = 0
+            setup()
+        }
     }
 
     override fun onResume() {
@@ -79,55 +86,6 @@ class PracticeActivity : Activity() {
             return true
         }
         return super.dispatchKeyEvent(event)
-    }
-
-    private fun page(title: Int? = null) {
-        val edge = dp(if (resources.configuration.screenWidthDp < 360) 16 else 24)
-        val top = dp(if (title == null) 8 else 18)
-        body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(edge, top, edge, dp(16))
-        }
-        val screen = ScreenLayout.scroll(window, body)
-        if (title == null) {
-            screen.isFillViewport = true
-            body.gravity = Gravity.CENTER_VERTICAL
-        }
-        setContentView(screen)
-        if (title != null) {
-            label(getString(R.string.rhythm_kicker), 14, teal).letterSpacing = .07f
-            label(getString(title), 28, bold = true)
-        }
-    }
-
-    private fun label(copy: String, size: Int = 16, color: Int = ink, bold: Boolean = false) =
-        TextView(this).apply {
-            text = copy
-            textSize = size.toFloat()
-            setTextColor(color)
-            if (bold) typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(5), 0, dp(5))
-            body.addView(this, -1, -2)
-        }
-
-    private fun insert(view: View) {
-        body.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-    }
-
-    private fun button(copy: Int, primary: Boolean = false, action: () -> Unit) {
-        insert(Button(this).apply {
-            setText(copy)
-            isAllCaps = false
-            textSize = 16f
-            minHeight = dp(50)
-            setTextColor(if (primary) Color.WHITE else teal)
-            background = StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_pressed), ColorDrawable(if (primary) ink else 0xffb5dfd9.toInt()))
-                addState(intArrayOf(android.R.attr.state_focused), ColorDrawable(if (primary) ink else 0xffb5dfd9.toInt()))
-                addState(intArrayOf(), ColorDrawable(if (primary) teal else pale))
-            }
-            setOnClickListener { if (isAttachedToWindow) action() }
-        })
     }
 
     private fun options(title: Int, values: List<Int>, selected: Int, choose: (Int) -> Unit) {
@@ -174,7 +132,11 @@ class PracticeActivity : Activity() {
         options(R.string.rhythm_step, BeatPlan.steps, plan.beats) { update(plan.copy(beats = it)) }
         label(getString(R.string.rhythm_guide))
         button(R.string.rhythm_start, true) { start() }
-        label(getString(R.string.rhythm_local), 14)
+        label(getString(R.string.practice_local), 14)
+        button(R.string.practice_history) {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(this, PracticeHistoryActivity::class.java), 1)
+        }
         button(R.string.rhythm_back) { finish() }
     }
 
@@ -218,7 +180,7 @@ class PracticeActivity : Activity() {
                     }
                     if (round.finished(now)) {
                         endRound()
-                        showResult(round.result())
+                        showResult(PracticeUpdate(PracticeAttempt(UUID.fromString(token), plan, round.result())))
                         return
                     }
                     val beat = round.beatAt(now)
@@ -252,8 +214,10 @@ class PracticeActivity : Activity() {
         setup()
     }
 
-    private fun showResult(value: PracticeResult) {
-        result = value
+    private fun showResult(save: PracticeUpdate) {
+        result = save
+        plan = save.entry.plan
+        val value = save.entry.result
         page(R.string.rhythm_result)
         label(getString(R.string.rhythm_plan, plan.bpm, plan.beats))
         label(getString(R.string.rhythm_score, number(value.score)), 40, teal, true)
@@ -261,20 +225,31 @@ class PracticeActivity : Activity() {
         label(getString(R.string.rhythm_extra, value.unmatched), 15)
         button(R.string.rhythm_retry, true) { start() }
         button(R.string.rhythm_change) { setup() }
-        label(getString(R.string.rhythm_timing), 20, bold = true).setPadding(0, dp(18), 0, dp(6))
-        value.hits.forEachIndexed { i, hit ->
-            val error = hit.errorMs
-            val offset = when {
-                error == null -> getString(R.string.rhythm_no_hit)
-                error < 0 -> getString(R.string.rhythm_early, abs(error))
-                error > 0 -> getString(R.string.rhythm_after, error)
-                else -> getString(R.string.rhythm_on_time)
-            }
-            val copy = getString(R.string.rhythm_detail, i + 1, hit.grade.name, offset)
-            label(copy, 16, if (error == null) warning else ink)
+        val message = label("", 14).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val store = button(R.string.practice_save) { save.submit(noBackupFilesDir) }
+        val manage = button(R.string.practice_history) {
+            startActivity(Intent(this, PracticeHistoryActivity::class.java).putExtra("manage", true))
         }
-        label(getString(R.string.rhythm_note), 14)
-        label(getString(R.string.rhythm_rules), 14)
+        save.observer = { state ->
+            val showSave = state == PracticeUpdate.State.NEW || state == PracticeUpdate.State.ERROR ||
+                state == PracticeUpdate.State.FULL
+            store.visibility = if (showSave) View.VISIBLE else View.GONE
+            manage.visibility = if (state == PracticeUpdate.State.FULL) View.VISIBLE else View.GONE
+            message.setTextColor(when (state) {
+                PracticeUpdate.State.DONE -> teal
+                PracticeUpdate.State.NEW, PracticeUpdate.State.RUNNING -> ink
+                else -> warning
+            })
+            message.text = when (state) {
+                PracticeUpdate.State.NEW -> getString(R.string.practice_location)
+                PracticeUpdate.State.RUNNING -> getString(R.string.practice_saving)
+                PracticeUpdate.State.DONE -> getString(R.string.practice_saved)
+                PracticeUpdate.State.ERROR -> getString(R.string.practice_save_error)
+                PracticeUpdate.State.CHANGED -> getString(R.string.practice_changed)
+                PracticeUpdate.State.FULL -> getString(R.string.practice_full, PracticeHistory.LIMIT)
+            }
+        }
+        timing(value)
         button(R.string.rhythm_back) { finish() }
     }
 }
