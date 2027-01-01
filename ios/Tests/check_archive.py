@@ -88,6 +88,12 @@ if __name__ == "__main__":
         if args[:1] == ["--exporter"]:
             exporter = Path(args[1]).resolve()
             args = args[2:]
+        android_pair = None
+        if args[:1] == ["--android-pair"]:
+            if exporter is None or len(args) < 2 or not Path(args[1]).is_file():
+                raise SystemExit("Pass --exporter PROGRAM before --android-pair ANDROID_TEST_ZIP.")
+            android_pair = Path(args[1]).resolve()
+            args = args[2:]
         compiler = args or ["swiftc"]
         sessions = []
         recording = ios / "SkiMotion/Recording"
@@ -123,7 +129,7 @@ if __name__ == "__main__":
             sessions.append(session)
         if exporter:
             from check_export import verify_exports
-            verify_exports(exporter, *sessions)
+            verify_exports(exporter, *sessions, android_pair=android_pair)
             from check_recovery import verify_recovery
             verify_recovery(exporter, altitude)
             from check_reported import verify_reported

@@ -82,7 +82,34 @@ def replay(path, *, unknown=False):
     return [json.loads(line) for line in result.stdout.splitlines()]
 
 
-def verify_exports(exporter, synthetic, captured):
+def verify_pair(android, iphone):
+    """Compare the two real test exports at measurement time, independent of delivery."""
+    tool = Path(__file__).resolve().parents[2] / "analysis" / "compare_motion.py"
+    rows = replay(android)
+    assert len(rows) == 9
+    for stream, unit in (("gyroscope", "rad/s"), ("gravity", "m/s^2"), ("linear-acceleration", "m/s^2")):
+        times = [(row["measured_ns"], row["received_ns"]) for row in rows if row["stream"] == stream]
+        assert times == [(t, 71_000_000) for t in (27_000_001, 47_000_000, 67_000_000)], stream
+        # The Android fixture starts 7 ms earlier. Include both endpoints without rounding.
+        result = subprocess.run([
+            sys.executable, "-B", str(tool), str(android), str(iphone), "--aligned-axes", "--stream", stream,
+            "--android-at", "0.027000001", "--iphone-at", "0.020000001", "--before", "0",
+            "--after", "0.039999999", "--tolerance-ms", "0", "--delay-distribution",
+        ], capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, (stream, result.returncode)
+        report = json.loads(result.stdout)
+        assert report["unit"] == unit and report["matched"] == 3 and not report["issues"], stream
+        assert report["max_absolute_offset_ns"] == 0, stream
+        for side, delay in (("android", 43_999_999), ("iphone", 2_000_000)):
+            data = report[side]
+            assert data["measurements"] == 3 and data["unmatched"] == 0, (stream, side)
+            assert data["delay_distribution"]["maximum_ns"] == delay, (stream, side)
+        for axis in "xyz":
+            assert report["android_minus_iphone"][axis]["rmse"] <= 1e-6, (stream, axis)
+    print("Matched Android and Swift exports on three axes at all three measurement times.")
+
+
+def verify_exports(exporter, synthetic, captured, *, android_pair=None):
     with TemporaryDirectory(prefix="ski-share-test-") as folder:
         root = Path(folder)
         out = root / "output"
@@ -94,6 +121,8 @@ def verify_exports(exporter, synthetic, captured):
         assert [r["measured_ns"] for r in frames[::4]] == [20_000_001, 40_000_000, 60_000_000]
         assert all(r["received_ns"] == r["measured_ns"] + 2_000_000 for r in frames)
         assert all(r["values"] == [0, 0, 9.80665] for r in frames if r["stream"] == "gravity")
+        if android_pair is not None:
+            verify_pair(android_pair, first)
         second = run(exporter, captured, out)
         read_export(second, captured, 2)
         assert len(replay(second, unknown=True)) == 6
