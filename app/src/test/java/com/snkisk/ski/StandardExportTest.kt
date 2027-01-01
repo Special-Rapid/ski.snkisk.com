@@ -2,7 +2,6 @@ package com.snkisk.ski
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.util.concurrent.Executor
 import java.util.concurrent.RejectedExecutionException
 import org.junit.Assert.*
 import org.junit.Test
@@ -10,7 +9,8 @@ import org.junit.Test
 class StandardExportTest {
     private val io = ArrayDeque<Runnable>()
     private val main = ArrayDeque<Runnable>()
-    private val exports = StandardExport(io::addLast)
+    private val control = RecordingControl(io::addLast)
+    private val exports = control.standardExport
     private val results = mutableListOf<Boolean>()
 
     private fun save(request: StandardExport.Request, action: StandardExport.Write) {
@@ -36,7 +36,7 @@ class StandardExportTest {
     }
 
     @Test fun recreatePickerAfterProcessExitDoesNotScheduleOrRestoreAWrite() {
-        val fresh = StandardExport(io::addLast)
+        val fresh = RecordingControl(io::addLast).standardExport
         assertNull(fresh.restore(0, "first", true))
         assertNull(fresh.restore(65536, "first", true))
         val request = fresh.restore(42, "first", true)!!
@@ -102,13 +102,49 @@ class StandardExportTest {
         assertEquals(listOf(false, false, false, true), results)
     }
 
+    @Test fun exportAndPracticeExcludeOneAnotherDuringPickingAndWriting() {
+        for (gps in listOf(false, true)) {
+            val request = exports.choose("first", gps)!!
+            assertNull(control.beginPractice())
+            exports.cancel(request)
+            val token = control.beginPractice()!!
+            assertNull(exports.choose("second", gps))
+            control.endPractice(token)
+
+            for (success in listOf(true, false)) {
+                val retry = exports.choose("second", gps)!!
+                save(retry) { if (!success) throw IOException() }
+                exports.cancel(retry)
+                assertNull(control.beginPractice())
+                io.removeFirst().run()
+                assertNull(control.beginPractice())
+                main.removeFirst().run()
+                assertEquals(success, results.last())
+                control.endPractice(control.beginPractice()!!)
+            }
+        }
+    }
+
+    @Test fun restoringAChoiceRespectsPracticeButDoesNotBlockRecording() {
+        val token = control.beginPractice()!!
+        assertNull(exports.restore(42, "first", true))
+        control.endPractice(token)
+        val restored = exports.restore(42, "first", true)!!
+        assertNull(control.beginPractice())
+        assertNotNull(control.begin(false))
+        exports.cancel(restored)
+        assertNull(control.beginPractice())
+    }
+
     @Test fun rejectedQueueCannotLeaveHistoryDisabled() {
-        val unavailable = StandardExport { throw RejectedExecutionException() }
+        val offline = RecordingControl { throw RejectedExecutionException() }
+        val unavailable = offline.standardExport
         val choice = unavailable.choose("one", false)!!
         unavailable.write(choice, main::addLast, { fail("Queue rejected the operation") }) { results.add(it) }
         assertEquals(listOf(false), results)
         assertTrue(main.isEmpty())
         assertNull(unavailable.current)
         assertFalse(unavailable.writing)
+        assertNotNull(offline.beginPractice())
     }
 }

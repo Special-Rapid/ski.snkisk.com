@@ -14,6 +14,8 @@ PCでは、[確認済みの切り替え](analysis/README.md#try-a-rhythm-score-o
 
 「譜面を見る」では、見本か、[PCで作った譜面](analysis/README.md#make-a-solo-practice-chart)を選べます。区間を開くと、練習開始から何分何秒でタップするか分かります。ファイルから開いた譜面は、画面を閉じるとアプリに残りません。
 
+「この譜面で始める」を押すと、練習区間ごとに4拍を数えます。休止中はタップ不要です。最後に全体と区間ごとの結果を確認できます。譜面の結果は保存されません。
+
 ## Android
 
 JDK 17、Android SDK 36、Build Tools 35.0.0を用意し、ANDROID_HOMEにSDKの場所を指定します。

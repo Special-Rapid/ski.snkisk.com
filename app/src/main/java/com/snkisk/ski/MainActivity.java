@@ -21,7 +21,7 @@ import java.util.concurrent.ExecutorService;
 
 public final class MainActivity extends Activity {
     private static final ExecutorService IO = SessionHistory.io;
-    private static final StandardExport EXPORT = new StandardExport(IO);
+    private static final StandardExport EXPORT = RecordingService.control.getStandardExport();
     private final Map<String, Button> exportButtons = new LinkedHashMap<>();
     private final Runnable exportObserver = this::renderExport;
     private final Map<Integer,TextView> rows = new LinkedHashMap<>();

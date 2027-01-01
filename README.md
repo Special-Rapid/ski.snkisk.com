@@ -14,6 +14,8 @@ On a computer, use [reviewed transitions](analysis/README.md#try-a-rhythm-score-
 
 Open **譜面を見る** to see the built-in example or select a [chart you made on a computer](analysis/README.md#make-a-solo-practice-chart). Expand a section to see when to tap, measured from the start of the chart. The app discards your selection when you close the chart screen.
 
+Choose **この譜面で始める** for a four-beat count before each practice section. During rests you can stop tapping. Review the overall score and expand sections to see individual judgements. Chart results are temporary.
+
 ## Android
 
 Use JDK 17, Android SDK 36 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK directory.

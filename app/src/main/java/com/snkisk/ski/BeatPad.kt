@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
@@ -25,6 +26,12 @@ internal class BeatPad @JvmOverloads constructor(context: Context, private val p
     private val trail = Path()
     private var beat = BeatPlan.COUNT_IN.toDouble()
     private var step = 2
+    private var targets = BeatPlan.TARGETS
+    private var standby = false
+    private var laneTop = 0
+    private var laneBottom = 0
+    private val visible = Rect()
+    var onTargetDrawn: ((Int, Long) -> Unit)? = null
     private var downTime: Long? = null
     private var lastPress: Long? = null
     private val moving = ValueAnimator.areAnimatorsEnabled()
@@ -51,7 +58,29 @@ internal class BeatPad @JvmOverloads constructor(context: Context, private val p
 
     val inputTime get() = downTime ?: SystemClock.uptimeMillis()
 
-    fun show(now: Double, beats: Int) {
+    fun standby(caption: String) {
+        if (standby && text == caption) return
+        if (!standby) {
+            // Keep the stop button in place when the rest caption replaces the lane.
+            laneTop = paddingTop
+            laneBottom = paddingBottom
+            val half = (laneTop + laneBottom) / 2
+            setPadding(0, half, 0, laneTop + laneBottom - half)
+        }
+        standby = true
+        text = caption
+        isClickable = false
+        invalidate()
+    }
+
+    fun show(now: Double, beats: Int, count: Int = BeatPlan.TARGETS) {
+        if (standby) {
+            standby = false
+            setPadding(0, laneTop, 0, laneBottom)
+            isClickable = true
+            setText(R.string.rhythm_tap)
+        }
+        targets = count
         beat = now
         step = beats
         invalidate()
@@ -98,6 +127,10 @@ internal class BeatPad @JvmOverloads constructor(context: Context, private val p
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (standby) {
+            super.onDraw(canvas)
+            return
+        }
         val x = width / 2f
         val y = paddingTop / 2f
         val interval = width / 3.6f
@@ -120,7 +153,7 @@ internal class BeatPad @JvmOverloads constructor(context: Context, private val p
         val position = (beat - BeatPlan.COUNT_IN) / step
         // Small divisions mark the intervening beats. Only large dots are targets.
         val start = if (preview) -2 * step else -BeatPlan.COUNT_IN
-        for (i in start..(BeatPlan.TARGETS - 1) * step) {
+        for (i in start..(targets - 1) * step) {
             val target = (preview || i >= 0) && i % step == 0
             val delta = i.toDouble() / step - position
             if (abs(delta) > 2) continue
@@ -135,16 +168,21 @@ internal class BeatPad @JvmOverloads constructor(context: Context, private val p
             if (target) {
                 paint.color = if (here) mint else Color.WHITE
                 canvas.drawCircle(cx, cy, (if (here) 12 else 8) * density, paint)
+                if (here && onTargetDrawn != null && getLocalVisibleRect(visible) &&
+                    visible.contains(cx.toInt(), cy.toInt())) {
+                    onTargetDrawn?.invoke(i / step, SystemClock.uptimeMillis())
+                }
             } else {
                 paint.color = 0xff92b9cb.toInt()
                 canvas.drawRect(cx - density, cy - 4 * density, cx + density, cy + 4 * density, paint)
             }
         }
         if (!preview) {
-            val cell = width.toFloat() / BeatPlan.TARGETS
-            for (i in 0 until BeatPlan.TARGETS) {
+            val cell = width.toFloat() / targets
+            val edge = minOf(density, cell / 4)
+            for (i in 0 until targets) {
                 paint.color = if (position >= i) mint else 0xff53839b.toInt()
-                canvas.drawRect(cell * i + density, 0f, cell * (i + 1) - density, 4 * density, paint)
+                canvas.drawRect(cell * i + edge, 0f, cell * (i + 1) - edge, 4 * density, paint)
             }
             if (pressed) {
                 paint.color = mint
