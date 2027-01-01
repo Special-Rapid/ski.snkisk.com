@@ -26,6 +26,8 @@ MILLISECOND = 1_000_000
 GAP = SECOND // 4
 RECEIPT_REFERENCE_NS = 250_000_000
 DELAY_LIMIT_MS = RECEIPT_REFERENCE_NS // MILLISECOND
+EARLY_STEP_US = 100
+EARLY_LIMIT_US = RECEIPT_REFERENCE_NS // 1000
 MAX_ROW_BYTES = 8192
 MAX_COLUMNS = 32
 PRIMARY = ("accelerometer", "gyroscope")
@@ -418,19 +420,47 @@ class DelayDistribution:
         return result
 
 
-def delay_bounds(counts, early):
-    """Nearest ranks in whole-ms upper bounds. The last bin is open ended."""
+class EarlyReceipts:
+    """Positive magnitudes of negative delays in a single screen-off interval."""
+
+    def __init__(self):
+        self.counts = [0] * (EARLY_LIMIT_US // EARLY_STEP_US + 2)
+        self.maximum = None
+
+    def observe(self, delay):
+        if delay >= 0:
+            return
+        lead = -delay
+        step = EARLY_STEP_US * 1000
+        index = (lead + step - 1) // step
+        self.counts[min(index, len(self.counts) - 1)] += 1
+        if self.maximum is None or lead > self.maximum:
+            self.maximum = lead
+
+    def report(self):
+        total, upper = percentile_bounds(self.counts, EARLY_STEP_US)
+        return {"samples": total, "step_us": EARLY_STEP_US, "limit_us": EARLY_LIMIT_US,
+                "above_limit": self.counts[-1], "maximum_ns": self.maximum, "upper_us": upper}
+
+
+def percentile_bounds(counts, step):
+    """Nearest ranks for equal increments starting at zero, with a final overflow bin."""
     total = sum(counts)
     upper = {}
     if total:
         cumulative = 0
-        for ms, count in enumerate(counts):
+        for index, count in enumerate(counts):
             cumulative += count
             for percent in (50, 95, 99):
                 if 100 * cumulative >= percent * total:
-                    upper.setdefault(f"p{percent}", ms if ms <= DELAY_LIMIT_MS else None)
+                    upper.setdefault(f"p{percent}", index * step if index < len(counts) - 1 else None)
             if len(upper) == 3:
                 break
+    return total, upper
+
+
+def delay_bounds(counts, early):
+    total, upper = percentile_bounds(counts, 1)
     return {"samples": total, "excluded_early": early, "limit_ms": DELAY_LIMIT_MS, "upper_ms": upper}
 
 
@@ -461,7 +491,7 @@ class AxisRange:
 
 
 def measure(archive, name, metadata, windows, duration, pauses, plan, progress=None, *,
-            include_span=False, delay_distribution=False, maximum_range=None, rotations=None):
+            include_span=False, delay_distribution=False, early_receipts=False, maximum_range=None, rotations=None):
     recording = [RecordingInterval(item, name) for item in plan]
     axes = AxisRange(maximum_range) if maximum_range is not None and recording else None
     intervals = [Interval(start, end) for start, end in windows]
@@ -471,6 +501,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
     selected = max(intervals, key=lambda part: part.end - part.start, default=None) if include_span else None
     all_delays = include_span and name in PRIMARY
     delays = DelayDistribution() if delay_distribution and all_delays and selected is not None else None
+    leads = EarlyReceipts() if early_receipts and all_delays and selected is not None else None
     anchor = number(metadata["start_ns"])
     anchor_utc = instant(metadata["start_utc"])
     anchor_elapsed = 0
@@ -556,8 +587,11 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
             interval.sample(t, level)
             if all_delays or interval is selected:
                 interval.record_delay(delay)
-            if delays is not None and interval is selected:
-                delays.observe(delay)
+            if interval is selected:
+                if delays is not None:
+                    delays.observe(delay)
+                if leads is not None:
+                    leads.observe(delay)
     if progress is not None:
         progress(count % 8192)
     if pauses.starts:
@@ -600,6 +634,7 @@ def measure(archive, name, metadata, windows, duration, pauses, plan, progress=N
         "screen_off": [item.report(include_span=include_span, include_delay=all_delays) for item in intervals],
         **({"screen_receipt_delay": selected.receipt_delay()} if selected is not None else {}),
         **({"screen_delay_distribution": delays.report()} if delays is not None else {}),
+        **({"screen_early_receipts": leads.report()} if leads is not None else {}),
         "issues": sorted(issues),
     }
 
@@ -675,7 +710,7 @@ def compare_target(part, sensor):
 
 
 def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=False, delay_distribution=False,
-            rotation_quality=False):
+            early_receipts=False, rotation_quality=False):
     issues = set()
     with ZipFile(source) as archive:
         names = checked_members(archive)
@@ -721,6 +756,7 @@ def inspect(source, minimum_seconds=None, *, progress=None, include_screen_span=
                 sensor = initial_sensor(quality[name].get("initial_sensor"), calibrated=name in PRIMARY)
             stream = measure(archive, name, metadata, windows, duration, pauses, plan, progress,
                              include_span=include_screen_span, delay_distribution=delay_distribution,
+                             early_receipts=early_receipts,
                              maximum_range=sensor.get("maximum_range") if sensor else None,
                              rotations=rotations.get(name))
             streams[name] = stream

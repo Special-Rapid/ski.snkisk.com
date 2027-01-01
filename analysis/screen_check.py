@@ -134,6 +134,7 @@ def stream_detail(item, requested):
         "receipt_delay": item.get("screen_receipt_delay"),
         **({"delay_distribution": item["screen_delay_distribution"]}
            if "screen_delay_distribution" in item else {}),
+        **({"early_receipts": item["screen_early_receipts"]} if "screen_early_receipts" in item else {}),
         "whole_session_early_receipts": item["early_receipts"],
         "whole_session_outside_times": item["outside_times"],
         "whole_session_issues": item["issues"],
@@ -209,7 +210,7 @@ def device_detail(source, screen):
     }
 
 
-def trial(path, copy=None, verbose=False, *, intervals=False, delay_distribution=False):
+def trial(path, copy=None, verbose=False, *, intervals=False, delay_distribution=False, early_receipts=False):
     progress = Progress(verbose)
     require(path.is_file())
     with path.open("rb") as source:
@@ -217,7 +218,7 @@ def trial(path, copy=None, verbose=False, *, intervals=False, delay_distribution
         limit(before.st_size <= MAX_BYTES)
         transfer = {}
         captured = recording(source, progress, transfer, include_android_quality=True,
-                             delay_distribution=delay_distribution)
+                             delay_distribution=delay_distribution, early_receipts=early_receipts)
         require(transfer["platform"] == "android" and not captured.get("motion_only"))
         report = {
             "method": "screen-check-v1", "archive": transfer["archive"]["status"],
@@ -327,6 +328,23 @@ def show_delay(delay):
     reference = delay["reference_ns"] // 1_000_000
     print(f"　消灯中の受信遅れ（参考）　最大 {maximum}　{reference} ms超 {delay['above_reference']}件"
           f"　受信先行 {delay['early']}件")
+
+
+def show_early_receipts(samples, early):
+    print(f"　最長の消灯区間　測定 {samples:,}件　受信時刻が測定時刻より早い行 {early['samples']:,}件")
+    if not early["samples"]:
+        print("　該当する行がないため、時間差の分布はありません。")
+        return
+    limit = excess_ms(early["limit_us"] * 1000)
+    step = excess_ms(early["step_us"] * 1000)
+    print(f"　受信時刻が早い行の時間差　最大 {excess_ms(early['maximum_ns'])} ms　"
+          f"{limit} ms超 {early['above_limit']:,}件")
+    parts = []
+    for percent in (50, 95, 99):
+        us = early["upper_us"][f"p{percent}"]
+        bound = f"{excess_ms(us * 1000)} ms以内" if us is not None else f"{limit} ms超"
+        parts.append(f"{percent}%点は{bound}")
+    print("　" + "　".join(parts) + f"（{step} ms単位で切り上げ）")
 
 
 def show_distribution(distribution):
@@ -450,6 +468,8 @@ def show(report):
                 show_delay(delay)
             if "delay_distribution" in item:
                 show_distribution(item["delay_distribution"])
+            if "early_receipts" in item:
+                show_early_receipts(item["samples"], item["early_receipts"])
             show_accuracy(item)
             show_outside_times(item["whole_session_outside_times"])
         for name, state in screen["inactive"].items():
@@ -482,11 +502,14 @@ def main(argv=None):
     parser.add_argument("--delay-distribution", action="store_true",
                         help="Show 50th, 95th and 99th percentile delivery bounds for acceleration and "
                              "angular velocity in the first longest screen-off interval")
+    parser.add_argument("--early-receipts", action="store_true",
+                        help="Show how far receipt timestamps precede measurements for acceleration and "
+                             "angular velocity in the first longest screen-off interval")
     parser.add_argument("--json", action="store_true", help="Print a machine-readable summary")
     args = parser.parse_args(argv)
     try:
         report = trial(args.archive, args.copy, args.progress, intervals=args.intervals,
-                       delay_distribution=args.delay_distribution)
+                       delay_distribution=args.delay_distribution, early_receipts=args.early_receipts)
         if args.json:
             print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
         else:

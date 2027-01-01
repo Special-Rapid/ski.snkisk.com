@@ -444,6 +444,93 @@ class ScreenCheckTests(unittest.TestCase):
         report = quality.inspect(data, include_screen_span=True, delay_distribution=True)
         self.assertNotIn("screen_delay_distribution", report["streams"]["gravity"])
 
+    def test_early_receipts_nearest_ranks_do_not_change_existing_distributions(self):
+        def edit(rows, files):
+            # Exactly 100 early receipts in the selected interval. Two exceed the last bound.
+            leads = [1] * 49 + [100_000] + [100_001] * 44 + [250_000_000] * 4 + [250_000_001] * 2
+            for row, lead in zip(rows[15:], leads):
+                row["received_elapsed_ns"] = row["session_elapsed_ns"] - lead
+
+        self.path.write_bytes(trial(duration=2300, events=[(300, "screen_off")], extra=edit))
+        options = ("--json", "--delay-distribution", "--intervals")
+        baseline = json.loads(self.run_check(*options))
+        self.assertNotIn("受信時刻が早い行の時間差", self.run_check("--delay-distribution"))
+        with patch.object(quality, "read_csv", wraps=quality.read_csv) as reader:
+            report = json.loads(self.run_check("--early-receipts", *options))
+        for name in quality.PRIMARY:
+            self.assertEqual(sum(call.args[1] == name + ".csv" for call in reader.call_args_list), 1)
+            item = report["screen_off"]["streams"][name]
+            self.assertEqual(item["samples"], 100)
+            self.assertEqual(item["delay_distribution"]["samples"], 0)
+            self.assertEqual(item["delay_distribution"]["excluded_early"], 100)
+            self.assertEqual(item.pop("early_receipts"), {
+                "samples": 100, "maximum_ns": 250_000_001, "above_limit": 2,
+                "step_us": 100, "limit_us": 250_000,
+                "upper_us": {"p50": 100, "p95": 250_000, "p99": None},
+            })
+        self.assertEqual(report, baseline)
+        output = self.run_check("--early-receipts")
+        self.assertIn("測定 100件　受信時刻が測定時刻より早い行 100件", output)
+        self.assertIn("最大 250.000001 ms　250 ms超 2件", output)
+        self.assertIn("50%点は0.1 ms以内　95%点は250 ms以内　99%点は250 ms超", output)
+        self.assertIn("0.1 ms単位で切り上げ", output)
+
+    def test_early_receipts_follow_measurement_time_in_first_longest_active_interval(self):
+        events = [(100, "screen_off"), (400, "pause"), (600, "resume"), (900, "screen_on")]
+        # Only the sample at 100 ms leads within [100, 400). A receipt during that
+        # interval for the 400 ms measurement must not count. Neither does the tie.
+        arrivals = [0, 99, 200, 310, 398, 500, 597, 696, 795, 894, 1000]
+        self.path.write_bytes(trial(duration=1000, step=100, events=events, receive=arrivals))
+        report = json.loads(self.run_check("--early-receipts", "--json"))
+        for name in quality.PRIMARY:
+            item = report["screen_off"]["streams"][name]
+            self.assertNotIn("delay_distribution", item)
+            self.assertEqual(item["samples"], 3)
+            self.assertEqual(item["whole_session_early_receipts"], 6)
+            self.assertEqual(item["early_receipts"]["samples"], 1)
+            self.assertEqual(item["early_receipts"]["maximum_ns"], 1_000_000)
+            self.assertEqual(item["early_receipts"]["upper_us"], {"p50": 1000, "p95": 1000, "p99": 1000})
+            self.assertIn("negative_receipt_delay", item["whole_session_issues"])
+
+    def test_early_receipts_round_up_only_strictly_positive_leads(self):
+        for lead, upper in [(1, 100), (99_999, 100), (100_000, 100), (100_001, 200),
+                            (250_000_000, 250_000), (250_000_001, None)]:
+            with self.subTest(lead=lead):
+                def edit(rows, files):
+                    rows[3]["received_elapsed_ns"] = 300_000_000 - lead
+
+                self.path.write_bytes(trial(duration=500, step=100, events=[(300, "screen_off")], extra=edit))
+                report = json.loads(self.run_check("--early-receipts", "--json"))
+                item = report["screen_off"]["streams"]["accelerometer"]["early_receipts"]
+                self.assertEqual(item["samples"], 1)
+                self.assertEqual(item["maximum_ns"], lead)
+                self.assertEqual(item["above_limit"], int(upper is None))
+                self.assertEqual(item["upper_us"], dict.fromkeys(("p50", "p95", "p99"), upper))
+
+    def test_early_receipts_do_not_infer_samples_or_change_the_checklist(self):
+        for start, expected in [(100, 1), (101, 0)]:
+            self.path.write_bytes(trial(duration=300, step=100, events=[(start, "screen_off"), (200, "screen_on")]))
+            report = json.loads(self.run_check("--early-receipts", "--json"))
+            item = report["screen_off"]["streams"]["gyroscope"]
+            self.assertEqual(item["samples"], expected)
+            self.assertEqual(item["early_receipts"], {
+                "samples": 0, "maximum_ns": None, "above_limit": 0,
+                "step_us": 100, "limit_us": 250_000, "upper_us": {},
+            })
+            self.assertIn("時間差の分布はありません", self.run_check("--early-receipts"))
+        self.path.write_bytes(trial(events=[(0, "screen_on")]))
+        self.assertNotIn('"early_receipts"', self.run_check("--early-receipts", "--json"))
+        self.path.write_bytes(trial(csv_override=PRIVATE))
+        self.run_check("--early-receipts", "--json", expected=2)
+        data = android(times=[0, 100, 200], stream="gravity")
+        report = quality.inspect(data, include_screen_span=True, early_receipts=True)
+        self.assertNotIn("screen_early_receipts", report["streams"]["gravity"])
+
+    @patch.object(check, "MIN_DURATION", 2 * quality.SECOND)
+    def test_early_receipts_allow_the_same_clean_trial_to_pass(self):
+        with patch.object(check, "compare", return_value={"status": "identical", "filesystem": "different"}):
+            self.run_check("--copy", self.other, "--early-receipts", expected=0)
+
     def test_short_recording_and_missing_copy(self):
         report = json.loads(self.run_check("--json", "--progress"))
         self.assertEqual(report["needs_review"], ["screen_off", "copy"])
