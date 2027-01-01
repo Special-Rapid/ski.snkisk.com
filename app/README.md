@@ -71,6 +71,12 @@ In **自分のリズムで8回**, start while seated and press the pad eight tim
 
 [SelfRound](src/main/java/com/snkisk/ski/SelfRound.kt) uses the same [median-relative rules](../analysis/README.md#try-a-rhythm-score-on-a-reviewed-recording) as the PC. Each of the seven gaps contributes equally to the score. The counter starts at zero on retry. The view discards the result on exit and never submits it to practice history. The same recording lock and 250 ms delay checks apply here. Repeated or decreasing event times and 30 seconds without input cancel a round. After a quiet interval the app allows 250 ms to receive an event sent before the deadline.
 
+## Data guide
+
+Before recording, open **データの保存と削除** in the recorder. The scrollable guide explains motion and device information, optional GPS and additional sensors, the contents of the different ZIPs and how to delete a recording or a saved practice result. The last section has a selectable contact address. To copy it, touch and hold the address. No email or browser opens automatically.
+
+[DataGuide](src/main/java/com/snkisk/ski/DataGuide.kt) is a dialog in the current activity. It requires no new permission. It remembers the first visible paragraph for a configuration change and hides while recording. Exporting a file is a separate action. The app cannot remove files at a provider or copies already shared with someone else.
+
 ## Session lifetime
 
 A user starts a recording from the visible activity. One start owns one app-private directory. The main thread serializes requests, tags each with an opaque run ID and accepts the first matching stop. An old notification cannot stop a new run. The activity observes progress only while visible. Recording never auto-restarts after process death.

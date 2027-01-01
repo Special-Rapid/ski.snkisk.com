@@ -38,6 +38,9 @@ public final class MainActivity extends Activity {
     private TextView markerInfo, height, ambientStatus, sensorNotice;
     private AmbientSelection ambient = new AmbientSelection(), restoredAmbient;
     private SensorTrialDialog trial;
+    private DataGuide guide;
+    private Button guideButton;
+    private int guideSection = -1;
     private boolean resumed;
     private boolean recheckRequired;
     private DeviceMonitor monitor;
@@ -178,6 +181,13 @@ public final class MainActivity extends Activity {
         sensorCheck.setBackgroundColor(0xffd9eeec);
         sensorCheck.setTextColor(TEAL);
         sensorCheck.setMinHeight(dp(48));
+        guide = new DataGuide(this);
+        if (saved != null) guideSection = saved.getInt("dataGuide", -1);
+        guideButton = button(page, getString(R.string.data_entry), v -> showGuide(0));
+        guideButton.setBackgroundColor(0xffd9eeec);
+        guideButton.setTextColor(TEAL);
+        guideButton.setMinHeight(dp(48));
+        guideButton.setSingleLine(false);
         sensorTitle = label("モーションセンサー", 20, INK);
         for (MotionSensors motion : MotionSensors.values()) {
             LinearLayout row = new LinearLayout(this);
@@ -244,12 +254,23 @@ public final class MainActivity extends Activity {
             CaptureProfile draft = restoredDraft;
             restoredDraft = null;
             editProfile(draft);
+        } else if (guideSection >= 0) {
+            int section = guideSection;
+            guideSection = -1;
+            showGuide(section);
         }
     }
 
     // A configuration change can preserve this choice, but a saved preset or process restart cannot.
     @Override public Object onRetainNonConfigurationInstance() {
         return new AmbientSelection[] {ambient, editor.ambientDraft()};
+    }
+
+    private void showGuide(int section) {
+        if (resumed && !isFinishing() && !isDestroyed() && !control.getState().getActive()
+                && waitingForGrant == null && startAfterGrant == null && !travel.getAwaitingDecision()) {
+            guide.show(section);
+        }
     }
 
     private AmbientSelection takeAmbient() {
@@ -285,6 +306,7 @@ public final class MainActivity extends Activity {
         editor.dismiss();
         travel.dismiss();
         if (exportChoice != null) exportChoice.dismiss();
+        guide.dismiss();
         if (isFinishing() && picker != null) EXPORT.cancel(picker);
         super.onDestroy();
     }
@@ -422,6 +444,8 @@ public final class MainActivity extends Activity {
                 ? R.string.resume_recording : R.string.pause_recording);
         pause.setEnabled(recording || paused);
         sensorCheck.setVisibility(active ? View.GONE : View.VISIBLE);
+        guideButton.setVisibility(active ? View.GONE : View.VISIBLE);
+        if (active) guide.dismiss();
         practice.setVisibility(state.getCanBegin() ? View.VISIBLE : View.GONE);
         if (active) {
             trial.dismiss();
@@ -694,6 +718,7 @@ public final class MainActivity extends Activity {
         }
         out.putBoolean("screenOff", screenOff.isChecked());
         out.putBoolean("denied", notificationDenied);
+        out.putInt("dataGuide", guide.section());
         super.onSaveInstanceState(out);
     }
 
