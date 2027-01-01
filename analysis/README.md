@@ -228,6 +228,20 @@ Check `screen_off.streams.accelerometer.delay_distribution` and the matching `gy
 
 `upper_ms.p50`, `p95` and `p99` give the smallest whole milliseconds covering at least 50%, 95% and 99% of those samples. Zero means an exact zero delay at that rank. A null value means the delay at that rank exceeded `limit_ms` (250 ms). For example, a p99 of 5 means at least 99% arrived within 5 ms. These figures describe delivery to the app across the entire interval, including any changes in power mode. They do not measure audio latency or change the checklist.
 
+Add `--early-receipts` to inspect the rows excluded from that delay distribution. Use either option alone or both together.
+
+```sh
+python3 -B analysis/screen_check.py android.zip --early-receipts --delay-distribution --json
+```
+
+For each accelerometer and gyroscope, `screen_off.streams.<name>.samples` counts all measurements in the first longest active screen-off interval. Pauses split intervals. Include measurements at the start and exclude the end, even when the receipt falls outside the interval.
+
+- `early_receipts.samples` counts rows where receipt precedes measurement. Equal timestamps count only toward the regular delay distribution. `whole_session_early_receipts` covers the full recording.
+- `early_receipts.maximum_ns` is the largest positive difference (measurement minus receipt) in nanoseconds. `upper_us.p50`, `p95` and `p99` give upper bounds for those early rows, rounded up to the next multiple of 100 microseconds when necessary. For example, a p95 of 300 means at least 95% of early receipts lead by at most 0.3 ms.
+- `above_limit` counts leads over 250,000 microseconds. A null percentile falls in that group. With no early rows, the maximum is null and `upper_us` is empty. Without an interval or stream, the field is absent.
+
+Use these counts to investigate timing warnings. The tool leaves the timestamps and checklist unchanged. A lead does not establish a clock correction or a sensor's accuracy.
+
 With `--intervals`, check `power_save` for each interval with a readable device table, including older tables. It counts observations with battery saver on (`on`), off (`off`) or blank (`unknown`). Three zeros mean no observations in the interval. The counts include the start and exclude the end. A reading during a pause or at wake stays outside the preceding interval. If both modes appear, the sample rate covers the entire interval. The snapshots cannot establish switch times, time spent in each mode or the effect of the setting.
 
 If the device table includes external power, `device.power_connected` counts observations for the entire recording, including pauses and the final snapshot. With `--intervals`, each interval has its own `power_connected` counts. These include the start and exclude the end. An observation at wake or pause belongs outside that interval. A later reading never fills a gap. For example, `connected: 0`, `disconnected: 2`, `unknown: 1` means two observations on battery and one with no usable connection reading. Three zeros mean no snapshots in the interval. A connection alone does not change the checklist. Check for it before comparing battery changes between trials.
