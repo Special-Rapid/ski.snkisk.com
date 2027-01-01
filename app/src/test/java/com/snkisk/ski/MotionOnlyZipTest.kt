@@ -90,6 +90,28 @@ class MotionOnlyZipTest {
         assertTrue(fixture.length() > 0)
     }
 
+    @Test fun writeAlignedArchiveForTheSwiftRecordingFixture() {
+        // Match the physical inputs of RecordingTests.swift with an independent Android clock.
+        val vectors = mapOf(
+            gyro to floatArrayOf(1f, 2f, 3f),
+            MotionSensors.GRAVITY to floatArrayOf(0f, 0f, 9.80665f),
+            MotionSensors.LINEAR to floatArrayOf(4.903325f, 0f, 0f)
+        )
+        val session = log(*vectors.keys.toTypedArray())
+        val received = 71 * ms
+        for (measured in listOf(27 * ms + 1, 47 * ms, 67 * ms)) {
+            for ((sensor, values) in vectors) {
+                session.sample(sensor.stream, base + measured, base + received, utc.plusNanos(received), 3, values)
+            }
+        }
+        val plan = MotionOnlyPlan.inspect(session.stop(t = 90))
+        assertEquals(9L, plan.samples)
+        val fixture = File("build/test-recordings/android-pair.zip")
+        fixture.parentFile.mkdirs()
+        fixture.outputStream().use { MotionOnlyZip.write(plan, it) }
+        assertTrue(fixture.length() > 0)
+    }
+
     @Test fun freshIdentityAndOnlySelectedChannelsWithRelativeTimes() {
         val session = log(*MotionSensors.entries.toTypedArray())
         for (sensor in MotionSensors.entries) {

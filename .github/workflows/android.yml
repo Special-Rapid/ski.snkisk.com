@@ -60,10 +60,6 @@ jobs:
         run: python3 -B app/artwork/generate.py --check
       - name: Check synthetic session archives
         run: python3 -B -m unittest discover -s analysis -v
-      - name: Check a Swift recording against the Python replay contract
-        run: |
-          swift build --package-path ios --scratch-path "$RUNNER_TEMP/swift" -c release --product ArchiveChecks
-          python3 -B ios/Tests/check_archive.py --exporter "$RUNNER_TEMP/swift/release/ArchiveChecks"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -83,6 +79,11 @@ jobs:
             echo "Expected an unsigned bundle"
             exit 1
           fi
+      - name: Check Swift replay and compare the Android and Swift test exports
+        run: |
+          swift build --package-path ios --scratch-path "$RUNNER_TEMP/swift" -c release --product ArchiveChecks
+          python3 -B ios/Tests/check_archive.py --exporter "$RUNNER_TEMP/swift/release/ArchiveChecks" \
+            --android-pair app/build/test-recordings/android-pair.zip
       - name: Check sensor timing and external power on the Android screen-off timeline
         run: |
           python3 -B - <<'PY'
