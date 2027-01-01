@@ -64,6 +64,24 @@ Exit 0 means the archive and motion counts passed and the optional copy, if requ
 
 Limits are 2 GiB per recording ZIP, 4 GiB expanded, 64 stored or DEFLATE members with a 64 KiB directory, 16 million motion rows and a 900-second processing budget checked between batches. Use a single-volume mobile export without ZIP64. The existing quality and replay input limits also apply.
 
+## Check several ZIP pairs
+
+Run the [batch example](../README.md#preserve-and-check-a-recording) on 1 to 32 explicit pairs of private files. The paths can have different names. The command reads each pair in order and continues after individual failures. It does not search directories, restore files or confirm that you selected every export you need.
+
+In the `verify-transfers-v1` JSON, `results` follows the order of the `--pair` arguments. Use the pair numbers to find the files in your command. Each result includes its own `code`. The process exits with the highest code in the batch.
+
+| Code | Count | Meaning |
+| --- | --- | --- |
+| 0 | `verified` | The archive, recording counts and separate copy passed the single check. |
+| 1 | `review` | Review a difference, a shared file, an interruption, a recovered prefix or another recording concern. |
+| 2 | `unverified` | The check could not finish, the input was invalid or a file changed. |
+
+The `archive`, `recording` and `copy` fields use the [single check](#check-a-transfer-and-a-second-copy) status labels. Where available, `quality_warnings` counts warning types. Run the single check for details. Neither a match nor `filesystem` establishes independent physical storage.
+
+When a file occurs again in another pair, `reused_from` lists its first pair number for each reused file. The later pair cannot increase `verified`, even if the two files match. Keep all files unchanged until the command finishes. Changes detected between the initial and final file checks give `file_changed_or_unavailable`. These checks cannot guarantee a consistent snapshot of files being edited concurrently.
+
+The per-recording limits still apply. The batch also has a 1,800-second processing budget, checked between batches of data. A check that hits a limit reports `limit_reached`. Pairs left after the batch deadline report `not_checked`. Use `--progress` for counts on stderr. Ctrl+C cancels the run without a complete report.
+
 ## Check a recovered iPhone prefix
 
 Use `python3 -B analysis/verify_backup.py SkiMotion-Recovery-example.zip --copy /path/to/copy.zip` with a [recovery ZIP](../ios/README.md#recover-a-recording-without-an-end-marker). The transfer check validates the exact six members, their data and the common four-channel timeline. The status `recovered_prefix` always returns exit 1, even for a matching copy. Check the `copy` field separately. Exit 2 means the file could not be verified. A successful transfer cannot establish how much data was lost.

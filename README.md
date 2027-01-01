@@ -164,6 +164,16 @@ For a normal or time-limit stop, read three fields in the [transfer report](anal
 
 Keep the recording on the phone and the original files if any required data is missing or a check fails.
 
+To [check up to 32 ZIP pairs](analysis/README.md#check-several-zip-pairs), repeat `--pair` with each original followed by its copy.
+
+```sh
+python3 -B analysis/verify_transfers.py \
+  --pair "/path/to/session.zip" "/other/volume/session.zip" \
+  --pair "/path/to/light.zip" "/other/volume/light-copy.zip"
+```
+
+Check that `requested` matches the number of pairs you intended to verify. The report counts verified pairs (`verified`), pairs needing attention (`review`) and unfinished checks (`unverified`). The `pair` numbers in `results` start at 1 and follow input order. If you reuse a file, the later pair lists the first pair number in `reused_from`. Files you leave out are outside the check.
+
 For an Android screen-off trial, one [summary](analysis/README.md#review-an-android-screen-off-trial) checks transfer, copies, continuous screen-off time, rates and phone status. Use a standard ZIP. The text is Japanese. Add `--json` for a machine-readable report.
 
 ```sh
