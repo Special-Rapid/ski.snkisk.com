@@ -1,0 +1,31 @@
+<resources>
+    <string name="data_entry">データの保存と削除</string>
+    <string name="data_title">データの扱い</string>
+    <string name="data_close">閉じる</string>
+    <string name="data_local">記録はこの端末のSki Motionに保存します。開発者には送信しません。アプリの自動バックアップは無効にしています。必要な記録は削除や機種変更の前に書き出してください。</string>
+
+    <string name="data_measure">動きを振り返るために</string>
+    <string name="data_motion">記録を始めると、加速度や回転などの測定値と時刻を保存します。記録の状態を確認できるように、電池残量や空き容量なども残します。センサーを試すだけなら結果は保存しません。</string>
+    <string name="data_extra">今回だけ選べる項目</string>
+    <string name="data_gps">GPSは毎回オフから始まります。速度と移動方向を測るには正確な位置情報の許可が必要です。精度や測位の状態も残しますが、緯度と経度は保存しません。画面を消しても記録する設定では、消灯中も通知を表示して測位を続けます。</string>
+    <string name="data_ambient">照度と近接を選ぶと、周囲の明るさや端末に物が近づいたときの変化を記録します。</string>
+
+    <string name="data_export">ZIPを渡す前に</string>
+    <string name="data_standard">標準のZIPには測定値、記録日時とID、端末の状態や収納方法のうち、記録した項目が入ります。区間を編集した場合、変更前や削除した区間も含みます。</string>
+    <string name="data_options">GPSの記録は「GPSも追加」を選んだときだけ入ります。照度と近接は専用のZIPに保存します。「標準ZIPと照合できるようにする」を選ぶと、元の記録のIDを知っている人が同じ記録か確認できます。</string>
+    <string name="data_motion_only">正常に終了した記録で動きだけを渡すには「記録品質を見る」から「動きだけをZIPで保存」を選びます。動きだけでも本人が分かる場合があります。</string>
+    <string name="data_note">タイトル、メモ、滑走条件、目印は、どのZIPにも入りません。保存先によってはクラウドに同期され、保存した日時が残ります。</string>
+
+    <string name="data_practice">室内練習と譜面</string>
+    <string name="data_rhythm">テンポを選ぶ練習は「この結果を保存」を押した回だけ、テンポや間隔、ずれ、余分な入力数などを最大50件残せます。記録のZIPには入りません。自分のリズムで行う練習と譜面を使う練習では、結果を保存しません。選んだ譜面のコピーも保存しません。</string>
+
+    <string name="data_remove">端末から削除するには</string>
+    <string name="data_session">記録履歴の「記録品質を見る」で「この記録を端末から削除」を選び、内容を確認します。削除すると、その記録に付けたメモや目印、区間の履歴も消えます。元には戻せません。</string>
+    <string name="data_preset">次回も使うために保存した頻度とセンサーの設定は、記録を削除しても残ります。記録条件で「決定時に保存した設定を削除」を選んで確定すると消えます。</string>
+    <string name="data_history">練習結果は「室内でリズム練習」の「保存した練習」で1件ずつ開き、「この結果を削除」を選んで確認します。</string>
+    <string name="data_copies">書き出したZIPや元の譜面は残ります。不要なファイルはクラウドなどの保存先でも削除してください。書き出しを中断したときは、作成途中のファイルがないか確認してください。</string>
+
+    <string name="data_contact">プライバシーの問い合わせ</string>
+    <string name="data_address" translatable="false">contact@snkisk.com</string>
+    <string name="data_hint">アドレスを長押しするとコピーできます。問い合わせの際に記録のZIPや位置情報を送る必要はありません。</string>
+</resources>
