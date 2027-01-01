@@ -45,6 +45,11 @@ def aggregate(scores):
     for name in evaluation.KINDS:
         group = {key: sum(score["by_activity"][name][key] for score in scores)
                  for key in ("duration_ns", "windows", "predictions")}
+        if name in evaluation.SCORED:
+            # Both bundled detectors always supply an explicit abstention log.
+            abstained = sum(score["by_activity"][name]["detector_coverage"]["abstained_ns"]
+                            for score in scores)
+            group["detector_coverage"] = evaluation.coverage(group["duration_ns"], abstained)
         if name in evaluation.NEGATIVES:
             group["false_positives_per_minute"] = evaluation.fraction(
                 evaluation.MINUTE * group["predictions"], group["duration_ns"])

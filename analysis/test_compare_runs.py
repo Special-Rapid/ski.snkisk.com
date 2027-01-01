@@ -400,6 +400,23 @@ class Runs(unittest.TestCase):
         self.assertEqual(1, score["detector_abstention"]["reference_events_inside"])
         self.assertIsNone(score["transition_error"]["max_absolute_ns"])
 
+    def test_activity_coverage_weights_nanoseconds_across_runs_and_keeps_detectors_separate(self):
+        first = self.run_input(recording(sparse=True), windows="0.5,0.8,walking,\n", marks="")
+        second = self.run_input(short_recording(), windows="0,1,walking,\n", marks="")
+        batch_result = self.invoke(first, second, expected=1)
+        for method in ("attitude", "gravity_rate"):
+            score = batch_result[method]["score"]
+            walking = score["by_activity"]["walking"]
+            self.assertEqual(walking["duration_ns"], 1300 * MS)
+            withheld = score["detector_abstention"]["reviewed_ns"]
+            self.assertEqual(walking["detector_coverage"], {
+                "abstained_ns": withheld, "non_abstained_ns": 1300 * MS - withheld,
+                "fraction_abstained": withheld / (1300 * MS),
+            })
+            self.assertIsNone(score["by_activity"]["turns"]["detector_coverage"]["fraction_abstained"])
+        self.assertGreater(batch_result["gravity_rate"]["score"]["detector_abstention"]["reviewed_ns"],
+                           batch_result["attitude"]["score"]["detector_abstention"]["reviewed_ns"])
+
     def test_exact_timing_errors_use_matched_counts_and_only_adjacent_transitions(self):
         first = self.run_input(recording(), marks="0.565,right\n1.25,left\n")
         second = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.58,right\n")

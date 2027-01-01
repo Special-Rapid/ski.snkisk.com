@@ -260,6 +260,46 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(result["by_activity"]["lift"]["false_positives_per_minute"], 0)
         self.assertIsNone(result["by_activity"]["handling"]["false_positives_per_minute"])
 
+    def test_activity_coverage_handles_missing_report_empty_report_and_zero_duration(self):
+        self.prepare("0,100,walking\n", "", "")
+        for kind in scoring.SCORED:
+            self.assertIsNone(self.score()["by_activity"][kind]["detector_coverage"])
+        self.abstain.write_text("start_ns,end_ns\n")
+        groups = self.score(withheld=self.abstain)["by_activity"]
+        self.assertEqual(groups["walking"]["detector_coverage"],
+                         {"abstained_ns": 0, "non_abstained_ns": 100, "fraction_abstained": 0})
+        self.assertEqual(groups["lift"]["detector_coverage"],
+                         {"abstained_ns": 0, "non_abstained_ns": 0, "fraction_abstained": None})
+
+    def test_activity_coverage_splits_at_each_boundary_without_changing_rates(self):
+        self.prepare("0,5,stationary\n5,10,walking\n10,18,pause\n18,20,safety\n20,21,unknown\n"
+                     "21,22,turns\n22,26,walking\n26,30,lift\n30,35,handling\n", "21,left\n",
+                     "5,right\n28,left\n30,unknown\n")
+        self.abstain.write_text("start_ns,end_ns\n0,5\n6,9\n9,16\n16,24\n24,26\n26,28\n31,33\n")
+        result = self.score(withheld=self.abstain)
+        groups = result["by_activity"]
+        for kind, (held, remaining) in {"stationary": (5, 0), "walking": (8, 1), "turns": (1, 0),
+                                        "lift": (2, 2), "handling": (2, 3)}.items():
+            self.assertEqual(groups[kind]["detector_coverage"],
+                             {"abstained_ns": held, "non_abstained_ns": remaining,
+                              "fraction_abstained": held / (held + remaining)})
+        for kind in scoring.EXCLUDED:
+            self.assertNotIn("detector_coverage", groups[kind])
+        self.assertEqual(result["detector_abstention"]["reviewed_ns"], 18)
+        self.assertEqual(result["detector_abstention"]["reference_events_inside"], 1)
+        self.assertEqual(result["reviewed_ns"], 24)
+        self.assertEqual(result["detection"], scoring.detection(0, 3, 1))
+        self.assertEqual(groups["walking"]["false_positives_per_minute"], scoring.MINUTE / 9)
+
+    def test_activity_coverage_distinguishes_no_false_alarm_from_full_abstention(self):
+        self.prepare(f"0,{10 * scoring.MINUTE},walking\n", "", "")
+        for minutes in (9, 10):
+            self.abstain.write_text(f"start_ns,end_ns\n0,{minutes * scoring.MINUTE}\n")
+            walking = self.score(withheld=self.abstain)["by_activity"]["walking"]
+            self.assertEqual(walking["false_positives_per_minute"], 0)
+            self.assertEqual(walking["detector_coverage"]["fraction_abstained"], minutes / 10)
+            self.assertEqual(walking["detector_coverage"]["non_abstained_ns"], (10 - minutes) * scoring.MINUTE)
+
     def test_budget_is_shared_by_windows(self):
         self.prepare("0,10,turns\n10,20,turns\n", "1,left\n11,left\n", "2,right\n12,right\n")
         with patch.object(scoring, "MAX_CANDIDATES", 1), self.assertRaises(ValueError):

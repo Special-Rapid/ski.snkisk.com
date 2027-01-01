@@ -1004,6 +1004,14 @@ Evaluation version 1 pairs events in time order within each window. It maximizes
 
 Exit 0 emits a JSON report with aggregates and no source paths or individual event times. Exit 2 means invalid or unsupported input. Files use UTF-8, at most 512 bytes per physical line including its ending, one row per line and at most 50,000 data rows each. The timeline can cover up to three hours. At most 250,000 candidate pairs may fall within tolerance across all windows. Keep the source files and results private. Evaluate different recording days and device placements on held-out sessions before making accuracy claims.
 
+#### Read detector coverage by activity
+
+Check `by_activity.<kind>.detector_coverage` alongside false positives and misses. For each scored activity, `duration_ns` is the full reviewed exposure. The coverage object gives `abstained_ns`, `non_abstained_ns` and `fraction_abstained`. Only the overlap with that activity counts. A reported gap can cross several review windows without including unknown time, pauses or safety stops. The remaining duration says nothing about correctness.
+
+For example, a detector that abstains for nine of ten reviewed minutes of walking can still report zero false positives per minute. Read the abstention fraction of 0.9 alongside that rate. All ten minutes stay in the original denominator.
+
+Without an abstention file the coverage object is null. A header-only file declares zero abstentions. With no reviewed time for an activity, its fraction is null even with a file. Excluded activities have no coverage field. When comparing several recordings, each detector sums nanoseconds within each activity before computing the fraction.
+
 ## Estimate rotation changes from attitude alone
 
 This offline experiment identifies changes in the phone's rotation about the vertical. It assumes a fixed device. Torso motion, handling, sensor drift and heading corrections can look like turns. No speed, terrain or acceleration checks are used. A candidate says nothing about skiing technique or safety.
