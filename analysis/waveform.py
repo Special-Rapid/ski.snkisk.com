@@ -168,13 +168,19 @@ def select(source, requested, deadline):
     return select_with_counts(source, requested, deadline, long_android=False)[:4]
 
 
-def long_recording_counts(archive, active, end):
+def android_recording_counts(archive, active, end):
     """Validate the declared total without reading sensor rows."""
-    require("events.csv" in archive.namelist())
     quality = read_json(archive, "recording-quality.json")
+    require(set(quality) == active)
     counts = {name: quality[name]["count"] for name in active}
     require(all(type(n) is int and n >= 0 for n in counts.values()))
     require(type(end["samples"]) is int and sum(counts.values()) == end["samples"])
+    return counts
+
+
+def long_recording_counts(archive, active, end):
+    require("events.csv" in archive.namelist())
+    counts = android_recording_counts(archive, active, end)
     limit(end["samples"] <= MAX_ANDROID_ROWS)
     return counts
 
@@ -185,7 +191,7 @@ def selected_counts(counts, names):
     return {name: counts[name] for name in names}
 
 
-def select_with_counts(source, requested, deadline, *, long_android):
+def select_with_counts(source, requested, deadline, *, long_android, check_summary=False):
     check_directory(source, deadline, max_bytes=LONG_ANDROID_BYTES if long_android else None)
     with ZipFile(source) as archive:
         limit(len(checked_members(archive)) <= MAX_FILES)
@@ -209,6 +215,10 @@ def select_with_counts(source, requested, deadline, *, long_android):
             require(platform == ANDROID and metadata["schema"] == 1)
             require(duration is not None and 0 < duration <= MAX_SPAN)
             counts = selected_counts(long_recording_counts(archive, active, end), names)
+        elif (check_summary and platform == ANDROID and metadata["schema"] == 1
+              and "recording-quality.json" in archive.namelist()):
+            # Old Android recordings can lack the summary. Keep raw plots available for diagnosis.
+            counts = selected_counts(android_recording_counts(archive, active, end), names)
         windows = []
         if platform == ANDROID:
             _, pauses = timeline(archive, end, set())

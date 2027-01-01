@@ -192,7 +192,7 @@ def detect(source, stream, timing="threshold", *, long_android=False, deadline=f
     deadline = min(deadline, time.monotonic() + MAX_RUNTIME)
     names = ["gravity", stream] if use_rate else [stream]
     platform, _, duration, pauses, expected = select_with_counts(
-        source, names, deadline, long_android=long_android)
+        source, names, deadline, long_android=long_android, check_summary=True)
     require(not use_rate or stream == GYRO_STREAMS[platform])
     require(duration is not None and 0 < duration <= MAX_SPAN)
     check_directory(source, deadline, max_bytes=LONG_ANDROID_BYTES if long_android else None)
@@ -261,7 +261,7 @@ def detect(source, stream, timing="threshold", *, long_android=False, deadline=f
         previous = sample
 
     require(previous is not None)
-    if long_android:
+    if expected:
         require(count == expected[stream])
         if projection is not None:
             require(projection.readings == expected["gravity"])

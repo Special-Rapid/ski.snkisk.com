@@ -111,6 +111,60 @@ class LongTurnTests(unittest.TestCase):
             self.assertFalse(self.result.exists())
             self.invoke(turn_candidates, "--stream", STREAM, "--output", self.result)
 
+    def test_small_zip_with_conflicting_summary_stays_available_for_diagnosis(self):
+        def mismatch(files):
+            counts = json.loads(files["recording-quality.json"])
+            counts[STREAM]["count"] -= 2
+            files["recording-quality.json"] = json.dumps(counts)
+
+        original = standard(mismatch).getvalue()
+        self.archive.write_bytes(original)
+        for option in (False, True):
+            self.invoke(turn_candidates, "--stream", STREAM, "--output", self.result,
+                        expected=2, long=option)
+            self.assertFalse(self.result.exists())
+        with self.archive.open("rb") as source:
+            waveform.analyze(source, [STREAM])
+        self.assertEqual(self.archive.read_bytes(), original)
+
+    def test_invalid_summary_cannot_masquerade_as_an_older_recording(self):
+        cases = ({"gravity": {"count": 90.0}}, {"gravity": {"count": "90"}},
+                 {"extra": {"count": 0}}, {"gravity": {}},
+                 {"gravity": {"count": True}, "gyroscope": {"count": 179}},
+                 {"gravity": {"count": -1}, "gyroscope": {"count": 181}})
+        for i, changes in enumerate(cases):
+            def damaged(files):
+                counts = json.loads(files["recording-quality.json"])
+                counts.update(changes)
+                files["recording-quality.json"] = json.dumps(counts)
+
+            with self.subTest(changes=changes):
+                self.archive.write_bytes(standard(damaged).getvalue())
+                destination = self.root / ("invalid-" + str(i))
+                self.invoke(turn_candidates, "--stream", STREAM, "--output", destination,
+                            expected=2, long=False)
+                self.assertFalse(destination.exists())
+
+    def test_ordinary_mode_keeps_legacy_recordings_and_does_not_inherit_long_limits(self):
+        for i, missing in enumerate(("recording-quality.json", "events.csv")):
+            self.archive.write_bytes(standard(lambda files: files.pop(missing)).getvalue())
+            with patch.object(waveform, "MAX_ANDROID_ROWS", 1):
+                report = self.invoke(turn_candidates, "--stream", STREAM, "--output",
+                                     self.root / ("regular-" + str(i)), long=False)
+            self.assertEqual(report["samples"], 90)
+
+    def test_matching_row_count_does_not_hide_a_gap_or_read_an_unselected_sensor(self):
+        def gap(files):
+            name = STREAM + ".csv"
+            files[name] = files[name].replace(f",{STREAM},90,", f",{STREAM},91,")
+            files["gravity.csv"] = "unreadable"
+
+        for option in (False, True):
+            report, _, spans = turn_candidates.detect(standard(gap), STREAM, long_android=option)
+            self.assertEqual((report["samples"], report["missing_sequences"]), (90, 1))
+            self.assertTrue(report["review"])
+            self.assertTrue(spans)
+
     def test_wrong_count_on_either_projection_input_discards_the_comparison(self):
         for name in ("gravity", "gyroscope"):
             def shorten(files):
@@ -121,10 +175,12 @@ class LongTurnTests(unittest.TestCase):
             self.draft = self.root / name
             self.invoke(prepare_review, "--output", self.draft)
             self.fill()
-            self.invoke(turn_candidates, "--stream", "gyroscope", "--output", self.result, expected=2)
-            self.invoke(compare_detectors, "--attitude", STREAM, "--review", self.draft,
-                        "--tolerance-ms", 150, expected=2)
-            self.assertFalse(self.result.exists())
+            for option in (False, True):
+                self.invoke(turn_candidates, "--stream", "gyroscope", "--output", self.result,
+                            expected=2, long=option)
+                self.invoke(compare_detectors, "--attitude", STREAM, "--review", self.draft,
+                            "--tolerance-ms", 150, expected=2, long=option)
+                self.assertFalse(self.result.exists())
 
     def test_attitude_count_and_full_file_limits_apply_before_output(self):
         def drift(files):
@@ -139,8 +195,10 @@ class LongTurnTests(unittest.TestCase):
                 self.invoke(turn_candidates, "--stream", STREAM, "--output", self.result, expected=2)
                 self.assertFalse(self.draft.exists() or self.result.exists())
         self.archive.write_bytes(standard(drift).getvalue())
-        self.invoke(turn_candidates, "--stream", STREAM, "--output", self.result, expected=2)
-        self.assertFalse(self.result.exists())
+        for option in (False, True):
+            self.invoke(turn_candidates, "--stream", STREAM, "--output", self.result,
+                        expected=2, long=option)
+            self.assertFalse(self.result.exists())
 
     def test_changed_recording_has_no_completed_output(self):
         for module, method, options in ((prepare_review, "binding", []),
