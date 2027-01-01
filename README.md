@@ -16,6 +16,8 @@ Open **譜面を見る** to see the built-in example or select a [chart you made
 
 Choose **この譜面で始める** for a four-beat count before each practice section. During rests you can stop tapping. Review the overall score and expand sections to see individual judgements. Chart results are temporary.
 
+Choose **自分のリズムで8回** for eight taps at your own pace without a cue. Compare the seven intervals with their median on a bar chart. This exercise scores consistency and gives no bonus for speed. Results are temporary.
+
 ## Android
 
 Use JDK 17, Android SDK 36 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK directory.

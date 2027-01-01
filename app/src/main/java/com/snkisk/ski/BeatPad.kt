@@ -9,16 +9,13 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.Gravity
-import android.view.KeyEvent
-import android.view.MotionEvent
-import android.widget.Button
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** A stationary sight and a travelling row of targets. The entire surface accepts input. */
 internal class BeatPad @JvmOverloads constructor(context: Context, private val preview: Boolean = false) :
-    Button(context) {
+    TimingButton(context, preview) {
     private val density = resources.displayMetrics.density
     private val ink = 0xff102e43.toInt()
     private val mint = 0xff68f4d6.toInt()
@@ -32,8 +29,6 @@ internal class BeatPad @JvmOverloads constructor(context: Context, private val p
     private var laneBottom = 0
     private val visible = Rect()
     var onTargetDrawn: ((Int, Long) -> Unit)? = null
-    private var downTime: Long? = null
-    private var lastPress: Long? = null
     private val moving = ValueAnimator.areAnimatorsEnabled()
 
     init {
@@ -42,21 +37,11 @@ internal class BeatPad @JvmOverloads constructor(context: Context, private val p
         textSize = 20f
         gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         isAllCaps = false
-        isSoundEffectsEnabled = false
         val heightDp = resources.configuration.screenHeightDp
         val lane = if (heightDp < 480) 84 else if (preview) 110 else (heightDp / 3).coerceIn(156, 310)
         setPadding(0, (lane * density).roundToInt(), 0, (12 * density).roundToInt())
-        if (preview) {
-            isClickable = false
-            isFocusable = false
-        } else {
-            // Keep focus when a touch precedes a navigation key (including Space).
-            isFocusableInTouchMode = true
-            setText(R.string.rhythm_tap)
-        }
+        if (!preview) setText(R.string.rhythm_tap)
     }
-
-    val inputTime get() = downTime ?: SystemClock.uptimeMillis()
 
     fun standby(caption: String) {
         if (standby && text == caption) return
@@ -84,46 +69,6 @@ internal class BeatPad @JvmOverloads constructor(context: Context, private val p
         beat = now
         step = beats
         invalidate()
-    }
-
-    fun press(eventTime: Long) {
-        if (!isEnabled || preview) return
-        downTime = eventTime
-        performClick()
-    }
-
-    override fun performClick(): Boolean {
-        if (!isEnabled || preview) return false
-        lastPress = inputTime
-        val handled = super.performClick()
-        downTime = null
-        return handled
-    }
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (preview || !isEnabled) return false
-        // Ignore further pointers, motion and release. Holding down cannot repeat a hit.
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            requestFocus()
-            downTime = event.eventTime
-            performClick()
-        }
-        return true
-    }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-            keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
-            if (event.repeatCount == 0) press(event.eventTime)
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
-    }
-
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
-            keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) return true
-        return super.onKeyUp(keyCode, event)
     }
 
     override fun onDraw(canvas: Canvas) {
