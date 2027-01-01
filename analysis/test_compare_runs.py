@@ -78,6 +78,84 @@ class Runs(unittest.TestCase):
         self.assertEqual("", err.getvalue())
         return json.loads(out.getvalue())
 
+    def test_groups_coincide_with_separate_batches_without_rerunning_detection(self):
+        full = self.run_input(recording())
+        short = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.6,right\n")
+        sparse = self.run_input(recording(sparse=True), windows="0.5,0.8,walking,\n", marks="")
+        grouped = ["--group", short[0], full[0], "--group", sparse[0]]
+        original = self.invoke(full, sparse, short, expected=1)
+        self.assertNotIn("groups", original)
+        with patch.object(compare_detectors, "compare", wraps=compare_detectors.compare) as detect:
+            combined = self.invoke(full, sparse, short, expected=1, extra=grouped)
+            self.assertEqual(detect.call_count, 3)
+        first, second = combined.pop("groups")
+        self.assertEqual(combined, original)
+        for number, (group, expected) in enumerate([
+                (first, self.invoke(short, full)), (second, self.invoke(sparse, expected=1))], 1):
+            for key in ("format", "tuning_excluded", "timing", "tolerance_ms"):
+                expected.pop(key)
+            self.assertEqual(group, dict(expected, number=number))
+        self.assertFalse(first["review"])
+        self.assertTrue(second["review"])
+        score = second["gravity_rate"]["score"]
+        self.assertEqual(score["by_activity"]["walking"]["detector_coverage"]["fraction_abstained"], 1)
+        self.assertIsNone(score["detection"]["recall"])
+
+    def test_rate_only_groups_keep_assignment_when_run_order_changes(self):
+        a = self.run_input(recording())
+        b = self.run_input(short_recording(), windows="0,1,walking,\n", marks="")
+        extra = ["--group", b[0], "--group", a[0]]
+        result = self.invoke(a, b, attitude=None, extra=extra)
+        self.assertEqual(result, self.invoke(b, a, attitude=None, extra=extra))
+        first, second = result["groups"]
+        self.assertEqual(first["gravity_rate"], self.invoke(b, attitude=None)["gravity_rate"])
+        self.assertEqual(second["gravity_rate"], self.invoke(a, attitude=None)["gravity_rate"])
+        self.assertNotIn("attitude", first)
+        self.assertNotIn("reference_overlap", second)
+
+    def test_iphone_groups_without_an_attitude_direction(self):
+        def change_rate(files):
+            lines = files["rotation-rate.csv"].splitlines()
+            lines[-1] = lines[-1].rsplit(",", 1)[0] + ",0 0 0.01"
+            files["rotation-rate.csv"] = "\n".join(lines) + "\n"
+
+        a = self.run_input(recording(ios=True, direction="unknown"))
+        b = self.run_input(rewrite(recording(ios=True), change_rate))
+        output = self.invoke(a, b, attitude=None, extra=["--group", b[0], "--group", a[0]])
+        self.assertEqual(output["mode"], "gravity_rate_only")
+        self.assertEqual(len(output["groups"]), 2)
+        for number, run in enumerate((b, a), 1):
+            group = output["groups"][number - 1]
+            self.assertEqual(group["number"], number)
+            self.assertEqual(group["gravity_rate"], self.invoke(run, attitude=None)["gravity_rate"])
+            self.assertNotIn("attitude", group)
+            self.assertNotIn("reference_overlap", group)
+
+    def test_group_assignment_must_cover_only_scored_keys_exactly_once(self):
+        a = self.run_input(recording())
+        b = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.6,right\n")
+        tuning = self.run_input(recording(sparse=True))
+        for args in ([a[0]], [a[0], a[0]], [a[0], "--group", a[0]], [a[0], "absent"],
+                     [a[0], b[0], tuning[0]], [a[0], b[0], "--group", a[0]]):
+            with self.subTest(args=args), patch.object(batch, "fingerprint") as read:
+                self.invoke(a, b, tuning=[tuning[:2]], expected=2, extra=["--group", *args])
+                read.assert_not_called()
+        answer = self.invoke(a, b, tuning=[tuning[:2]], extra=["--group", a[0], b[0]])
+        self.assertEqual(answer["tuning_excluded"], 1)
+        self.assertEqual(answer["groups"][0]["recordings"], 2)
+
+    def test_groups_share_duplicate_checks_and_processing_limits(self):
+        a = self.run_input(recording())
+        duplicate = self.run_input(recording())
+        b = self.run_input(short_recording(), windows="0,1,turns,1\n", marks="0.6,right\n")
+        args = ["--group", a[0], "--group", b[0]]
+        self.invoke(a, duplicate, expected=2, extra=["--group", a[0], "--group", duplicate[0]])
+        self.invoke(a, b, expected=2, tuning=[duplicate[:2]], extra=args)
+        with patch.object(batch, "MAX_RECORDINGS", 1):
+            self.invoke(a, b, expected=2, extra=args)
+        with patch.object(batch, "MAX_COMPRESSED", max(a[1].stat().st_size, b[1].stat().st_size)):
+            self.invoke(a, b, expected=2, extra=args)
+
     def test_single_matches_detector_scores_including_withheld_and_unknown(self):
         run = self.run_input(recording(sparse=True), marks="0.6,unknown\n1.2,left\n")
         result = self.invoke(run, expected=1)
