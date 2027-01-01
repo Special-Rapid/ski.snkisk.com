@@ -256,6 +256,14 @@ From 記録品質を見る, choose 動きの波形を見る. This option appears
 - The ten-second view counts gaps and missing sequence numbers within the displayed interval. A separate warning (区間をまたぐ分) counts a long active interval or missing numbers between the previous measurement and this interval's first measurement. It appears only on the page containing the later measurement, even across empty pages. If the first measurement of the recording arrives on a later page, 最初の測定まで identifies any initial sequence gap or active gap already counted in the overview. A late first sample alone never implies missing measurements.
 - A separate cancellable reader checks the selected file, keeping the first, lowest, highest and last value per display column and continuous run in time order. It retains the overview, page offsets and at most one boundary warning per page. Switching sensors starts a fresh read. The viewer limits one file to 512 MiB, two million rows, three hours, 2048 breaks and 2048 display columns. A row can contain at most 1024 bytes before its newline. No data is written or sent.
 
+### Device rotation changes
+
+[RotationSeries](src/main/java/com/snkisk/ski/RotationSeries.kt) implements the threshold clock of [vertical-v1](../analysis/turn_candidates.py) for the Android game rotation vector. Feed it the whole session in measurement order, including pause boundaries and the unmodified receipt clock. It does not resample or retain a list of attitudes. Its limits are three hours, five million measurements, 2,048 pauses and 50,000 entries each for transitions and unavailable spans.
+
+[RotationDirection](src/main/java/com/snkisk/ski/RotationDirection.kt) projects each short relative rotation onto the reference vertical. It needs sustained rotation in both directions to emit a change. The event includes the estimated start, when it became observable, the receipt time through confirmation and the signed rotation used to confirm the new direction. This describes the phone. A change of grip can also produce an event.
+
+Pauses, missing sequence numbers, gaps over 250 ms and implausible steps restart the detector. Adjacent unavailable spans are combined, including unobserved time at the edges. A malformed row invalidates the whole result. The app does not treat the lack of samples as evidence of stillness.
+
 ## Standard ZIP contents
 
 Choose ZIPを保存 in history. The [standard export state](src/main/java/com/snkisk/ski/StandardExport.kt) allows one standard or GPS-inclusive export at a time across activities in this process. History shows the current step while the document picker is open and while the selected ZIP is being written. You can still start a recording. The original session stays on the phone.
