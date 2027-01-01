@@ -739,6 +739,8 @@ These bands have not been validated on snow. They only measure timing against a 
 
 ### Make a solo practice chart
 
+To try scoring and plot one section without a recording, use the [walkthrough](../README.md#score-the-example-on-a-computer) with the [synthetic CSV files](examples/chart). The files have the suffix `.csv.example` and work directly with `score`.
+
 Use [ski_chart.py](ski_chart.py) for a finite sequence of targets, tempo changes and rests. It works offline and uses only the Python standard library. The JSON source contains relative timing rules. It has no recording ID, location, date, author or audio fields. Keep the chart, review inputs and scores private. Even a pattern of intervals can reveal details of a session.
 
 Use new file names when redirecting output. Shell redirection can truncate an existing file before the command starts. These commands print a new chart or report. They do not edit a source file in place.
