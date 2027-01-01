@@ -4,6 +4,8 @@
 
 Ski Motion aims to turn real ski turns into rhythm practice on Android and iOS. The **indoor motion loggers** work offline and store data on the device. Both apps let you export recordings as ZIP files. Location is optional and starts off for each recording on both platforms.
 
+After your first recording, use the [export checklist](#before-changing-phones-or-deleting-a-recording) to see what you can save and what stays on the phone.
+
 ## Try the rhythm prototype
 
 While seated, open [室内でリズム練習](app/README.md#indoor-rhythm-practice) from the idle Android recorder. Choose a tempo and an interval. After the four-beat count, tap as each dot crosses the centre ring. Review eight timing offsets, a score and the longest combo. The exercise is silent and discards interrupted attempts.
@@ -61,7 +63,7 @@ For a smaller [motion-only ZIP](analysis/README.md#android-motion-only-zip), ope
 
 If a relative rotation sample cannot represent an orientation, the app asks before leaving out the entire channel. Choose 除いて進む to save the remaining measurements or 戻る to cancel. The standard ZIP keeps the original values.
 
-To free space, first check that you have saved the data you need. Open 記録品質を見る for one recording, then この記録を端末から削除. Confirming permanently removes that recording, its GPS data, label history, local notes, skiing conditions and markers from this device. ZIPs already saved elsewhere remain available.
+To free space, first use the [export checklist](#before-changing-phones-or-deleting-a-recording) to check that you have saved the data you need. Open 記録品質を見る for one recording, then この記録を端末から削除. Confirming permanently removes that recording, its GPS data, label history, local notes, skiing conditions and markers from this device. ZIPs already saved elsewhere remain available.
 
 ## iPhone
 
@@ -95,7 +97,7 @@ History shows counts, measured frequency and warnings for each selected sensor. 
 
 If a recording lacks its end marker, choose 回収できる範囲を確認 when available. Review the last observed time and frame count before choosing 回収用ZIPを共有. The [recovered portion](analysis/README.md#check-a-recovered-iphone-prefix) is incomplete. Keep the original. 共有せずに閉じる discards the temporary ZIP.
 
-In history, open 容量と削除 to check one recording’s size before compression. Save what you need first. Confirming permanently removes the recording, all its additional sensor data, title, notes and skiing conditions. Copies already saved elsewhere remain available.
+In history, open 容量と削除 to check one recording’s size before compression. Use the [export checklist](#before-changing-phones-or-deleting-a-recording) before deleting any data. Confirming permanently removes the recording, all its additional sensor data, title, notes and skiing conditions. Copies already saved elsewhere remain available.
 
 ## Indoor checks on physical phones
 
@@ -103,6 +105,23 @@ In history, open 容量と削除 to check one recording’s size before compress
 2. **iPhone foreground.** Make a short recording and export it. On another attempt, switch apps. Confirm the interruption in history. Returning to the app should leave recording stopped.
 3. **Check direction.** With one phone at a time, hold still and rotate it slowly through a known 90° on a flat surface. Start and end with two seconds at rest. Use a new recording for the opposite direction. After the transfer check, [compare the measured and expected directions](analysis/README.md#check-a-known-quarter-turn).
 4. **Both phones.** Secure them in the same orientation indoors. Record a short movement with one identifiable common event. Use its measured time in each recording for a [short comparison](analysis/README.md#compare-a-short-android-and-iphone-recording). This does not establish axis alignment or correct clock drift.
+
+## Before changing phones or deleting a recording
+
+**Check which ZIPs contain the data you need from each recording.** For example, if you enabled the extra iPhone accelerometer, export those readings separately even if the usual ZIP matches its copy. Keep exports from one session together privately. Each iPhone export gets a new ID.
+
+| What to keep | On the phone | Check on the computer | Coverage |
+| --- | --- | --- | --- |
+| Android measurements and intervals | Choose ZIPを保存 in history, then 標準で保存 | Sensor names and counts in `streams` | Includes earlier and deleted interval entries. The export with `motion_only` set to `true` omits interval history and device status. |
+| Android speed and direction | Choose GPSも追加 for that export | Look for `travel_files` equal to `2`, then [check the counts for speed and direction](analysis/README.md#optional-android-gps-checks) | Omitted by default. File counts alone cannot confirm that any readings were recorded. |
+| Android light and proximity | In 記録品質を見る, choose [照度・近接のZIPを確認して保存](app/README.md#light-and-proximity-files) | `samples` and `state` for each entry in `streams` | Neither the standard nor the GPS-inclusive ZIP includes these sensors. |
+| iPhone motion and intervals | Choose ZIPを共有 or, if you selected extras, 通常の4種類を共有. For current intervals too, choose 動きと区間の共有内容を確認, then 区間付きZIPを作成 | `frames` and, for an export with intervals, `reported_intervals` | The usual ZIP omits intervals. The export with intervals still omits their notes and edit history. |
+| Additional iPhone readings | After a normal or time-limit stop, use the available buttons for accelerometer, gyroscope and magnetometer individually. Share relative altitude and pressure as a pair, and speed and course as another pair | `frames` in each ZIP, or `travel_rows` and `travel_status` for speed and course | The four-channel ZIP omits these extras even when intervals are included. |
+| Incomplete or interrupted recordings | Keep the [standard Android ZIP](#if-an-android-recording-shows-未完了). On iPhone, keep the four-channel ZIP if available. If the end marker is missing, look for the [recovery ZIP](analysis/README.md#check-a-recovered-iphone-prefix) | Keep the original when `status` is `interrupted` or `recovered_prefix` | Recovery cannot tell you what came after the recovered portion. |
+
+Find the fields above under `recording` in the [transfer report](#preserve-and-check-a-recording). For every required ZIP, copy that exact file to separate storage and check the pair. A fresh export can differ.
+
+Recording ZIPs omit titles, notes, skiing conditions, markers and indoor practice history. iPhone device status also stays on the phone. Keep a private note of anything you need before deletion. Removing a recording leaves exported files at their destinations. The apps have no import option to restore a recording.
 
 ## Preserve and check a recording
 
@@ -112,7 +131,13 @@ Keep recordings outside the repository. Copy a ZIP to separate storage. From the
 python3 -B analysis/verify_backup.py /path/to/session.zip --copy /other/volume/session.zip
 ```
 
-After a normal or time-limit stop, check the [transfer report](analysis/README.md#check-a-transfer-and-a-second-copy) for `crc_checked`, `counts_match` and `identical`. A second file on the same drive cannot protect against drive failure. Keep the originals even if the command reports a problem. Check measurement quality separately.
+For a normal or time-limit stop, read three fields in the [transfer report](analysis/README.md#check-a-transfer-and-a-second-copy).
+
+- `archive.status` of `crc_checked` means the reader checked each ZIP member and its CRC.
+- `recording.status` of `counts_match` means the counts agree within the exported data. Check timing and gaps separately, including `quality_warnings` when present.
+- `copy.status` of `identical` means the two files match byte for byte. Without `--copy`, the command can exit with code 0 and `not_requested` without checking a second file. Two files on the same drive can both be lost if it fails.
+
+Keep the recording on the phone and the original files if any required data is missing or a check fails.
 
 For an Android screen-off trial, one [summary](analysis/README.md#review-an-android-screen-off-trial) checks transfer, copies, continuous screen-off time, rates and phone status. Use a standard ZIP. The text is Japanese. Add `--json` for a machine-readable report.
 
