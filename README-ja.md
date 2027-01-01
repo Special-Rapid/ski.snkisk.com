@@ -20,6 +20,31 @@ PCでは、[確認済みの切り替え](analysis/README.md#try-a-rhythm-score-o
 
 合図なしで試すときは「自分のリズムで8回」を選びます。自分のペースで8回タップすると、7つの間隔を棒グラフで見比べられます。基準は7つの間隔の中央値です。速さは点数に影響しません。結果は保存されません。
 
+### PCで見本を採点する
+
+実測データがなくても、Androidと同じ[見本譜面](app/src/main/res/raw/practice_chart.json)を試せます。Python 3.9以降を使い、プロジェクト直下で次のコマンドを実行します。シェルはBashまたはZshを想定しています。
+
+```sh
+chart=app/src/main/res/raw/practice_chart.json
+sample=analysis/examples/chart
+python3 -B analysis/ski_chart.py preview "$chart" --text
+python3 -B analysis/ski_chart.py score "$chart" "$sample/windows.csv.example" \
+  "$sample/reference.csv.example" "$sample/anchors.csv.example" --text
+```
+
+[合成した切り替え時刻と区間](analysis/examples/chart)を使った結果は**76点、最大コンボ4回**です。全12回のうち、区間1の4回目は安全のための中断（`SKIP`）、6回目は未確認（`UNKNOWN`）なので、10回を採点します。7回目は判定範囲内に切り替えがなく、0点（`MISS`）です。
+
+同じシェルで次を実行し、表示されたファイルを開くと、区間1の1回目は40ミリ秒早く、2回目は80ミリ秒遅いことを図で確認できます。実行するたびに新しい一時フォルダーに保存します。
+
+```sh
+out=$(mktemp -d "${TMPDIR:-/tmp}/ski-chart.XXXXXXXX") &&
+  python3 -B analysis/ski_chart.py score "$chart" "$sample/windows.csv.example" \
+    "$sample/reference.csv.example" "$sample/anchors.csv.example" --svg 1 1 > "$out/section-1.svg" &&
+  printf '%s\n' "$out/section-1.svg"
+```
+
+採点コマンドの `--text` を外すとJSONで確認できます。全体の採点回数は `scored`、点数は `score_percent`、最大コンボは `max_combo` です。[譜面と記録で時刻が異なる例](analysis/README.md#compare-independent-transitions-with-a-chart)のように、休止後は最初の目標を記録上の18.125秒に合わせています。
+
 ## Android
 
 JDK 17、Android SDK 36、Build Tools 35.0.0を用意し、ANDROID_HOMEにSDKの場所を指定します。

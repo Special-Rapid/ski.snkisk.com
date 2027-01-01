@@ -20,6 +20,31 @@ Choose **この譜面で始める** for a four-beat count before each practice s
 
 Choose **自分のリズムで8回** for eight taps at your own pace without a cue. Compare the seven intervals with their median on a bar chart. This exercise scores consistency and gives no bonus for speed. Results are temporary.
 
+### Score the example on a computer
+
+Try the [same chart as Android](app/src/main/res/raw/practice_chart.json) with [synthetic review data](analysis/examples/chart). You only need Python 3.9 or later. Run these commands from the project root in Bash or Zsh.
+
+```sh
+chart=app/src/main/res/raw/practice_chart.json
+sample=analysis/examples/chart
+python3 -B analysis/ski_chart.py preview "$chart" --text
+python3 -B analysis/ski_chart.py score "$chart" "$sample/windows.csv.example" \
+  "$sample/reference.csv.example" "$sample/anchors.csv.example" --text
+```
+
+Expect **76 points and a longest combo of 4**. Of the 12 targets, attempt 4 in section 1 falls in a safety stop (`SKIP`) and attempt 6 is unreviewed (`UNKNOWN`). That leaves 10 scored targets. Attempt 7 has no transition in range, so it counts for zero points (`MISS`).
+
+In the same shell, create a plot in a new temporary directory. Open the path it prints to see the first two transitions in section 1, one 40 ms early and the other 80 ms late.
+
+```sh
+out=$(mktemp -d "${TMPDIR:-/tmp}/ski-chart.XXXXXXXX") &&
+  python3 -B analysis/ski_chart.py score "$chart" "$sample/windows.csv.example" \
+    "$sample/reference.csv.example" "$sample/anchors.csv.example" --svg 1 1 > "$out/section-1.svg" &&
+  printf '%s\n' "$out/section-1.svg"
+```
+
+Omit `--text` from the score command for JSON. Read the totals in `scored`, `score_percent` and `max_combo`. The [example alignment](analysis/README.md#compare-independent-transitions-with-a-chart) places the first target after the break at 18.125 seconds in the synthetic recording.
+
 ## Android
 
 Use JDK 17, Android SDK 36 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK directory.
