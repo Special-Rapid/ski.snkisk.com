@@ -61,7 +61,17 @@ internal data class MotionOnlyPlan private constructor(
             return if (valid) plan else plan.withoutRotation()
         }
 
-        private fun snapshot(directory: File): MotionOnlyPlan {
+        // The on-device reader only needs this one stream. Do not preflight a full ZIP or
+        // silently remove a malformed attitude channel as an export might do with consent.
+        fun <T> withRelativeRotation(directory: File, read: (MotionOnlyPlan) -> T): T {
+            val selection = setOf(MotionSensors.RELATIVE)
+            val before = snapshot(directory, selection)
+            val result = read(before)
+            require(before == snapshot(directory, selection))
+            return result
+        }
+
+        private fun snapshot(directory: File, selection: Set<MotionSensors> = allowed): MotionOnlyPlan {
             require(Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS))
             val files = mutableMapOf<String, Source>()
             fun check(name: String, limit: Long): File {
@@ -86,7 +96,7 @@ internal data class MotionOnlyPlan private constructor(
             require(report.consistent && session.sessionId == id && session.editable)
             require(session.durationNs in 1L..10_800_000_000_000L)
             val active = report.streams.filter { it.registration == "active" }
-            val included = active.filter { it.sensor in allowed && it.count != 0L }
+            val included = active.filter { it.sensor in selection && it.count != 0L }
             require(included.isNotEmpty())
             val counts = included.associate {
                 val count = requireNotNull(it.count)
