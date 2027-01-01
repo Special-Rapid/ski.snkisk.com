@@ -868,6 +868,22 @@ For each candidate the tool finds the integer tempo (40–240 BPM) and target in
 
 Only `--select` emits a chart. It retains the selected order and tempo settings, with new target counts and rest lengths. It omits input times, direction, review numbers and original counts. No file is sent or shared. A derived rhythm can still be identifying. A comparison to its own source is a self-check and cannot establish independent accuracy. Invalid selection or input returns 2 with no chart.
 
+#### Check the beats indoors
+
+[chart_metronome.py](chart_metronome.py) converts the same chart into a schedule of short clicks. Use it seated indoors. It never starts playback. Check the length and required storage before creating a file. Only `--wav` writes audio.
+
+```sh
+python3 -B analysis/chart_metronome.py practice.json --text
+python3 -B analysis/chart_metronome.py practice.json
+python3 -B analysis/chart_metronome.py practice.json --wav rehearsal.wav --text
+```
+
+Each practice section begins with four count-in clicks. A louder click marks each target and quieter clicks mark the beats between targets, including the remaining beats of the last period. Rest sections are silent. The timing follows the chart from frame zero. Device latency, playback start time and drift are unknown. Keep using independent anchors to score a recording.
+
+Without `--text` the command prints `ski-metronome-v1` JSON. `frames` and `wav_bytes` give the total length. Each one-based section spans `[start_frame, end_frame)` and lists zero-based signal frames with a kind of `count_in`, `target` or `between`. Empty signal lists mark rests. Each position rounds once to the nearest sample frame, ties to even.
+
+Files use 48 kHz mono 16-bit PCM. The maximum hour needs 345,600,044 bytes. The writer streams to a private temporary file in the destination directory, syncs it, then creates the requested name with a hard link. Choose a new `.wav` name on a local filesystem that supports hard links. Existing files are never replaced. A sudden process stop can leave a hidden `.ski-click-` temporary file. The output carries timing patterns even without titles, recording IDs or dates. Keep both the WAV and the schedule private.
+
 ### Compare two detectors on the same recording
 
 Use one unchanged ZIP and its completed [independent review](#prepare-an-independent-review). Keep the original `source.txt`, `intervals.csv` and `marks.csv` together. Choose the same tolerance before running either detector. This Android example uses a tolerance of 150 ms.
