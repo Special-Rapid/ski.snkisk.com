@@ -138,13 +138,44 @@ def rate_result(path, review, platform, timing, tolerance_ms, *, long_android, d
     return {"gravity_rate": rate, "review": rate["detector"]["review"]}
 
 
-def compare(runs, tuning, attitude, timing, tolerance_ms, *, long_android=False, gravity_rate_only=False):
+def summary(results, gravity_rate_only):
+    report = {"recordings": len(results), "gravity_rate": combine(results, "gravity_rate"),
+              "review": any(result["review"] for result in results)}
+    if gravity_rate_only:
+        return report
+    overlap = {key: sum(result["reference_overlap"][key] for result in results)
+               for key in results[0]["reference_overlap"]}
+    return dict(report, attitude=combine(results, "attitude"), reference_overlap=overlap)
+
+
+def partition(runs, groups):
+    """Each scored run belongs to exactly one group. Keep local run keys out of reports."""
+    if groups is None:
+        return []
+    require(groups and len(groups) <= len(runs))
+    positions = {key: i for i, (key, _, _) in enumerate(runs)}
+    require(len(positions) == len(runs))
+    indices = []
+    for group in groups:
+        require(group and len(group) <= len(positions))
+        members = []
+        for key in group:
+            require(key in positions)
+            members.append(positions.pop(key))
+        indices.append(members)
+    require(not positions)
+    return indices
+
+
+def compare(runs, tuning, attitude, timing, tolerance_ms, *, long_android=False, gravity_rate_only=False,
+            groups=None):
     """A local run key groups captures of the same descent, even from different devices."""
     require(attitude is None if gravity_rate_only else attitude in ATTITUDES)
     require(timing in ("threshold", "zero-crossing"))
     require(type(tolerance_ms) is int and 0 <= tolerance_ms <= 5000)
     require(runs)
     waveform.limit(len(runs) + len(tuning) <= MAX_RECORDINGS)
+    indices = partition(runs, groups)
     deadline = time.monotonic() + MAX_SECONDS
     sources = [(key, Path(path), None) for key, path in tuning]
     sources.extend((key, Path(path), Path(review)) for key, path, review in runs)
@@ -210,19 +241,25 @@ def compare(runs, tuning, attitude, timing, tolerance_ms, *, long_android=False,
     for (_, path, review), saved in zip(sources, initial):
         require(file_state(path, review) == saved)
     waveform.limit(time.monotonic() <= deadline)
-    report = {"recordings": len(results), "tuning_excluded": len(tuning),
-              "timing": timing, "tolerance_ms": tolerance_ms, "gravity_rate": combine(results, "gravity_rate"),
-              "review": any(result["review"] for result in results)}
+    # Reuse the very same detections and marks. The checks and budgets above cover the entire batch.
+    report = summary(results, gravity_rate_only)
+    report.update(tuning_excluded=len(tuning), timing=timing, tolerance_ms=tolerance_ms)
+    if indices:
+        report["groups"] = [
+            dict(summary([results[i] for i in members], gravity_rate_only), number=number)
+            for number, members in enumerate(indices, 1)
+        ]
+        waveform.limit(time.monotonic() <= deadline)
     if gravity_rate_only:
         return dict(report, format=2, mode="gravity_rate_only")
-    overlap = {key: sum(result["reference_overlap"][key] for result in results)
-               for key in results[0]["reference_overlap"]}
-    return dict(report, format=1, attitude=combine(results, "attitude"), reference_overlap=overlap)
+    return dict(report, format=1)
 
 
 def main(argv=None):
     parser = PrivateParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--run", action="append", nargs=3, required=True, metavar=("RUN", "ZIP", "REVIEW"))
+    parser.add_argument("--group", action="append", nargs="+", metavar="RUN",
+                        help="Group scored run keys in order. Use each exactly once across all groups.")
     parser.add_argument("--tuning", action="append", nargs=2, default=[], metavar=("RUN", "ZIP"),
                         help="Check overlap with this tuning recording without scoring it")
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -235,13 +272,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         report = compare(args.run, args.tuning, args.attitude, args.timing, args.tolerance_ms,
-                         long_android=args.long_android, gravity_rate_only=args.gravity_rate_only)
+                         long_android=args.long_android, gravity_rate_only=args.gravity_rate_only, groups=args.group)
         print(json.dumps(report, sort_keys=True, allow_nan=False))
         return int(report["review"])
     except waveform.LimitError:
         print("Combined recording comparison exceeds a processing limit.", file=sys.stderr)
     except READ_ERRORS:
-        print("Check distinct runs, unchanged recordings, matching reviews and detector inputs.", file=sys.stderr)
+        print("Check distinct runs, groups, unchanged recordings, matching reviews and detector inputs.", file=sys.stderr)
     except KeyboardInterrupt:
         print("Comparison cancelled.", file=sys.stderr)
         return 130

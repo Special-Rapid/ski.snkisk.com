@@ -958,6 +958,20 @@ Use original or interval-labeled iPhone exports (schemas 2 and 8) or standard or
 - The batch accepts up to 24 recordings including tuning, 2 GiB of ZIPs, 4 GiB expanded, and 16 million selected rows at the overlap check. Each comparison runs in a private temporary directory. Overlap checks, worksheet verification and both detectors share a 900-second batch budget. Each stage also checks its own time limit.
 - For [long Android reviews](#long-android-reviews), add `--long-android` to either command. Every input must then be a standard Android ZIP, including tuning recordings. The batch keeps its total limits. The overlap check reads every selected stream to the end and verifies their row counts, with a separate five-million-row limit for each detector's inputs. A mismatch in any recording stops the entire comparison. Use [backup verification](#check-a-transfer-and-a-second-copy) to check the complete archive.
 
+#### Compare conditions without mixing the recordings
+
+Group the same local run keys by a condition you chose before scoring, for example two ways of carrying the phone. Repeat `--group` with one or more evaluation keys. Each key must appear exactly once. Tuning keys cannot take part.
+
+```sh
+python3 -B analysis/compare_runs.py --gravity-rate-only --tolerance-ms 150 \
+  --run a first.zip review-first --run b second.zip review-second \
+  --run c third.zip review-third --group a c --group b
+```
+
+The optional `groups` array is numbered in command order. In this example group 1 pools the first and third recordings and group 2 contains the second. Keep your own local mapping. Group reports contain no run keys or condition labels. Small groups can still reveal a particular recording's results.
+
+All checks for duplicates, tuning overlap and total work apply across groups. The detectors run once per scored input. Each group combines its own counts, durations, timing error sums and review flags under the same settings as the entire batch. No period spans two recordings. Compare the amount of reviewed time, held time and unknown time before interpreting differences. The tool cannot infer a cause from differing scores. Without `--group` the report omits this array.
+
 ### Compare against a detector
 
 Use a single private recording per run. A transition is the instant an independent observer marks a switch into the next turn, with the direction **after** that switch. Fix the reference windows, times and tolerance before comparing detectors. Use the same elapsed-time origin for all files. Check the recording and alignment manually. This tool cannot tell if the files came from different sessions. A run's activity tag or device rotation sign alone does not establish turn direction.
