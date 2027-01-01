@@ -22,6 +22,7 @@
         <activity android:name=".WaveActivity" android:exported="false"/>
         <activity android:name=".PracticeActivity" android:exported="false"/>
         <activity android:name=".PracticeHistoryActivity" android:exported="false"/>
+        <activity android:name=".ChartActivity" android:exported="false"/>
         <activity android:name=".NoteActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".IntervalActivity" android:exported="false"

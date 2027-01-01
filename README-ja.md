@@ -12,6 +12,8 @@
 
 PCでは、[確認済みの切り替え](analysis/README.md#try-a-rhythm-score-on-a-reviewed-recording)を使って、自分のリズムの安定性と指定した拍への一致度を別々に試せます。どちらも仮の基準です。スキーの技術は評価しません。
 
+「譜面を見る」では、見本か、[PCで作った譜面](analysis/README.md#make-a-solo-practice-chart)を選べます。区間を開くと、練習開始から何分何秒でタップするか分かります。ファイルから開いた譜面は、画面を閉じるとアプリに残りません。
+
 ## Android
 
 JDK 17、Android SDK 36、Build Tools 35.0.0を用意し、ANDROID_HOMEにSDKの場所を指定します。

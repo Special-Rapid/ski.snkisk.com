@@ -47,6 +47,14 @@ The shared I/O queue serializes saves and deletions. A repeated save of an ident
 
 An uninterrupted round runs through the last rest and allows up to 250 ms for queued input at the last window. Cancellation, a reversed frame clock or a delay over 250 ms discards the result. The calculation does not create a recording or write practice history.
 
+### Preview a chart
+
+Open **譜面を見る** to see the built-in [example](src/main/res/raw/practice_chart.json). The overview uses the scheduled length of each section, including the count. The list below it shows exact section details. Select a practice section to read its target times in minutes and seconds from the start of the chart. Target directions alternate from the first side if given. Turn types and directions are labels only.
+
+To try a [chart created on a computer](../analysis/README.md#make-a-solo-practice-chart), put a copy on the Android device and choose **ファイルから開く**. The Android picker requests local, openable files. A provider controls what it offers and may still need a connection. Choose one UTF-8 JSON file of at most 64 KiB. The app uses a temporary read grant. It neither requests broad storage access nor persists the grant.
+
+[ChartDocument](src/main/java/com/snkisk/ski/ChartDocument.kt) uses a separate worker pool, independent of recording I/O. Cancel, invalid data or a ten-second timeout leaves the previous chart intact. A provider may ignore cancellation. At most two reads can remain active, with a busy message instead of an unbounded queue. A late result cannot replace a newer selection. The preview survives rotation in memory. Close it, choose **見本に戻す** or restart the app to discard the selection. The original file stays in place.
+
 ## Session lifetime
 
 A user starts a recording from the visible activity. One start owns one app-private directory. The main thread serializes requests, tags each with an opaque run ID and accepts the first matching stop. An old notification cannot stop a new run. The activity observes progress only while visible. Recording never auto-restarts after process death.

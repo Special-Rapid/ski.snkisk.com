@@ -12,6 +12,8 @@ Choose **この結果を保存** to keep a result on this device. Open **保存�
 
 On a computer, use [reviewed transitions](analysis/README.md#try-a-rhythm-score-on-a-reviewed-recording) to check personal timing consistency and alignment with a specified beat separately. The provisional scoring rules do not assess skiing ability.
 
+Open **譜面を見る** to see the built-in example or select a [chart you made on a computer](analysis/README.md#make-a-solo-practice-chart). Expand a section to see when to tap, measured from the start of the chart. The app discards your selection when you close the chart screen.
+
 ## Android
 
 Use JDK 17, Android SDK 36 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK directory.
