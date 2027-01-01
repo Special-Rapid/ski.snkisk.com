@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sys
 
+import chart_svg
 from evaluate_turns import MINUTE, events, rows, timeline
 from judge_rhythm import BANDS, POINTS, judgement, score_line, summarize
 from private_args import PrivateParser
@@ -268,15 +269,25 @@ def show_plan(plan):
                 print(f'  {i}回目　{time_text(item["time_ns"])}　{DIRECTION[item["direction"]]}')
 
 
-def show_score(report):
-    print("仮のリズム判定　" + score_line(report))
-    print("方向やターンの種類、スキーの技術は評価しません。")
+def timing_detail(item):
+    error = item["error_ns"]
+    if error is not None:
+        if error == 0:
+            return "ずれなし"
+        return milliseconds(abs(error)) + (" 早い" if error < 0 else " 遅い")
     reasons = {
+        "missing_anchor": "最初の目標時刻が未指定",
         "no_match": "範囲内の切り替えなし", "incomplete_target": "判定範囲が区間の外",
         "outside_recording": "記録の範囲外", "unknown": "未確認", "pause": "休止",
         "safety": "安全のための中断", "stationary": "静止", "walking": "歩行",
         "lift": "リフト", "handling": "端末操作",
     }
+    return reasons[item["reason"]]
+
+
+def show_score(report):
+    print("仮のリズム判定　" + score_line(report))
+    print("方向やターンの種類、スキーの技術は評価しません。")
     for s in report["sections"]:
         label = f'区間 {s["section"]}　'
         if s["status"] == "rest":
@@ -288,14 +299,7 @@ def show_score(report):
             print("  最初の目標時刻が未指定です。")
             continue
         for i, item in enumerate(s["judgements"], 1):
-            error = item["error_ns"]
-            if error is None:
-                detail = reasons[item["reason"]]
-            elif error == 0:
-                detail = "ずれなし"
-            else:
-                detail = milliseconds(abs(error)) + (" 早い" if error < 0 else " 遅い")
-            print(f'  {i}回目　{item["grade"]}　{detail}')
+            print(f'  {i}回目　{item["grade"]}　{timing_detail(item)}')
     print(f'判定に使わなかった切り替え　区間内 {report["unmatched_transitions"]}回　'
           f'区間外 {report["outside_sections"]}回')
 
@@ -312,8 +316,11 @@ def main(argv=None):
             sub.add_argument("section", help="one-based section number")
             sub.add_argument("value", nargs="?", help="section JSON or new position for move")
         else:
-            sub.add_argument("--text", action="store_true", help="Japanese summary")
+            output = sub.add_mutually_exclusive_group()
+            output.add_argument("--text", action="store_true", help="Japanese summary")
         if name == "score":
+            output.add_argument("--svg", nargs=2, metavar=("SECTION", "PAGE"), action="append",
+                                help="plot one section, 12 targets per page (both start at 1)")
             for filename in ("windows", "reference", "anchors"):
                 sub.add_argument(filename, type=Path)
     args = parser.parse_args(argv)
@@ -333,6 +340,17 @@ def main(argv=None):
                 result = score(chart, args.windows, args.reference, args.anchors)
                 if args.text:
                     show_score(result)
+                    return 0
+                if args.svg:
+                    if len(args.svg) != 1:
+                        raise ValueError
+                    section, page = args.svg[0]
+                    i = index(section, len(chart["sections"]))
+                    spec = chart["sections"][i]
+                    part = result["sections"][i]
+                    selected = index(page, chart_svg.pages(part))
+                    step = None if "rest_ms" in spec else float(period(spec))
+                    print(chart_svg.render(spec, part, selected, step, timing_detail))
                     return 0
         print(json.dumps(result, allow_nan=False, indent=2))
     except (ValueError, OSError, csv.Error, RecursionError, argparse.ArgumentTypeError):

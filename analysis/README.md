@@ -780,6 +780,18 @@ Only the specified targets count. The inclusive 20% bands of different sections 
 
 Omit `--text` for JSON with individual **recorded times** and signed timing errors in nanoseconds. Negative means early. `unmatched_transitions` counts unused marks between a section's first and last band edges, including the edges. `outside_sections` counts all other marks outside these spans. Neither count adds points. Exit 0 indicates success. Invalid inputs and file errors exit with 2. This preview and comparison do not control a phone or provide instructions while skiing.
 
+#### Plot a scored section
+
+Add `--svg SECTION PAGE` to `score` to print a single SVG to standard output. Both numbers start at 1. Each page shows up to 12 targets. A rest has one page. To save the first page in a new private file, run this in a shell that supports `noclobber`.
+
+```sh
+(umask 077 && set -C && python3 -B analysis/ski_chart.py score practice.json verified/windows.csv verified/reference.csv anchors.csv --svg 1 1 > section-1.svg)
+```
+
+Check the exit code before opening the file. The shell can leave an empty file if scoring fails. Choose a new name for the next export.
+
+Each row represents one target in order. A dot to the left means early and a dot to the right means late. Distance from the center is the share of **this section's target interval**, with boundaries at 5%, 10% and 20%. The last column shows the time difference in milliseconds or explains why there is no dot. A rounded label can appear on a boundary. The grade uses the original timing. The totals and longest combo cover the entire section across all pages. This view omits source filenames and recording times but still reveals timing and scores. Keep it private.
+
 #### Start from your own intervals
 
 Use [suggest_chart.py](suggest_chart.py) on independently reviewed transitions. Check the candidates before choosing. Their numbers refer **only** to the ordered turn windows in this report. They include windows with too few transitions. Do not reuse numbers from a different review.
