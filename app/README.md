@@ -264,6 +264,10 @@ From 記録品質を見る, choose 動きの波形を見る. This option appears
 
 Pauses, missing sequence numbers, gaps over 250 ms and implausible steps restart the detector. Adjacent unavailable spans are combined, including unobserved time at the edges. A malformed row invalidates the whole result. The app does not treat the lack of samples as evidence of stillness.
 
+[RotationReader](src/main/java/com/snkisk/ski/RotationReader.kt) reads only the game rotation vector CSV from a completed, consistent local session. It checks the recording metadata, session ID, sample and receipt clocks, event history, resume failures, quaternions and final counts. A missing sequence number interrupts the estimate. A parse error or count mismatch discards the report. Neither the ZIP exporter nor any other sensor CSV is needed.
+
+The input limits for this reader are stricter than those for the estimator. The single CSV must fit within 512 MiB and two million rows. The reader checks for cancellation and a 120-second processing limit. It holds the shared lock against removal while reading and checks the file snapshots again before returning. The report stays in memory. This is separate from exporting a ZIP, which retains its own selection and validation.
+
 ## Standard ZIP contents
 
 Choose ZIPを保存 in history. The [standard export state](src/main/java/com/snkisk/ski/StandardExport.kt) allows one standard or GPS-inclusive export at a time across activities in this process. History shows the current step while the document picker is open and while the selected ZIP is being written. You can still start a recording. The original session stays on the phone.
