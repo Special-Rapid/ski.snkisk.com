@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import io
 import json
 import unittest
+import xml.etree.ElementTree as ET
 
 import ski_chart
 
@@ -60,12 +61,90 @@ class ChartTests(unittest.TestCase):
             self.assertNotIn(word, out.getvalue() + err.getvalue())
         if valid:
             self.assertEqual("", err.getvalue())
-            return out.getvalue() if "--text" in args else json.loads(out.getvalue())
+            return out.getvalue() if "--text" in args or "--svg" in args else json.loads(out.getvalue())
         self.assertEqual("", out.getvalue())
         self.assertTrue(err.getvalue())
 
     def score(self, *args, valid=True):
         return self.command("score", self.path, self.windows, self.ref, self.anchors, *args, valid=valid)
+
+    def diagram(self, section, page=1):
+        root = ET.fromstring(self.score("--svg", section, page))
+        self.assertEqual(root.tag, "{http://www.w3.org/2000/svg}svg")
+        labels = [x.text for x in root.findall(".//{*}text")]
+        dots = [float(x.attrib["cx"]) for x in root.findall(".//{*}circle")]
+        return labels, dots
+
+    def test_svg_measures_the_actual_period_and_reuses_the_same_grade(self):
+        self.marks(1800, 2950, 4000, 5100, 11600)
+        labels, dots = self.diagram(1)
+        self.assertEqual(dots, [175, 415, 495, 655])
+        self.assertEqual([k for k in labels if k in ski_chart.POINTS], ["GOOD", "PERFECT", "PERFECT", "GREAT"])
+        for item in ("200 ms 早い", "ずれなし", "100 ms 遅い", "82.5 点", "4 回"):
+            self.assertIn(item, labels)
+        faster, shifted = self.diagram(3)
+        self.assertEqual(shifted, [735])  # 100 ms here is 15%, not 10%.
+        self.assertIn("GOOD", faster)
+        self.assertEqual(faster.count("MISS"), 2)
+        self.assertIn("100 ms 遅い", faster)
+        self.assertIn("100 ms 遅い", self.score("--text"))
+        self.assertEqual("GOOD", self.score()["sections"][2]["judgements"][0]["grade"])
+
+    def test_svg_explains_missing_measurements_without_putting_points_at_zero(self):
+        self.timeline((3, "turns"), (4, "safety"), (5, "unknown"), (20, "turns"))
+        self.align("1,2.5")
+        labels, dots = self.diagram(1)
+        self.assertEqual(dots, [])
+        for word in ("MISS", "SKIP", "UNKNOWN", "安全のための中断", "未確認", "0 点", "2 / 4 回"):
+            self.assertIn(word, labels)
+        labels, dots = self.diagram(3)
+        self.assertEqual(dots, [])
+        self.assertIn("採点対象なし", labels)
+        self.assertNotIn("0 点", labels)
+        self.assertEqual(labels.count("最初の目標時刻が未指定"), 3)
+        rest, dots = self.diagram(2)
+        self.assertEqual(dots, [])
+        self.assertIn("休止時間　2,500 ms", rest)
+        self.assertNotIn("区間の得点", rest)
+
+    def test_svg_uses_the_window_combo_even_when_all_targets_are_aligned(self):
+        self.timeline((4, "turns"), (20, "turns"))
+        self.align("1,2.5")
+        self.marks(2500, 3500, 4500, 5500)
+        labels, dots = self.diagram(1)
+        self.assertEqual(dots, [495] * 4)
+        self.assertIn("2 回", labels)
+        self.assertIn("100 点", labels)
+        self.assertEqual(labels.count("PERFECT"), 4)
+
+    def test_svg_paginates_the_whole_section_without_recomputing_totals(self):
+        self.write(dict(FOUR, targets=120))
+        self.timeline((130, "turns"))
+        self.align("1,2")
+        self.marks(*range(2000, 122000, 1000))
+        for page in range(1, 11):
+            labels, dots = self.diagram(1, page)
+            self.assertEqual(dots, [495] * 12)
+            self.assertIn("120 / 120 回", labels)
+            self.assertIn("120 回", labels)
+            self.assertIn(f"ページ {page} / 10　目標 {page * 12 - 11}〜{page * 12} 回目", labels)
+            self.assertEqual([word for word in labels if word.isdigit()],
+                             [f"{i:02}" for i in range(page * 12 - 11, page * 12 + 1)])
+        self.score("--svg", 1, 11, valid=False)
+        self.write(dict(FOUR, targets=13))
+        labels, dots = self.diagram(1, 2)
+        self.assertEqual(dots, [495])
+        self.assertIn("13 / 13 回", labels)
+        self.assertIn("13", labels)
+        self.assertNotIn("14", labels)
+
+    def test_invalid_svg_arguments_are_private_and_never_print_a_partial_result(self):
+        for args in ((0, 1), (1, "0"), (4, 1), (1, 2), (2, 2), ("01", 1),
+                     ("secret-value", 1), (1,), (1, 1, "--text"), (1, 1, "--svg", 2, 1)):
+            self.score("--svg", *args, valid=False)
+        self.command("preview", self.path, "--svg", 1, 1, valid=False)
+        self.align("2,2")
+        self.score("--svg", 1, 1, valid=False)
 
     def test_first_target_is_after_count_and_last_has_one_interval_to_settle(self):
         result = self.command("preview", self.path)
