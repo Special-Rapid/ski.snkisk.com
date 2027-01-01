@@ -1,0 +1,20 @@
+<resources>
+    <string name="self_entry">自分のリズムで8回</string>
+    <string name="self_safe">座ったまま、無理のない速さで練習してください。滑走中は操作しないでください。</string>
+    <string name="self_guide">合図はありません。始めたら、自分のペースで8回タップします。スペースキーも使えます。</string>
+    <string name="self_measure">最初の1回を起点に、次の7つの間隔がどれだけそろったかを確認します。30秒間入力がないと停止します。</string>
+    <string name="self_scope">速さや指定拍への一致、スキーの技術は評価しません。ゆっくりでも一定なら高得点になります。音は出ません。結果は保存しません。</string>
+    <string name="self_live">自分のペースで</string>
+    <string name="self_taps">タップ\n%1$d / 8回</string>
+    <string name="self_title">間隔のそろい方</string>
+    <string name="self_median">間隔の中央値　%1$d ms</string>
+    <string name="self_plot">棒が高いほど間隔が長く、左からタップ順です。白い破線は中央値です。</string>
+    <string name="self_compare">7つの間隔を短い順に並べて、中央の値を基準にします。余分なタップや押し忘れは自動で補正しません。</string>
+    <string name="self_detail">%1$d〜%2$d回目　%3$d ms\n%4$s　%5$s</string>
+    <string name="self_short">%1$d ms 短い</string>
+    <string name="self_long">%1$d ms 長い</string>
+    <string name="self_equal">中央値と同じ</string>
+    <string name="self_idle">30秒間入力がなかったため、採点せずに停止しました。</string>
+    <string name="self_invalid">タップの間隔を測れなかったため、採点せずに停止しました。</string>
+    <string name="self_rules">仮の判定です。中央値との差が5％以内なら PERFECT（100点）、10％以内なら GREAT（80点）、20％以内なら GOOD（50点）です。20％を超えると MISS（0点）でコンボが途切れます。得点は7区間の平均です。</string>
+</resources>

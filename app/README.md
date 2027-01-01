@@ -65,6 +65,12 @@ In **譜面を見る**, check the duration and tap **この譜面で始める**.
 
 After completion, inspect the overall score, maximum combo and unused taps. Open a section for individual grades and signed timing feedback. Use **同じ譜面でもう一度** to restart or **譜面に戻る** to review or change the chart. No chart results are saved to practice history or included in a recording.
 
+### Self-paced practice
+
+In **自分のリズムで8回**, start while seated and press the pad eight times at a comfortable pace. Space also works. The first tap starts the measurement. The chart shows each gap from left to right, with a dashed line for the median. Scroll down for the length in milliseconds, its signed difference from the median and the grade. A missing or extra tap changes the measured gaps. The app does not infer intended taps.
+
+[SelfRound](src/main/java/com/snkisk/ski/SelfRound.kt) uses the same [median-relative rules](../analysis/README.md#try-a-rhythm-score-on-a-reviewed-recording) as the PC. Each of the seven gaps contributes equally to the score. The counter starts at zero on retry. The view discards the result on exit and never submits it to practice history. The same recording lock and 250 ms delay checks apply here. Repeated or decreasing event times and 30 seconds without input cancel a round. After a quiet interval the app allows 250 ms to receive an event sent before the deadline.
+
 ## Session lifetime
 
 A user starts a recording from the visible activity. One start owns one app-private directory. The main thread serializes requests, tags each with an opaque run ID and accepts the first matching stop. An old notification cannot stop a new run. The activity observes progress only while visible. Recording never auto-restarts after process death.
