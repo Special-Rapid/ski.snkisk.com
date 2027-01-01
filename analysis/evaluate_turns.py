@@ -160,6 +160,12 @@ def fraction(numerator, denominator):
     return numerator / denominator if denominator else None
 
 
+def coverage(duration, abstained):
+    """Complement of reported abstentions, not evidence that a decision was correct."""
+    return {"abstained_ns": abstained, "non_abstained_ns": duration - abstained,
+            "fraction_abstained": fraction(abstained, duration)}
+
+
 def error_summary(count, signed, absolute, maximum):
     return {
         "count": count,
@@ -243,7 +249,8 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
     receipt_offsets, delivery_delays = [], []
     early_receipts = 0
     budget = MAX_CANDIDATES
-    abstained_ns = abstained_marks = evaluated_ns = 0
+    abstained_by_kind = dict.fromkeys(SCORED, 0)
+    abstained_marks = evaluated_ns = 0
     first_period = 0
     r0 = p0 = 0
     for window in periods:
@@ -265,7 +272,7 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
             while k < len(withheld) and withheld[k].start < window.end:
                 start = max(window.start, withheld[k].start)
                 end = min(window.end, withheld[k].end)
-                abstained_ns += end - start
+                abstained_by_kind[window.kind] += end - start
                 first = bisect_left(reference_times, start)
                 stop = bisect_left(reference_times, end)
                 abstained_marks += stop - first
@@ -325,6 +332,9 @@ def evaluate(periods, reference, predicted, tolerance, withheld=(), *, keep_sums
         r0, p0 = r1, p1
 
     hits = len(phase)
+    abstained_ns = sum(abstained_by_kind.values())
+    for kind, duration in abstained_by_kind.items():
+        groups[kind]["detector_coverage"] = coverage(groups[kind]["duration_ns"], duration)
     missed = len(reference) - hits
     extra = groups["turns"]["predictions"] - hits
     negative_count = 0
@@ -375,6 +385,8 @@ def compare(windows, expected, predictions, algorithm, tolerance_ms, unavailable
                       observe=observe)
     if unavailable is None:
         result["detector_abstention"] = None
+        for kind in SCORED:
+            result["by_activity"][kind]["detector_coverage"] = None
     unknown = result["by_activity"]["unknown"]["duration_ns"]
     result["unreviewed_fraction"] = fraction(unknown, unknown + result["reviewed_ns"])
     result.update({"evaluation_version": 1, "algorithm": algorithm, "tolerance_ms": tolerance_ms})
