@@ -45,6 +45,23 @@ out=$(mktemp -d "${TMPDIR:-/tmp}/ski-chart.XXXXXXXX") &&
 
 採点コマンドの `--text` を外すとJSONで確認できます。全体の採点回数は `scored`、点数は `score_percent`、最大コンボは `max_combo` です。[譜面と記録で時刻が異なる例](analysis/README.md#compare-independent-transitions-with-a-chart)のように、休止後は最初の目標を記録上の18.125秒に合わせています。
 
+## PCで記録の見本を開く
+
+実機がなくても、AndroidとiPhoneの記録形式で同じ動きを読み比べられます。まずはAndroidの角速度を図にしてみます。Python 3.9以降を使い、リポジトリ直下でBashかZshから実行してください。
+
+```sh
+(
+  set -e
+  work=$(mktemp -d "${TMPDIR:-/tmp}/ski-motion.XXXXXXXX")
+  sample="$work/motion"
+  python3 -B analysis/example_motion.py --output "$sample"
+  python3 -B analysis/waveform.py "$sample/android-example.zip" --stream gyroscope --output "$work/wave"
+  printf '%s\n' "$work/wave/waveform.svg"
+)
+```
+
+最後に表示されたSVGファイルを開くと、端末を上向きに置いて左右に回す12秒間の波形を確認できます。[両OSの記録を照合する手順](analysis/README.md#try-the-synthetic-recordings)では、測定時刻が一致する600組の値を比べ、安全中断の2秒間を除いた10回の切り替えを判定します。合成した動きなので、実機の精度は分かりません。
+
 ## Android
 
 JDK 17、Android SDK 36、Build Tools 35.0.0を用意し、ANDROID_HOMEにSDKの場所を指定します。
