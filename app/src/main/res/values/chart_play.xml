@@ -1,0 +1,27 @@
+<resources>
+    <string name="chart_begin">この譜面で始める</string>
+    <string name="chart_safe">座って練習してください。滑走中は操作しないでください。音は出ません。</string>
+    <string name="chart_tap_hint">4拍の後、丸が中央の輪に重なるたびにタップします。スペースキーでも押せます。</string>
+    <string name="chart_starting">準備中…</string>
+    <string name="chart_no_tap">あと%1$d秒</string>
+    <string name="chart_next">次は%1$d BPM・%2$d拍ごと</string>
+    <string name="chart_last_rest">この後は終了です</string>
+    <string name="chart_break">休止\n%1$s</string>
+    <string name="chart_playing">区間%1$d・%2$d BPM\n%3$s</string>
+    <string name="chart_progress">%1$d / %2$d回</string>
+    <string name="chart_complete">タップは終了です</string>
+    <string name="chart_wait">集計中…</string>
+    <string name="chart_result">譜面の結果</string>
+    <string name="chart_retry">同じ譜面でもう一度</string>
+    <string name="chart_review">譜面に戻る</string>
+    <string name="chart_extra">判定に使わなかったタップ\n区間内%1$d回・範囲外%2$d回</string>
+    <string name="chart_result_note">タップのタイミングだけを仮の基準で採点します。結果は保存しません。</string>
+    <string name="chart_rules">ずれが間隔の5％以内なら PERFECT（100点）、10％以内なら GREAT（80点）、20％以内なら GOOD（50点）です。範囲内の入力がない回は MISS（0点）です。得点は全目標の平均です。コンボは MISS と区間の切り替わりで区切ります。</string>
+    <string name="chart_part_score">%1$s\n%2$s点・最大コンボ%3$d回</string>
+    <string name="chart_skipped_inputs">判定に使わなかったタップ　%1$d回</string>
+    <string name="chart_grades">区間別の判定</string>
+    <string name="chart_show_grades">判定を見る</string>
+    <string name="chart_hide_grades">判定を閉じる</string>
+    <string name="chart_grade">%1$s　%2$s</string>
+    <string name="chart_result_help">時刻は譜面の開始からの分と秒です。ずれはミリ秒単位に丸めて表示します。方向やターンの種類は採点しません。</string>
+</resources>

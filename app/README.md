@@ -55,6 +55,16 @@ To try a [chart created on a computer](../analysis/README.md#make-a-solo-practic
 
 [ChartDocument](src/main/java/com/snkisk/ski/ChartDocument.kt) uses a separate worker pool, independent of recording I/O. Cancel, invalid data or a ten-second timeout leaves the previous chart intact. A provider may ignore cancellation. At most two reads can remain active, with a busy message instead of an unbounded queue. A late result cannot replace a newer selection. The preview survives rotation in memory. Close it, choose **見本に戻す** or restart the app to discard the selection. The original file stays in place.
 
+### Play a chart while seated
+
+Wait for any standard or GPS-inclusive ZIP export to finish or cancel the file picker before starting a timed exercise. Picking a destination and writing the ZIP both prevent practice from starting. The same rule applies to the eight-tap exercise. A regular sensor recording can still start during an export.
+
+In **譜面を見る**, check the duration and tap **この譜面で始める**. Press the pad or Space as a dot reaches the ring. Each practice section counts four beats at its own tempo. During **休止** there are no targets. The next tempo and interval appear above the pad. With system animations off, only the central cue appears. The exercise is silent. Never operate it while skiing.
+
+[ChartPlayer](src/main/java/com/snkisk/ski/ChartPlayer.kt) uses the same recording exclusion and interruption rules as the eight-target exercise. [ChartCues](src/main/java/com/snkisk/ski/ChartCues.kt) also requires a visible cue in the target window. If a cue cannot be drawn, or if a frame or input event is over 250 ms late, the app stops without scoring. The drawing check cannot measure physical screen or touch latency.
+
+After completion, inspect the overall score, maximum combo and unused taps. Open a section for individual grades and signed timing feedback. Use **同じ譜面でもう一度** to restart or **譜面に戻る** to review or change the chart. No chart results are saved to practice history or included in a recording.
+
 ## Session lifetime
 
 A user starts a recording from the visible activity. One start owns one app-private directory. The main thread serializes requests, tags each with an opaque run ID and accepts the first matching stop. An old notification cannot stop a new run. The activity observes progress only while visible. Recording never auto-restarts after process death.

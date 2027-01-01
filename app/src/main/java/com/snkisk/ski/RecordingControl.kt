@@ -1,6 +1,7 @@
 package com.snkisk.ski
 
 import java.util.UUID
+import java.util.concurrent.Executor
 import java.util.function.Consumer
 
 enum class Phase { IDLE, STARTING, RECORDING, PAUSING, PAUSED, RESUMING, STOPPING, FINISHED }
@@ -71,7 +72,7 @@ data class RecordingState(
 }
 
 /** Main-thread only. A late notification must never stop a subsequent run. */
-class RecordingControl {
+class RecordingControl(historyIo: Executor = SessionHistory.io) {
     private val observers = mutableSetOf<Consumer<RecordingState>>()
     private var writeMarker: ((Long, Int) -> Unit)? = null
     var state = RecordingState()
@@ -79,6 +80,9 @@ class RecordingControl {
             field = value
             observers.toList().forEach { it.accept(value) }
         }
+
+    // A normal recording can run during an export. A timed practice session cannot.
+    val standardExport = StandardExport(historyIo) { state.practiceId != null }
 
     fun observe(callback: Consumer<RecordingState>) {
         observers.add(callback)
@@ -88,7 +92,7 @@ class RecordingControl {
     fun remove(callback: Consumer<RecordingState>) { observers.remove(callback) }
 
     internal fun beginPractice(): String? {
-        if (!state.canBegin) return null
+        if (!state.canBegin || standardExport.current != null) return null
         val id = UUID.randomUUID().toString()
         state = state.copy(practiceId = id)
         return id

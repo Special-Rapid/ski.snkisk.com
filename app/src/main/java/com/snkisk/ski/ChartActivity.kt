@@ -4,34 +4,55 @@ import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
 import android.os.Bundle
+import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
 import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class ChartActivity : PracticeScreen() {
+    private class State(val preview: ChartPreview, val score: ChartResult?, val notice: Int)
+
     private lateinit var preview: ChartPreview
+    private var score: ChartResult? = null
+    private var notice = 0
+    private var player: ChartPlayer? = null
+    private var practiceId: String? = null
+    private var resumed = false
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
-        val previous = lastNonConfigurationInstance as? ChartPreview
-        preview = previous ?: ChartPreview(resources.openRawResource(R.raw.practice_chart).use(ChartReader::read))
+        val previous = lastNonConfigurationInstance as? State
+        score = previous?.score
+        notice = previous?.notice ?: if (saved?.getBoolean("interrupted") == true) R.string.rhythm_cancelled else 0
+        preview = previous?.preview ?: ChartPreview(resources.openRawResource(R.raw.practice_chart).use(ChartReader::read))
         if (previous == null && saved?.getBoolean("reselect") == true) {
+            notice = 0
             preview.failed(ChartRead.Problem.LOST)
         }
-        preview.changed = { show() }
+        preview.changed = {
+            if (player == null) {
+                notice = 0
+                show()
+            }
+        }
         show(restorePosition = previous != null)
     }
 
     override fun onSaveInstanceState(out: Bundle) {
         out.putBoolean("reselect", !preview.isExample || preview.loading)
+        out.putBoolean("interrupted", player != null || notice == R.string.rhythm_cancelled)
         super.onSaveInstanceState(out)
     }
 
-    override fun onRetainNonConfigurationInstance(): Any = preview
+    override fun onRetainNonConfigurationInstance(): Any = State(preview, score, notice)
 
     override fun onDestroy() {
+        endPlay()
         preview.changed = null
         if (!isChangingConfigurations) preview.discard()
         super.onDestroy()
@@ -59,7 +80,7 @@ class ChartActivity : PracticeScreen() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 1 || resultCode == RESULT_CANCELED) return
+        if (requestCode != 1 || resultCode == RESULT_CANCELED || player != null || score != null) return
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null || uri.scheme != ContentResolver.SCHEME_CONTENT ||
             uri.authority.isNullOrBlank() || (data.clipData?.itemCount ?: 0) > 1) {
@@ -90,29 +111,132 @@ class ChartActivity : PracticeScreen() {
         ChartRead.Problem.LOST -> R.string.chart_lost
     }
 
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+    }
+
+    override fun onPause() {
+        resumed = false
+        interrupt()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) interrupt()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val active = player
+        if (active != null && event.keyCode == KeyEvent.KEYCODE_SPACE) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) active.pad.press(event.eventTime)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun endPlay() {
+        val key = practiceId ?: return
+        practiceId = null
+        player?.stop()
+        player = null
+        RecordingService.control.endPractice(key)
+    }
+
+    private fun interrupt() {
+        if (player == null) return
+        endPlay()
+        notice = R.string.rhythm_cancelled
+        if (!isFinishing) show()
+    }
+
+    private fun startPlay() {
+        if (!resumed || !hasWindowFocus() || isFinishing || preview.loading || player != null) return
+        val key = RecordingService.control.beginPractice()
+        if (key == null) {
+            notice = R.string.rhythm_busy
+            show()
+            return
+        }
+        practiceId = key
+        notice = 0
+        score = null
+        preview.expanded = null
+        page()
+        body.setPadding(dp(12), dp(4), dp(12), dp(6))
+        val compact = resources.configuration.screenHeightDp < 420
+        val header = label(getString(R.string.chart_starting), if (compact) 16 else 20, bold = true)
+        header.minLines = 2
+        header.gravity = Gravity.CENTER
+        val pad = BeatPad(this).apply {
+            if (compact) {
+                textSize = 16f
+                setPadding(0, dp(66), 0, dp(4))
+            }
+            standby(getString(R.string.chart_starting))
+        }
+        insert(pad)
+        button(R.string.rhythm_stop) { interrupt() }
+        player = ChartPlayer(preview.chart, pad, header) { value ->
+            if (key == practiceId) {
+                endPlay()
+                if (value == null) notice = R.string.rhythm_late
+                score = value
+                show()
+            }
+        }
+        player?.start()
+    }
+
     private fun show(restorePosition: Boolean = false) {
-        page(R.string.chart_title)
-        preview.problem?.let { error ->
-            label(getString(message(error)), 16, if (error == ChartRead.Problem.CANCELLED) teal else warning)
-                .accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        val result = score
+        page(if (result == null) R.string.chart_title else R.string.chart_result)
+        if (notice != 0) {
+            label(getString(notice), 16, if (notice == R.string.rhythm_cancelled) teal else warning, true)
+        } else if (result == null) {
+            preview.problem?.let { error ->
+                label(getString(message(error)), 16, if (error == ChartRead.Problem.CANCELLED) teal else warning)
+                    .accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
         }
         val chart = preview.chart
         label(getString(if (preview.isExample) R.string.chart_sample else R.string.chart_selected), 17, teal, true)
-        label(getString(R.string.chart_summary, duration(chart.durationNs), chart.targetCount), 24, ink, true)
-        insert(ChartOverview(this, chart))
-        label(getString(R.string.chart_map), 14)
-        if (preview.loading) {
-            label(getString(R.string.chart_loading), 16, teal)
-                .accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            button(R.string.chart_cancel) { preview.failed(ChartRead.Problem.CANCELLED) }
+        if (result == null) {
+            label(getString(R.string.chart_summary, duration(chart.durationNs), chart.targetCount), 24, ink, true)
+            insert(ChartOverview(this, chart))
+            label(getString(R.string.chart_map), 14)
+            if (preview.loading) {
+                label(getString(R.string.chart_loading), 16, teal)
+                    .accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                button(R.string.chart_cancel) { preview.failed(ChartRead.Problem.CANCELLED) }
+            } else {
+                label(getString(R.string.chart_safe), 16, ink, true)
+                label(getString(R.string.chart_tap_hint), 15)
+                button(R.string.chart_begin, true) { startPlay() }
+                button(R.string.chart_pick) { pick() }
+                if (!preview.isExample) button(R.string.chart_reset) { preview.useExample() }
+            }
+            label(getString(R.string.chart_info), 14)
+            label(getString(R.string.chart_sections), 20, bold = true).setPadding(0, dp(16), 0, dp(4))
+            label(getString(R.string.chart_guide), 15)
         } else {
-            button(R.string.chart_pick, true) { pick() }
-            if (!preview.isExample) button(R.string.chart_reset) { preview.useExample() }
+            label(getString(R.string.rhythm_score, number(result.score)), 40, teal, true)
+            label(getString(R.string.rhythm_combo, result.maxCombo), 18, bold = true)
+            label(getString(R.string.chart_extra, result.unmatched, result.outside), 15)
+            label(getString(R.string.chart_result_note), 14)
+            button(R.string.chart_retry, true) { startPlay() }
+            button(R.string.chart_review) {
+                score = null
+                preview.expanded = null
+                notice = 0
+                show()
+            }
+            label(getString(R.string.chart_grades), 20, bold = true).setPadding(0, dp(16), 0, dp(4))
+            label(getString(R.string.chart_result_help), 15)
         }
-        label(getString(R.string.chart_info), 14)
-        label(getString(R.string.chart_sections), 20, bold = true).setPadding(0, dp(16), 0, dp(4))
-        label(getString(R.string.chart_guide), 15)
         sections(chart, restorePosition)
+        if (result != null) label(getString(R.string.chart_rules), 14)
         button(R.string.chart_close) { finish() }
     }
 
@@ -126,14 +250,19 @@ class ChartActivity : PracticeScreen() {
                 return@forEachIndexed
             }
             spec as ChartSpec.Practice
-            val title = getString(R.string.chart_section, index + 1, time(part.startNs), spec.bpm, spec.beats, spec.targets)
+            val result = score?.parts?.get(index)
+            val heading = getString(R.string.chart_section, index + 1, time(part.startNs), spec.bpm, spec.beats, spec.targets)
+            val title = if (result == null) heading
+                else getString(R.string.chart_part_score, heading, number(result.score), result.maxCombo)
+            val expand = if (result == null) R.string.chart_show_times else R.string.chart_show_grades
+            val collapse = if (result == null) R.string.chart_hide_times else R.string.chart_hide_grades
             lateinit var row: Button
             lateinit var bodyText: TextView
             fun setOpen(open: Boolean) {
-                val action = if (open) R.string.chart_hide_times else R.string.chart_show_times
+                val action = if (open) collapse else expand
                 row.text = getString(R.string.chart_row, title, getString(action))
                 bodyText.visibility = if (open) View.VISIBLE else View.GONE
-                bodyText.text = if (open) details(part, spec) else ""
+                bodyText.text = if (open) details(part, spec, result) else ""
                 expanded = if (open) ({ setOpen(false) }) else null
             }
             fun reveal() {
@@ -155,13 +284,13 @@ class ChartActivity : PracticeScreen() {
                 setOpen(true)
                 if (restorePosition) reveal()
             } else {
-                row.text = getString(R.string.chart_row, title, getString(R.string.chart_show_times))
+                row.text = getString(R.string.chart_row, title, getString(expand))
                 bodyText.visibility = View.GONE
             }
         }
     }
 
-    private fun details(part: ChartPart, spec: ChartSpec.Practice) = buildString {
+    private fun details(part: ChartPart, spec: ChartSpec.Practice, result: PartScore?) = buildString {
         val turn = when (spec.turn) {
             ChartTurn.ANY -> R.string.chart_any
             ChartTurn.LONG -> R.string.chart_long
@@ -169,6 +298,10 @@ class ChartActivity : PracticeScreen() {
             ChartTurn.SHORT -> R.string.chart_short
         }
         append(getString(R.string.chart_turn, getString(turn)))
+        if (result != null) {
+            append('\n')
+            append(getString(R.string.chart_skipped_inputs, result.unmatched))
+        }
         val large = with(resources.configuration) { fontScale * 280f > screenWidthDp }
         val format = if (large) R.string.chart_time_large else R.string.chart_time
         part.targets.forEachIndexed { index, target ->
@@ -179,6 +312,19 @@ class ChartActivity : PracticeScreen() {
             }
             append('\n')
             append(getString(format, index + 1, time(target.timeNs), getString(side)))
+            result?.let {
+                val hit = it.hits[index]
+                val ms = hit.errorMs?.roundToInt()
+                val timing = when {
+                    ms == null -> getString(R.string.rhythm_no_hit)
+                    ms < 0 -> getString(R.string.rhythm_early, abs(ms))
+                    ms > 0 -> getString(R.string.rhythm_after, ms)
+                    else -> getString(R.string.rhythm_on_time)
+                }
+                append('\n')
+                append(getString(R.string.chart_grade, hit.grade.name, timing))
+                if (index < part.targets.lastIndex) append('\n')
+            }
         }
     }
 }
