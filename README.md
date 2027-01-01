@@ -45,6 +45,23 @@ out=$(mktemp -d "${TMPDIR:-/tmp}/ski-chart.XXXXXXXX") &&
 
 Omit `--text` from the score command for JSON. Read the totals in `scored`, `score_percent` and `max_combo`. The [example alignment](analysis/README.md#compare-independent-transitions-with-a-chart) places the first target after the break at 18.125 seconds in the synthetic recording.
 
+## Explore example recordings on a computer
+
+Try the same motion in Android and iPhone recording formats without either phone. Start with a plot of the Android angular velocity. Run this from the repository root in Bash or Zsh with Python 3.9 or later.
+
+```sh
+(
+  set -e
+  work=$(mktemp -d "${TMPDIR:-/tmp}/ski-motion.XXXXXXXX")
+  sample="$work/motion"
+  python3 -B analysis/example_motion.py --output "$sample"
+  python3 -B analysis/waveform.py "$sample/android-example.zip" --stream gyroscope --output "$work/wave"
+  printf '%s\n' "$work/wave/waveform.svg"
+)
+```
+
+Open the SVG file printed on the last line. It shows a face-up phone rotating back and forth for 12 seconds. The [comparison walkthrough](analysis/README.md#try-the-synthetic-recordings) pairs 600 measurements by time and checks ten changes of direction outside a two-second safety stop. The motion is synthetic. It cannot establish device accuracy.
+
 ## Android
 
 Use JDK 17, Android SDK 36 and Build Tools 35.0.0. Set ANDROID_HOME to your SDK directory.

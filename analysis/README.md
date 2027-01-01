@@ -26,6 +26,42 @@ The input is the Android [schema-1 export](../app/README.md). A report contains 
 
 Original archives stay local. An incomplete export may contain a partial final row. Only stored and DEFLATE-compressed members are supported. CSV records must fit on one physical line of at most 8192 bytes with at most 32 fields. Truncated CSVs that cannot be parsed are rejected. The report trusts the device's declaration of which sensors were active. Battery, thermal behavior and sensor accuracy need separate field checks.
 
+## Try the synthetic recordings
+
+Run this example from the project root in Bash or Zsh. [example_motion.py](example_motion.py) reads no recordings. It writes one 12-second motion in two formats, with a separate set of completed [review worksheets](#prepare-an-independent-review) tied to each ZIP. Use a new output directory under an existing parent. If generation stops early, ignore the partial files and start in a fresh directory.
+
+```sh
+(
+  set -e
+  work=$(mktemp -d "${TMPDIR:-/tmp}/ski-motion.XXXXXXXX")
+  sample="$work/motion"
+  python3 -B analysis/example_motion.py --output "$sample"
+  a="$sample/android-example.zip"
+  b="$sample/iphone-example.zip"
+  python3 -B analysis/verify_backup.py "$a"
+  python3 -B analysis/verify_backup.py "$b"
+  python3 -B analysis/waveform.py "$a" --stream gyroscope --output "$work/wave"
+  python3 -B analysis/compare_motion.py "$a" "$b" --stream gyroscope --aligned-axes \
+    --android-at 6 --iphone-at 6 --before 6 --after 6 --tolerance-ms 0 --delay-distribution
+  python3 -B analysis/compare_detectors.py "$a" --review "$sample/android-review" \
+    --attitude game-rotation-vector --timing zero-crossing --tolerance-ms 150
+  python3 -B analysis/compare_runs.py --gravity-rate-only --timing zero-crossing \
+    --tolerance-ms 150 --run example "$b" "$sample/iphone-review"
+  printf '%s\n' "$work/wave/waveform.svg"
+)
+```
+
+The final line gives the path to the plot. The JSON reports above it cover four checks.
+
+- **Archive contents.** Both archives should show `crc_checked` and `counts_match`. Each has four streams of 600 samples at 50 Hz. The Android example is a [motion-only ZIP](#android-motion-only-zip). No backup copy was made or checked.
+- **Waveform.** In the SVG, Z changes sign every second starting at 0.5 seconds. The example sets angular velocity to 1.2 × cos(πt) rad/s, with t in seconds. The reference directions follow those sign changes, independently of the detectors.
+- **Timing.** With identical axes and clocks by construction, `matched` is 600 and `max_absolute_offset_ns` is zero. The median delivery delays in `delay_distribution.upper_ms.p50` are 4 ms on Android and 2 ms on iPhone. Both are simulated.
+- **Direction.** Each detector produces 12 candidates. Two fall in the safety window from 5 seconds up to 7 seconds, so only ten are scored. On Android, `reference_overlap.both` is 10 for the two detectors with a 150 ms tolerance. The iPhone example leaves attitude direction unknown and uses only gravity and angular rate. Check `score.by_activity.safety` and `score.detection` under each detector.
+
+The estimated times and confirmation times answer different questions. In this example, both Android detectors place each matched change at the reference time. They need another 320 ms of measurements to confirm the new direction. Compare `score.transition_error` with `score.confirmation_offset` in nanoseconds. Neither includes the time to display a result.
+
+The files represent one motion. Keep the reviews with their own ZIP and do not count the two formats as separate runs. The example does not measure phone performance or skiing ability.
+
 ## Check Android rotation values
 
 If a [motion-only export](#android-motion-only-zip) leaves out relative rotation or a [quarter-turn comparison](#compare-android-rotation-vectors-with-an-observed-quarter-turn) rejects the recording, check the **standard Android ZIP**.
