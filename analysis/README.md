@@ -974,6 +974,10 @@ Version `vertical-v1` smooths this signed angular rate with a 55 ms exponential 
 
 Only completed recordings with a declared duration are supported. The tool uses the [waveform](#offline-waveforms) archive and processing limits, accepts up to 50,000 candidates and 50,000 unavailable intervals and creates a new output directory. Exit 0 completes processing. Exit 1 writes the results but flags a timing warning, a rejected step or fewer than two samples. Exit 2 indicates an unusable input, unsupported selection, processing limit or output failure. A successful run does not validate the sensor or the direction convention on your phone.
 
+For a standard Android ZIP with `recording-quality.json`, both rotation detectors check that each active stream has a count and the counts sum to `end.json`'s `samples`. They also count the rows they read, including both gravity and gyroscope for the rate detector. A mismatch stops the analysis with exit 2 before it creates the result directory.
+
+Use `session_quality.py` to investigate inconsistent counts. The ordinary [waveform view](#offline-waveforms) can still show readable samples. A matching count does not rule out gaps in the sequence numbers or problems in a stream the detector did not read. Older recordings without a summary remain usable in ordinary mode. [Long Android reviews](#long-android-reviews) require the summary.
+
 ### Vertical rotation from angular rate and gravity
 
 Use this alternative when recording both streams, including iPhone logs with unknown attitude direction. Name the rate stream. The tool also reads `gravity`. Keep the same independent reference, windows and tolerance when comparing algorithms.
