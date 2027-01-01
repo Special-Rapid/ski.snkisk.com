@@ -322,8 +322,10 @@ def compare(original, before, path, progress):
         return {"status": "identical" if equal else "different", "filesystem": filesystem}
 
 
-def verify(path, copy=None, verbose=False):
+def verify(path, copy=None, verbose=False, *, deadline=None):
     progress = Progress(verbose)
+    if deadline is not None:
+        progress.deadline = min(progress.deadline, deadline)
     report = {
         "archive": {"status": "unverified"},
         "recording": {"status": "unverified"},

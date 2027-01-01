@@ -168,6 +168,16 @@ python3 -B analysis/verify_backup.py /path/to/session.zip --copy /other/volume/s
 
 必要なファイルが足りない場合や、検査に失敗した場合は、端末の記録と手元の原本を残してください。
 
+一度に最大32組のZIPを[まとめて照合](analysis/README.md#check-several-zip-pairs)できます。`--pair` の後に原本、コピーの順で指定します。
+
+```sh
+python3 -B analysis/verify_transfers.py \
+  --pair "/path/to/session.zip" "/other/volume/session.zip" \
+  --pair "/path/to/light.zip" "/other/volume/light-copy.zip"
+```
+
+`requested` が確認したい組数と合うか確かめてください。`verified` は照合できた組数、`review` は不一致や中断などで見直しが必要な組数、`unverified` は検査を終えられなかった組数です。`results` の `pair` は指定順に1から始まります。同じファイルを別の組でも指定すると、後の組の `reused_from` に最初の組の番号が出ます。指定し忘れたファイルは検査できません。
+
 Androidの消灯テストでは、標準ZIPから[転送・コピー・連続消灯時間・頻度・端末状態をまとめて確認](analysis/README.md#review-an-android-screen-off-trial)できます。集計をJSONで取得する場合は `--json` を追加してください。
 
 ```sh
